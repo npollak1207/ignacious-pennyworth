@@ -55,10 +55,11 @@
       <div id="bearBox" class="bear-box" aria-label="Ignacious the teddy bear"></div>
     </div>
     <div id="bubble" class="bubble empty" aria-live="polite">
-      <div id="chatCard" class="chat-card">
+      <div id="chatCard" class="chat-card" title="See the whole conversation">
         <p id="herLine" class="her"></p>
         <p id="bearLine" class="said"></p>
       </div>
+      <button id="chatMore" class="chat-more" type="button" aria-label="See the whole conversation"><span data-icon="chat"></span></button>
     </div>
   </main>
   <div class="night-veil" aria-hidden="true"></div>
@@ -163,6 +164,17 @@
     <header class="sheet-head"><h2><span data-bn>Ignacious</span>’s journal</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
     <div class="seg" role="tablist"><button data-tab="mem" class="on">Remembers</button><button data-tab="knows">Knows</button><button data-tab="taste">Taste</button><button data-tab="diary">Diary</button><button data-tab="chat">Chats</button><button data-tab="plans">Planned</button><button data-tab="shared">Shared</button></div>
     <div id="journalBody" class="journal"></div>
+  </div>
+</section>
+
+<!-- The whole conversation: everything the two of you have said, typed or spoken -->
+<section class="sheet tall" id="sheetTalk" aria-label="Your conversation" hidden>
+  <div class="sheet-card talk-sheet">
+    <div class="grab"></div>
+    <header class="sheet-head"><h2>You and <span data-bn>Ignacious</span></h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
+    <label class="talk-search"><span data-icon="list"></span><input id="talkSearch" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
+    <div id="talkList" class="talk-list" aria-live="polite"></div>
+    <button id="talkType" class="talk-type" type="button"><span data-icon="keyboard"></span><span>Say something</span></button>
   </div>
 </section>
 

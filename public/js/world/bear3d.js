@@ -19,7 +19,7 @@ import { furUniforms, furMaterial, shellGeometry, MAX_LAG } from './bear/fur.js'
 import { furStrands, felt, contactShadow } from './bear/textures.js';
 import { buildEyes, buildNose, Mouth, buildPads } from './bear/face.js';
 import { MOODS, ACTION_LEN, CHANNELS, REST, CHOREO, modePose } from './bear/motion.js';
-import { Scarf, FloppyCap, Posed, makeSpectacles, makePen, makeNotebook, makeMallet } from './bear/props.js';
+import { Scarf, FloppyCap, Posed, makeSpectacles, makePen, makeNotebook, makeMallet, inkPath } from './bear/props.js';
 import { Particles } from './bear/particles.js';
 import { Spring, clamp, smooth, lerp, rnd, noise1, bell, DEG } from './bear/util.js';
 import { Wardrobe } from './bear/outfits.js';
@@ -273,6 +273,12 @@ export class Bear3D {
     if (!ACTION_LEN[name]) return;
     this.interrupt();
     this.play(name);
+    this.busyUntil = Math.max(this.busyUntil || 0, this.time + ACTION_LEN[name] + 0.4);
+  }
+
+  // The stage draws smoother frames while this is true: he is talking, or doing something she asked for.
+  busy() {
+    return this.time < (this.busyUntil || 0);
   }
 
   // An action without counting as an interaction (his own idle moments).
@@ -297,6 +303,7 @@ export class Bear3D {
     this.voiceBright = clamp(bright ?? 0.5, 0, 1);
     if (level > 0.04) {
       this.voiceAt = this.time;
+      this.busyUntil = Math.max(this.busyUntil || 0, this.time + 0.6);
       this.interrupt();
     }
   }
@@ -985,7 +992,7 @@ export class Bear3D {
     showScaled(this.penHolder, C.pen.x);
     showScaled(this.bookHolder, C.book.x);
     showScaled(this.malletHolder, C.mallet.x);
-    if (this.bookHolder.visible || this.penHolder.visible) this.placeBookAndPen();
+    if (this.bookHolder.visible || this.penHolder.visible) this.placeBookAndPen(dt);
     this.pastimes.place(this.posed);
     this.wardrobe.update(dt, this.posed, capOn);
 
@@ -1012,35 +1019,57 @@ export class Bear3D {
   }
 }
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
 
-Bear3D.prototype.placeBookAndPen = function () {
+Bear3D.prototype.placeBookAndPen = function (dt = 0) {
   const P = this.posed;
   // book: resting in the left paw, its face tilted up toward his eyes, leaning with his chest
   const pl = _a.copy(this.gripL).applyMatrix4(P.get('pwL'));
   const eyes = _b.set(0, 0.34, 0.06).applyMatrix4(P.get('head'));
   const bk = this.bookHolder;
-  bk.position.copy(pl).add(_c.set(0.022, 0.004, 0.004));
+  bk.position.copy(pl).add(_c.set(0.026, 0.004, 0.004));
   const face = _c.copy(eyes).sub(bk.position).normalize().add(_b.set(0, 0.35, 0.75)).normalize();
   this.bookQ.setFromUnitVectors(_up, face);
   // keep the spine edge on his left: twist about the face normal toward his chest's yaw
   _q.setFromAxisAngle(face, -0.25 + this.ch.spineYaw.x * 0.5);
   bk.quaternion.copy(_q).multiply(this.bookQ);
-  // pen: from the right paw's grip down to a point on the page, tilted back over his knuckles
+  bk.updateMatrix();
+  // pen: always in the right paw. While he writes, the nib follows the line he is writing and lays down ink;
+  // when his paw lifts (reading it back, pen to his chin) the pen goes with it, pointing at the page.
+  const ink = this.book.userData.ink;
+  const writing = this.mode === 'building' && this.ch.pen.x > 0.9;
+  // his place in the text only moves on while his paw is down at the page (not while he reads it back)
+  if (writing && (!this.penState || this.penState.len < 0.06)) this.inkT = (this.inkT || 0) + dt;
+  const w = inkPath(this.inkT || 0);
+  this.S.inkAlong = writing ? w.along : null; // the writing arm follows the line across the page (motion.js)
+  if (ink && writing && w.page !== this.inkPage) {
+    if (this.inkPage !== undefined) ink.clear();
+    this.inkPage = w.page;
+  }
+  // the nib's target on (or just above) the page, in the bear's space
+  const lift = w.down ? 0 : 0.0035;
+  const target = _b.set(w.x, (ink?.surface || 0.0062) + lift, w.z).applyMatrix4(bk.matrix);
   const pr = _a.copy(this.gripR).applyMatrix4(P.get('pwR'));
-  const page = _b.set(0.006, 0.0075, 0.004).applyQuaternion(bk.quaternion).add(bk.position);
-  const axis = _c.copy(pr).sub(page);
-  const len = axis.length();
-  axis.normalize();
+  const reach = 0.05;
+  const toPage = _c.copy(target).sub(pr);
+  const len = toPage.length();
+  const nib = _d.copy(pr).addScaledVector(toPage, Math.min(1, reach / Math.max(len, 1e-6)));
+  const axis = _c.copy(pr).sub(nib).normalize();
   axis.x += 0.35;
   axis.z -= 0.15;
   axis.normalize();
   this.penQ.setFromUnitVectors(_up, axis);
   const pn = this.penHolder;
   pn.quaternion.copy(this.penQ);
-  // the nib (0.037 below the pen's centre) sits on the page when the paw is close enough
-  pn.position.copy(page).addScaledVector(axis, 0.037 + Math.max(0, Math.min(0.02, len - 0.045)));
+  // the nib tip is 0.0426 below the pen's centre
+  pn.position.copy(nib).addScaledVector(axis, 0.0426);
+  if (!ink) return;
+  const touching = writing && w.down && len <= reach + 0.003;
+  this.penState = { len, down: w.down, touching, x: w.x, z: w.z };
+  if (touching) ink.to(w.x, w.z);
+  else ink.lift();
+  ink.flush();
 };
 
 // blink closure over time (seconds): close in 70 ms, hold, open over 130 ms

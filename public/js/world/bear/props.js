@@ -4,7 +4,7 @@
 // a pompom on the end. Dynamic meshes are rebuilt in place each frame (no allocations).
 import * as THREE from '../../../vendor/three/three.module.js';
 import { mergeGeometries } from '../../../vendor/three/addons/utils/BufferGeometryUtils.js';
-import { cloth, notebookPage } from './textures.js';
+import { cloth } from './textures.js';
 import { clamp, smooth } from './util.js';
 
 const _m = new THREE.Matrix4();
@@ -135,15 +135,19 @@ export class Scarf {
   }
   update(dt, P) {
     const M = P.get('chest');
-    for (const t of this.tails) t.step(dt, M, this.knot, this.colliders, P, this.reset);
+    for (const t of this.tails) {
+      t.step(dt, M, this.knot, this.colliders, P, this.reset);
+      t.normals(this.colliders, P);
+    }
     this.reset = false;
     Tail.write(this.tails, this.tailMesh.geometry);
     if (this.bell) {
-      // a little pendulum swing from the chest's motion
+      // a little pendulum hanging from the knot, swung by how the knot accelerates
+      if (!this.pend) this.pend = new Pendulum();
       const b = this.bell;
-      const sw = this.tails[0].swing;
-      b.rotation.z = clamp(-sw.x * 6, -0.6, 0.6);
-      b.rotation.x = clamp(sw.z * 6, -0.6, 0.6);
+      this.pend.step(dt, this.tails[0].vel);
+      b.rotation.z = this.pend.z;
+      b.rotation.x = this.pend.x;
     }
   }
   setVisible(on) {
@@ -220,6 +224,40 @@ function makeColliders() {
 }
 
 const ROW_SUB = 3;
+// scarf tail physics: step size (s), swing damping relative to the knot, air drag and fur friction (per second)
+const TAIL_H = 1 / 120;
+const TAIL_DAMP = 7;
+const TAIL_AIR = 0.8;
+const TAIL_RUB = 16;
+
+// A small bell (or tassel) hanging from a point that moves: swung by that point's acceleration, damped,
+// settling in about a second. step(dt, vel) takes the anchor's velocity in metres per second.
+export class Pendulum {
+  constructor({ hz = 2.2, zeta = 0.22, gain = 9, max = 0.55 } = {}) {
+    this.w = Math.PI * 2 * hz;
+    this.zeta = zeta;
+    this.gain = gain;
+    this.max = max;
+    this.x = this.z = this.vx = this.vz = 0;
+    this.pv = null;
+  }
+  step(dt, vel) {
+    dt = Math.min(Math.max(dt, 0.001), 0.1);
+    if (!this.pv) this.pv = vel.clone();
+    const acx = clamp((vel.x - this.pv.x) / dt, -30, 30), acz = clamp((vel.z - this.pv.z) / dt, -30, 30);
+    this.pv.copy(vel);
+    const steps = Math.min(8, Math.max(1, Math.round(dt * 120)));
+    const h = dt / steps, w = this.w, c = 2 * this.zeta * w;
+    for (let s = 0; s < steps; s++) {
+      // pushed sideways it swings the other way (rotation.z is roll, rotation.x is pitch)
+      this.vz += (-w * w * this.z - c * this.vz - acx * this.gain * 0.1) * h;
+      this.vx += (-w * w * this.x - c * this.vx + acz * this.gain * 0.1) * h;
+      this.z = clamp(this.z + this.vz * h, -this.max, this.max);
+      this.x = clamp(this.x + this.vx * h, -this.max, this.max);
+    }
+  }
+}
+
 class Tail {
   constructor({ len, width, n, side, color, stripe, stripes, phase }) {
     this.len = len;
@@ -321,37 +359,62 @@ class Tail {
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.2, 0.05), 0.4);
     return g;
   }
+  // The tail is stepped in small fixed steps (about 1/120 s) whatever the frame rate, so it moves the same at
+  // 30, 60 or 120 frames a second. A knitted scarf is heavy and lies on his tummy: its swing is damped relative
+  // to the knot (so it rides along with his body rather than flinging about), a little air drag on top, and
+  // points resting on his fur are slowed further by friction.
   step(dt, M, knot, colliders, P, reset) {
-    const n = this.n, p = this.p, q = this.q, seg = this.seg;
-    // anchor: the knot, posed by the chest; first segment leaves along the chest, down and forward
     _v.copy(knot);
     _v.x += this.side;
     _v.applyMatrix4(M);
     const ax = _v.x, ay = _v.y, az = _v.z;
-    // hanging direction in bind space, posed
     const d0 = TMP_DIR.set(this.side * 0.6, -1, 0.42).normalize().transformDirection(M);
-    if (reset) {
+    if (reset || !this.contact) {
+      this.contact = new Float32Array(this.n + 1);
+      const n = this.n, p = this.p, q = this.q, seg = this.seg;
       for (let i = 0; i <= n; i++) {
         p[i * 3] = q[i * 3] = ax + d0.x * seg * i;
         p[i * 3 + 1] = q[i * 3 + 1] = ay + d0.y * seg * i;
         p[i * 3 + 2] = q[i * 3 + 2] = az + d0.z * seg * i;
       }
       this.prevAnchor.set(ax, ay, az);
+      this.vel = this.vel || new THREE.Vector3();
+      this.vel.set(0, 0, 0);
+      this.hPrev = TAIL_H;
+      // let it fall and settle before it is first seen, so it starts draped over his tummy
+      for (let s = 0; s < 150; s++) this.sub(TAIL_H, ax, ay, az, 0, 0, 0, d0, colliders, P);
     }
-    this.swing.set(ax - this.prevAnchor.x, ay - this.prevAnchor.y, az - this.prevAnchor.z);
+    dt = Math.min(Math.max(dt, 0.001), 0.1);
+    const steps = Math.min(8, Math.max(1, Math.round(dt / TAIL_H)));
+    const h = dt / steps;
+    const px = this.prevAnchor.x, py = this.prevAnchor.y, pz = this.prevAnchor.z;
+    const sx = (ax - px) / steps, sy = (ay - py) / steps, sz = (az - pz) / steps;
+    for (let s = 1; s <= steps; s++) this.sub(h, px + sx * s, py + sy * s, pz + sz * s, sx, sy, sz, d0, colliders, P);
+    this.vel.set((ax - px) / dt, (ay - py) / dt, (az - pz) / dt);
+    this.swing.set(ax - px, ay - py, az - pz);
     this.prevAnchor.set(ax, ay, az);
-    const h = Math.min(dt, 1 / 30);
+  }
+
+  // one small step: (ax, ay, az) is the knot now and (dx, dy, dz) how far it moved during this step
+  sub(h, ax, ay, az, dx, dy, dz, d0, colliders, P) {
+    const n = this.n, p = this.p, q = this.q, seg = this.seg, contact = this.contact;
     const g = -9.8 * h * h;
-    const damp = 0.965;
+    const tc = h / this.hPrev; // time-corrected verlet when the step size changes between frames
+    this.hPrev = h;
+    const kRel = Math.exp(-TAIL_DAMP * h), kAir = Math.exp(-TAIL_AIR * h), kRub = Math.exp(-TAIL_RUB * h);
     for (let i = 2; i <= n; i++) {
       const k = i * 3;
-      const vx = (p[k] - q[k]) * damp, vy = (p[k + 1] - q[k + 1]) * damp, vz = (p[k + 2] - q[k + 2]) * damp;
+      const kr = contact[i] ? kRel * kRub : kRel;
+      // velocity this step, split into the knot's own motion and the swing relative to it
+      const vx = (p[k] - q[k]) * tc, vy = (p[k + 1] - q[k + 1]) * tc, vz = (p[k + 2] - q[k + 2]) * tc;
+      const nx = (dx + (vx - dx) * kr) * kAir, ny = (dy + (vy - dy) * kr) * kAir, nz = (dz + (vz - dz) * kr) * kAir;
       q[k] = p[k];
       q[k + 1] = p[k + 1];
       q[k + 2] = p[k + 2];
-      p[k] += vx;
-      p[k + 1] += vy + g;
-      p[k + 2] += vz;
+      p[k] += nx;
+      p[k + 1] += ny + g;
+      p[k + 2] += nz;
+      contact[i] = 0;
     }
     p[0] = q[0] = ax;
     p[1] = q[1] = ay;
@@ -359,7 +422,7 @@ class Tail {
     p[3] = q[3] = ax + d0.x * seg;
     p[4] = q[4] = ay + d0.y * seg;
     p[5] = q[5] = az + d0.z * seg;
-    for (let it = 0; it < 6; it++) {
+    for (let it = 0; it < 4; it++) {
       for (let i = 1; i < n; i++) {
         const a = i * 3, b = a + 3;
         let dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
@@ -396,8 +459,12 @@ class Tail {
           p[b + 2] += dz * corr;
         }
       }
-      for (const c of colliders) collide(p, n, c, P);
+      for (const c of colliders) collide(p, n, c, P, contact);
     }
+  }
+
+  normals(colliders, P) {
+    const n = this.n, p = this.p;
     // surface normals of the band: away from the body (nearest collider), else forward
     for (let i = 0; i <= n; i++) {
       const k = i * 3;
@@ -508,7 +575,7 @@ function cr(p, i, u, n, out) {
 }
 
 const _q = new THREE.Vector3();
-function collide(p, n, c, P) {
+function collide(p, n, c, P, contact) {
   const M = P.get(c.bone), Mi = P.mi[c.bone];
   for (let i = 2; i <= n; i++) {
     const k = i * 3;
@@ -517,7 +584,8 @@ function collide(p, n, c, P) {
     const d = Math.hypot(dx, dy, dz);
     if (d < 1 && d > 1e-5) {
       _q.set(c.c[0] + (dx / d) * c.r[0], c.c[1] + (dy / d) * c.r[1], c.c[2] + (dz / d) * c.r[2]).applyMatrix4(M);
-      // friction: the band clings a little where it rests on fur
+      // friction: the band clings where it rests on fur (Tail.sub damps points marked in contact)
+      if (contact) contact[i] = 1;
       p[k] = _q.x;
       p[k + 1] = _q.y;
       p[k + 2] = _q.z;
@@ -624,7 +692,9 @@ export function makeNotebook() {
   const W = 0.056, H = 0.072, T = 0.007;
   const leather = new THREE.MeshPhysicalMaterial({ color: new THREE.Color('#5b2f22'), roughness: 0.62, sheen: 0.4, sheenColor: new THREE.Color('#a06a50'), clearcoat: 0.2, clearcoatRoughness: 0.5 });
   const pages = new THREE.MeshStandardMaterial({ color: new THREE.Color('#efe6d2'), roughness: 0.9 });
-  const page = new THREE.MeshStandardMaterial({ map: notebookPage(), roughness: 0.85 });
+  // the top page starts ruled but blank; his pen writes on it as he works (see InkPage)
+  const ink = new InkPage(W * 0.96, H * 0.96);
+  const page = new THREE.MeshStandardMaterial({ map: ink.tex, roughness: 0.85 });
   const back = new THREE.Mesh(new THREE.BoxGeometry(W + 0.003, 0.0016, H + 0.003), leather);
   const block = new THREE.Mesh(new THREE.BoxGeometry(W, T - 0.002, H), pages);
   block.position.y = T / 2 - 0.0002;
@@ -636,7 +706,121 @@ export function makeNotebook() {
   rib.position.set(W * 0.25, T - 0.0005, H / 2 + 0.008);
   g.add(back, block, top, rib);
   g.traverse((o) => (o.castShadow = true));
-  return bake(g);
+  const out = bake(g);
+  ink.surface = T - 0.0008; // height of the top page above the book's back
+  out.userData.ink = ink;
+  return out;
+}
+
+// The notebook's top page: ruled lines, and ink laid down where his nib actually touches. Page coordinates are
+// metres in the book's own space (x across, z down the page as he reads it), centred on the page.
+export class InkPage {
+  constructor(w, h) {
+    this.w = w;
+    this.h = h;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 256;
+    this.canvas.height = Math.round((256 * h) / w);
+    this.ctx = this.canvas.getContext('2d');
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 4;
+    this.last = null;
+    this.dirty = false;
+    this.clear();
+  }
+  // a fresh page: cream paper, faint blue rules, a red margin line
+  clear() {
+    const { ctx, canvas } = this;
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#f4ecda';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(120,140,170,.45)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < INK.lines; i++) {
+      const y = this.py(INK.top + i * INK.gap) + 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(190,80,70,.45)';
+    ctx.beginPath();
+    ctx.moveTo(this.px(INK.left - 0.002), 0);
+    ctx.lineTo(this.px(INK.left - 0.002), H);
+    ctx.stroke();
+    this.last = null;
+    this.tex.needsUpdate = true;
+  }
+  px(x) {
+    return (x / this.w + 0.5) * this.canvas.width;
+  }
+  py(z) {
+    return (z / this.h + 0.5) * this.canvas.height;
+  }
+  // ink from where the nib last touched to (x, z); lift() ends the stroke
+  to(x, z) {
+    const X = this.px(x), Y = this.py(z);
+    if (this.last) {
+      const ctx = this.ctx;
+      ctx.strokeStyle = '#1d2a44';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(this.last[0], this.last[1]);
+      ctx.lineTo(X, Y);
+      ctx.stroke();
+      this.dirty = true;
+    }
+    this.last = [X, Y];
+  }
+  lift() {
+    this.last = null;
+  }
+  flush() {
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.tex.needsUpdate = true;
+  }
+  dispose() {
+    this.tex.dispose();
+  }
+}
+
+// the page layout he writes in (metres): first line, line spacing, number of lines, left and right margins
+// (the block sits toward the right of the page, where his writing paw can reach every line)
+export const INK = { top: -0.022, gap: 0.0068, lines: 6, left: -0.013, right: 0.019 };
+
+// Where the nib is after `t` seconds of writing (page coordinates), and whether it is touching the paper:
+// joined-up loops along a line, a lift between words, then down to the next line; a page holds INK.lines lines.
+export function inkPath(t) {
+  const lineSecs = 2.6, write = 0.88;
+  const k = Math.floor(t / lineSecs);
+  const u = (t % lineSecs) / lineSecs;
+  const line = k % INK.lines;
+  const page = Math.floor(k / INK.lines);
+  const lineLen = (j) => {
+    if (j % INK.lines === INK.lines - 1) return 0.45; // the last line of a page is short
+    const r = Math.sin((j + 1) * 12.9898) * 43758.5453;
+    return 0.78 + 0.22 * (r - Math.floor(r));
+  };
+  const len = lineLen(k);
+  const zLine = INK.top + line * INK.gap;
+  if (u >= write) {
+    // pen up, back to the start of the next line (or the top of a fresh page)
+    const f = smooth((u - write) / (1 - write));
+    const zNext = INK.top + ((line + 1) % INK.lines) * INK.gap;
+    const xEnd = INK.left + len * (INK.right - INK.left);
+    return { x: xEnd + (INK.left - xEnd) * f, z: zLine + (zNext - zLine) * f, down: false, line, page, along: len * (1 - f) };
+  }
+  const along = (u / write) * len;
+  const x = INK.left + along * (INK.right - INK.left) + Math.sin(t * 24) * 0.0009;
+  // letters: little loops above the line, taller now and then
+  const tall = Math.sin(t * 3.7) > 0.75 ? 1.8 : 1;
+  const z = zLine - Math.abs(Math.sin(t * 12)) * 0.0021 * tall;
+  // words: lift the pen in the gaps between them
+  const down = (along * 7.3) % 1 < 0.84;
+  return { x, z: down ? z : zLine - 0.001, down, line, page, along };
 }
 
 export function makeMallet() {
@@ -662,6 +846,11 @@ export function makeMallet() {
 // ---------------------------------------------------------------------------------------------------------
 // Floppy cap (nightcap, stocking cap): a cone swept along a short chain. The chain's points spring toward
 // their rest shape in head space and keep their spacing, so the tip lags, swings and flops as he moves.
+// a cap point's rigid place part-way (f) through this frame
+function tx3(T0, T, k, f) {
+  return T0[k] + (T[k] - T0[k]) * f;
+}
+
 export class FloppyCap {
   // opts: { color, band, pattern, c2, flop: 1 | -1, length, pompom: color|null, fur: { uniforms, ... } }
   constructor(bear, opts = {}) {
@@ -767,38 +956,72 @@ export class FloppyCap {
       return;
     }
     const lift = (1 - amount) * 0.06;
-    const h = Math.min(dt, 1 / 30);
+    // where each point of the cap would sit if it were rigid on his head
+    const T = this.tgt || (this.tgt = new Float32Array((N + 1) * 3));
+    const T0 = this.tgt0 || (this.tgt0 = new Float32Array((N + 1) * 3));
+    const V = this.vel || (this.vel = new Float32Array((N + 1) * 3));
     for (let i = 0; i <= N; i++) {
       _v.set(rest[i][0], rest[i][1] + lift, rest[i][2]).applyMatrix4(M);
-      const k = i * 3;
-      if (this.reset || i < 2) {
-        p[k] = q[k] = _v.x;
-        p[k + 1] = q[k + 1] = _v.y;
-        p[k + 2] = q[k + 2] = _v.z;
-        continue;
-      }
-      // verlet with a pull toward the rest shape (stiffer near the base)
-      const stiff = 26 * (1 - i / (N + 2));
-      const vx = (p[k] - q[k]) * 0.94, vy = (p[k + 1] - q[k + 1]) * 0.94, vz = (p[k + 2] - q[k + 2]) * 0.94;
-      q[k] = p[k];
-      q[k + 1] = p[k + 1];
-      q[k + 2] = p[k + 2];
-      p[k] += vx + (_v.x - p[k]) * stiff * h * h * 60;
-      p[k + 1] += vy + (_v.y - p[k + 1]) * stiff * h * h * 60 - 2.2 * h * h;
-      p[k + 2] += vz + (_v.z - p[k + 2]) * stiff * h * h * 60;
+      T[i * 3] = _v.x;
+      T[i * 3 + 1] = _v.y;
+      T[i * 3 + 2] = _v.z;
     }
-    this.reset = false;
-    for (let it = 0; it < 4; it++) {
-      for (let i = 1; i < N; i++) {
-        const a = i * 3, b = a + 3;
-        const dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
-        const d = Math.hypot(dx, dy, dz) || 1e-6;
-        const corr = (d - this.seg[i]) / d;
-        p[b] -= dx * corr;
-        p[b + 1] -= dy * corr;
-        p[b + 2] -= dz * corr;
-      }
+    if (this.reset) {
+      p.set(T);
+      q.set(T);
+      T0.set(T);
+      V.fill(0);
+      this.reset = false;
+      this.build(M, amount);
+      return;
     }
+    // A felt or velvet cap is soft but not a spring: each point is pulled toward its rigid place by a damped
+    // spring (about 3.4 swings a second near the band, 2 at the tip, damped to settle after one soft overshoot),
+    // the damping acts on the motion relative to his head so the cap rides along with him, and the tip may
+    // lag only so far. Stepped at about 1/120 s whatever the frame rate.
+    dt = Math.min(Math.max(dt, 0.001), 0.1);
+    const steps = Math.min(8, Math.max(1, Math.round(dt * 120)));
+    const h = dt / steps;
+    for (let s = 1; s <= steps; s++) {
+      const f = s / steps;
+      for (let i = 2; i <= N; i++) {
+        const k = i * 3;
+        const u = (i - 2) / Math.max(1, N - 2);
+        const w = Math.PI * 2 * (3.4 - 1.4 * u), c = 2 * 0.7 * w;
+        for (let a = 0; a < 3; a++) {
+          const tx = T0[k + a] + (T[k + a] - T0[k + a]) * f;
+          const tv = (T[k + a] - T0[k + a]) / dt;
+          V[k + a] += (w * w * (tx - p[k + a]) + c * (tv - V[k + a]) - (a === 1 ? 0.8 : 0)) * h;
+          q[k + a] = p[k + a];
+          p[k + a] += V[k + a] * h;
+        }
+        // never further than a few centimetres from the rigid shape (fast spins and jumps)
+        const lim = 0.006 + 0.022 * u;
+        const ex = p[k] - tx3(T0, T, k, f), ey = p[k + 1] - tx3(T0, T, k + 1, f), ez = p[k + 2] - tx3(T0, T, k + 2, f);
+        const e = Math.hypot(ex, ey, ez);
+        if (e > lim) {
+          const r = lim / e;
+          p[k] -= ex * (1 - r);
+          p[k + 1] -= ey * (1 - r);
+          p[k + 2] -= ez * (1 - r);
+        }
+      }
+      for (let i = 0; i < 2; i++) for (let a = 0; a < 3; a++) p[i * 3 + a] = q[i * 3 + a] = T0[i * 3 + a] + (T[i * 3 + a] - T0[i * 3 + a]) * f;
+      // keep the segment lengths (the cap does not stretch), then take the velocity from what actually moved
+      for (let it = 0; it < 3; it++) {
+        for (let i = 1; i < N; i++) {
+          const a = i * 3, b = a + 3;
+          const dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
+          const d = Math.hypot(dx, dy, dz) || 1e-6;
+          const corr = (d - this.seg[i]) / d;
+          p[b] -= dx * corr;
+          p[b + 1] -= dy * corr;
+          p[b + 2] -= dz * corr;
+        }
+      }
+      for (let i = 2; i <= N; i++) for (let a = 0; a < 3; a++) V[i * 3 + a] = (p[i * 3 + a] - q[i * 3 + a]) / h;
+    }
+    T0.set(T);
     this.build(M, amount);
   }
 

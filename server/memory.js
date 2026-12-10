@@ -226,9 +226,33 @@ async function queryVector(query) {
   return q;
 }
 
+// Earlier conversations that mention the query's words: the exchanges (her line and his reply) with the most
+// words in common, newest first among equals; the last few turns are left out (they are in front of him).
+const CONVO_STOP = new Set('about after again also because been before being could does doing from have here into just know like made make more much only other over really said should some such than that their them then there these they thing think this those very want were what when where which while will with would your'.split(' '));
+export function searchConversations(query, { max = 3, skipRecent = 8 } = {}) {
+  const words = [...new Set(String(query || '').toLowerCase().match(/[a-z0-9']{4,}/g) || [])].filter((w) => !CONVO_STOP.has(w));
+  if (!words.length) return [];
+  const h = history().slice(0, -skipRecent);
+  const out = [];
+  for (let i = 0; i < h.length; i++) {
+    const t = h[i];
+    const pair = t.role === 'user' ? [t, h[i + 1]?.role === 'bear' ? h[i + 1] : null] : [h[i - 1]?.role === 'user' ? h[i - 1] : null, t];
+    const text = `${pair[0]?.text || ''} ${pair[1]?.text || ''}`.toLowerCase();
+    const score = words.reduce((n, w) => n + (text.includes(w.replace(/s$/, '')) ? 1 : 0), 0);
+    if (score >= Math.min(2, words.length)) out.push({ score, at: t.at, she: pair[0]?.text || '', he: pair[1]?.text || '' });
+  }
+  const seen = new Set();
+  return out
+    .sort((a, b) => b.score - a.score || Date.parse(b.at) - Date.parse(a.at))
+    .filter((x) => !seen.has(x.she + x.he) && seen.add(x.she + x.he))
+    .slice(0, max)
+    .map((x) => ({ when: x.at.slice(0, 10), she: x.she.slice(0, 300), he: x.he.slice(0, 400) }));
+}
+
 export async function recall({ query, limit = 6 } = {}) {
+  const conversations = searchConversations(query);
   const list = facts();
-  if (!list.length) return { memories: [] };
+  if (!list.length) return { memories: [], conversations };
   let qvec = null;
   try {
     qvec = await queryVector(query);
@@ -241,6 +265,7 @@ export async function recall({ query, limit = 6 } = {}) {
   if (hits.length) touch(hits.map((x) => x.f.id));
   return {
     memories: hits.map(({ f, sim, kw }) => ({ id: f.id, text: f.text, category: f.category, when: (f.updatedAt || f.createdAt).slice(0, 10), match: +(qvec ? sim : kw).toFixed(2) })),
+    conversations,
   };
 }
 
@@ -410,8 +435,34 @@ export function addTurn(role, text, extra = {}) {
   } else {
     h.push({ role, text: text.slice(0, 4000), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}) });
   }
-  while (h.length > 300) h.shift();
+  while (h.length > 1500) h.shift();
   writeJSON(HISTORY, h);
+}
+
+// A page of the conversation for the conversation view: `limit` turns before `before` (oldest first), or, with
+// `q`, the turns that mention it (each with the reply that followed, for context), newest last.
+export function historyPage({ before, limit = 60, q } = {}) {
+  const h = history();
+  limit = Math.max(1, Math.min(200, Number(limit) || 60));
+  if (q) {
+    const needle = String(q).toLowerCase().slice(0, 80);
+    const out = [];
+    h.forEach((t, i) => {
+      if (!t.text.toLowerCase().includes(needle)) return;
+      if (out[out.length - 1]?.i !== i) out.push({ ...t, i, hit: true });
+      const next = h[i + 1];
+      if (next && !next.text.toLowerCase().includes(needle)) out.push({ ...next, i: i + 1 });
+    });
+    return { turns: out.slice(-limit).map(({ i, ...t }) => t), more: false };
+  }
+  let end = h.length;
+  if (before) {
+    const b = Date.parse(before);
+    end = h.findIndex((t) => Date.parse(t.at) >= b);
+    if (end < 0) end = h.length;
+  }
+  const start = Math.max(0, end - limit);
+  return { turns: h.slice(start, end), more: start > 0 };
 }
 
 export function recentTurns(n = 24) {

@@ -21,11 +21,23 @@ export function webglOK() {
   }
 }
 
-// high: full resolution, bloom, soft shadows, full fur.  medium: 1.5x, no bloom, fewer fur shells.  low: 1x, no shadows.
+// Quality tiers. The full-screen bloom pass is off in every tier: it cost about 15 ms of GPU time a frame (two
+// thirds of the whole frame on an M4 Pro at 1512x900@2) for a faint halo the room's own glow cards already
+// draw. maxMP caps the drawing buffer (megapixels) so a large retina window does not render 5+ MP a frame.
+// high: up to 2x, soft shadows, full fur.  medium: up to 1.5x, fewer fur shells.  low: 1x, no shadows.
 export const QUALITY = {
-  high: { dpr: 2, bloom: true, shadows: true, shadowSize: 2048 },
-  medium: { dpr: 1.5, bloom: false, shadows: true, shadowSize: 1024 },
-  low: { dpr: 1, bloom: false, shadows: false, shadowSize: 512 },
+  high: { dpr: 2, maxMP: 3.2, bloom: false, shadows: true, shadowSize: 2048 },
+  medium: { dpr: 1.5, maxMP: 2.0, bloom: false, shadows: true, shadowSize: 1024 },
+  low: { dpr: 1, maxMP: 1.2, bloom: false, shadows: false, shadowSize: 512 },
+};
+
+// Frames per second. He breathes and the room drifts slowly, so when nothing is happening 30 frames a second
+// look the same as 120 (a ProMotion screen's rate) at a quarter of the work; while he talks, moves, or she
+// touches or scrolls, frames go back up for smoothness. Less when the window is in the background or the
+// computer is on battery.
+const FPS = {
+  plugged: { active: 60, calm: 30, away: 20 },
+  battery: { active: 40, calm: 24, away: 12 },
 };
 
 export class Stage {
@@ -77,6 +89,20 @@ export class Stage {
     this.raycaster = new THREE.Raycaster();
     this.clock = { last: performance.now(), t0: performance.now() };
     this.fpsWin = [];
+    this.wakeUntil = 0;
+    this.lastDraw = 0;
+    this.onBattery = false;
+    this.paused = false;
+    navigator.getBattery?.()
+      .then((bat) => {
+        const upd = () => (this.onBattery = !bat.charging);
+        upd();
+        bat.addEventListener('chargingchange', upd);
+      })
+      .catch(() => {});
+    // anything she does on the page makes the next couple of seconds smooth
+    const poke = () => this.wake(2500);
+    for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) addEventListener(ev, poke, { passive: true });
     this.auto = quality === 'auto';
     this.setQuality(this.auto ? (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high') : quality, true);
     this.running = false;
@@ -92,7 +118,6 @@ export class Stage {
     this.quality = q;
     const Q = QUALITY[q];
     this.renderer.shadowMap.enabled = Q.shadows;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.dpr));
     this.buildComposer();
     for (const it of this.items) it.setQuality?.(q);
     this.scene.traverse((o) => {
@@ -168,6 +193,10 @@ export class Stage {
     const W = Math.max(1, Math.round(r.width || innerWidth));
     const H = Math.max(1, Math.round(r.height || innerHeight));
     this.size = new THREE.Vector2(W, H);
+    const Q = QUALITY[this.quality];
+    const budget = Math.sqrt((Q.maxMP * 1e6) / (W * H));
+    const ratio = Math.max(0.75, Math.min(devicePixelRatio || 1, Q.dpr, budget));
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) > 0.01) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(W, H, false);
     this.composer?.setSize(W, H);
     this.bloom?.resolution.set(W / 2, H / 2);
@@ -213,9 +242,34 @@ export class Stage {
     cancelAnimationFrame(this.raf);
   }
 
+  // Smooth frames for the next `ms` (a touch, a word, an action).
+  wake(ms = 2500) {
+    this.wakeUntil = Math.max(this.wakeUntil, performance.now() + ms);
+  }
+
+  // The frame rate to draw at right now (see FPS).
+  targetFps(now) {
+    const F = this.onBattery ? FPS.battery : FPS.plugged;
+    const busy = now < this.wakeUntil || this.items.some((it) => it.busy?.());
+    if (!document.hasFocus()) return busy ? F.calm : F.away;
+    return busy ? F.active : F.calm;
+  }
+
   loop(now) {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.loop);
+    // the screen's refresh interval (8.3 ms on a 120 Hz screen, 16.7 at 60 Hz), from the shortest recent gaps
+    const raw = now - (this.lastRaf || now);
+    this.lastRaf = now;
+    if (raw > 4 && raw < 100) this.vsync = this.vsync ? Math.min(raw, this.vsync * 1.002) : raw;
+    // nothing of the world is on screen (an app covers it and he is tucked away): no drawing at all
+    if (this.paused) return;
+    const fps = this.targetFps(now);
+    const gap = now - this.lastDraw;
+    // a little slack so a 60 Hz screen at 30 fps draws every other frame rather than drifting
+    if (gap < 1000 / fps - 3) return;
+    this.lastDraw = now;
+    this.fps = fps;
     this.step(now);
   }
 
@@ -225,7 +279,7 @@ export class Stage {
     this.clock.last = now;
     for (const it of this.items) it.update?.(dt, now, this);
     this.render();
-    this.adapt(now - (this._prev || now));
+    this.adapt(now - (this._prev || now), this.fps || 60);
     this._prev = now;
   }
 
@@ -234,15 +288,19 @@ export class Stage {
     else this.renderer.render(this.scene, this.camera);
   }
 
-  // Steps down a quality tier when frames run long for a couple of seconds (never steps back up by itself).
-  adapt(ms) {
+  // Steps down a quality tier when drawn frames keep arriving a whole screen refresh or more after they were
+  // due, for a couple of seconds (never steps back up by itself). "Due" is the asked-for rate rounded up to
+  // whole refreshes: 24 fps on a 60 Hz screen is every third refresh, which is not lateness.
+  adapt(ms, fps) {
     if (!this.auto || !ms || ms > 250) return;
-    this.fpsWin.push(ms);
-    if (this.fpsWin.length < 120) return;
-    const avg = this.fpsWin.reduce((a, b) => a + b, 0) / this.fpsWin.length;
+    const v = this.vsync || 1000 / 60;
+    const due = Math.max(1, Math.ceil((1000 / fps - 3) / v)) * v;
+    this.fpsWin.push(ms - due);
+    if (this.fpsWin.length < 90) return;
+    const late = this.fpsWin.reduce((a, b) => a + b, 0) / this.fpsWin.length;
     this.fpsWin = [];
-    if (avg > 24 && this.quality === 'high') this.setQuality('medium');
-    else if (avg > 28 && this.quality === 'medium') this.setQuality('low');
+    if (late > Math.max(6, v * 0.75) && this.quality === 'high') this.setQuality('medium');
+    else if (late > Math.max(8, v) && this.quality === 'medium') this.setQuality('low');
   }
 
   dispose() {

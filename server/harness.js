@@ -31,7 +31,21 @@ export function chromePath() {
   return CHROME_CANDIDATES.find((p) => fs.existsSync(p)) || null;
 }
 
+// The test browser closes itself after a quiet spell (it holds a few hundred MB while open); the next test
+// starts it again in about a second.
+const IDLE_CLOSE_MS = 15 * 60 * 1000;
+let idleTimer = null;
+function keepAlive() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    log('test browser closed after a quiet spell');
+    closeBrowser().catch(() => {});
+  }, IDLE_CLOSE_MS);
+  idleTimer.unref?.();
+}
+
 async function browser() {
+  keepAlive();
   if (browserPromise) {
     const b = await browserPromise.catch(() => null);
     if (b?.connected) return b;
@@ -64,6 +78,27 @@ process.on('exit', () => {
 });
 
 const PHONE = { width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true };
+
+// Main-thread busy share (%) and frames a second over two seconds with no input, from Chrome's own counters.
+async function idleCost(page) {
+  const cdp = await page.createCDPSession();
+  try {
+    await cdp.send('Performance.enable');
+    const read = async () => {
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
+      return { task: m.TaskDuration || 0, t: m.Timestamp || 0, frames: await page.evaluate(() => window.__bearFrames || 0) };
+    };
+    await sleep(300);
+    const a = await read();
+    await sleep(2000);
+    const b = await read();
+    const secs = Math.max(0.5, b.t - a.t);
+    return { busyPct: Math.round(((b.task - a.task) / secs) * 100), fps: Math.round((b.frames - a.frames) / secs) };
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1 };
 const PARALLEL = 4;
 
@@ -364,6 +399,16 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
               if (audit.unnamedButtons) uiWarnings.push(`${audit.unnamedButtons} icon buttons have no aria-label`);
             }
             report.shots.start = await page.screenshot({ type: 'png', encoding: 'base64' });
+            // How hard the app works while nobody touches it (an always-running animation or timer warms her
+            // computer and drains her phone): main-thread busy time and frames drawn over two quiet seconds.
+            const idle = await idleCost(page).catch(() => null);
+            if (idle) {
+              report.idle = idle;
+              const what = `${idle.busyPct}% of the processor and ${idle.fps} frames a second`;
+              const fix = 'animate only while something is actually moving (stop the loop when it settles and start it again on input), and avoid timers that run every few milliseconds';
+              if (idle.busyPct >= 50) uiProblems.push(`While nobody touches it, the app keeps ${what} busy: ${fix}`);
+              else if (idle.busyPct >= 18) uiWarnings.push(`While idle the app still uses ${what}; ${fix}`);
+            }
           }
           for (const step of test.steps || []) {
             const r = await runStep(page, step);

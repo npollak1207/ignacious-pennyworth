@@ -306,9 +306,9 @@ export function modePose(mode, t, T, S) {
     const pause = win(cyc, 0.72, 0.98, 0.06, 0.08);
     const write = 1 - pause;
     arm(T, 'l', 1, { Raise: -0.12, Fwd: 0.82, Elb: 0.25, ElbS: -0.62, WrP: -0.25, Twist: 0.55 });
-    // writing: small loops along a line that steps down the page
-    const ln = (t * 0.9) % 1;
-    const sx = Math.sin(t * 11) * 0.025 + Math.sin(t * 3.3) * 0.04 + ln * 0.12 - 0.06;
+    // writing: small loops while the paw travels along the line being written (bear3d's ink, when it is known)
+    const ln = S.inkAlong ?? (t * 0.4) % 1;
+    const sx = Math.sin(t * 11) * 0.02 + Math.sin(t * 3.3) * 0.02 + ln * 0.2 - 0.1;
     arm(T, 'r', 1, { Raise: -0.12 + sx * write, Fwd: 0.86 + Math.cos(t * 11) * 0.03 * write + pause * 0.55, Elb: 0.25 + pause * 0.35, ElbS: -0.6 + sx * 0.5 * write, Twist: 0.55, WrP: 0.3 });
     T.headPitch += 0.22 * write + 0.02;
     T.headRoll += -0.05 + Math.sin(t * 0.8) * 0.03;

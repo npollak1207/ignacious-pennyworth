@@ -21,13 +21,21 @@ export async function createWorld({ canvas, box, quality = 'auto' }) {
       if (key === lastRect || !r.width) return;
       lastRect = key;
       stage.frame({ rect: r });
+      stage.wake(1000);
     },
   });
 
   // While one of his apps is open the room disappears and only the bear is drawn, above the app.
+  // When the bear is tucked away as well (no conversation), nothing of the world is on screen: stop drawing
+  // once he has slid out of view.
+  let pauseT;
   const sync = () => {
     const open = document.body.classList.contains('app-open');
     stage.setRoomVisible(!open);
+    clearTimeout(pauseT);
+    if (open && !document.body.classList.contains('bear-up')) pauseT = setTimeout(() => (stage.paused = true), 900);
+    else stage.paused = false;
+    stage.wake(1500);
   };
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   sync();
@@ -40,12 +48,15 @@ export async function createWorld({ canvas, box, quality = 'auto' }) {
       for (const [el, anchor] of pins) {
         const o = typeof anchor === 'function' ? anchor() : anchor;
         if (!o || !stage.roomVisible) {
-          el.style.visibility = 'hidden';
+          if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
           continue;
         }
         const p = stage.project(o.getWorldPosition(v));
-        el.style.visibility = p.behind ? 'hidden' : '';
-        el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
+        const vis = p.behind ? 'hidden' : '';
+        const tf = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
+        // only touch the page when something changed (style writes every frame keep the compositor busy)
+        if (el.style.visibility !== vis) el.style.visibility = vis;
+        if (el.style.transform !== tf) el.style.transform = tf;
       }
     },
   });

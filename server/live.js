@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { ai, Modality, record, spendToday } from './gemini.js';
 import { config } from './config.js';
 import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
-import { addTurn, writeDiaryEntry, history } from './memory.js';
+import { addTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses } from './situation.js';
 import { noteReply } from './gaps.js';
@@ -302,6 +302,7 @@ export class LiveSession {
       this.turns.push({ role: 'user', text: u });
       milestonesSoon();
       this.lastHer = u;
+      this.memoryNote(u);
     }
     if (b) {
       addTurn('bear', b, { via: 'voice', newTurn: true });
@@ -420,6 +421,23 @@ export class LiveSession {
     this.thinks.delete(id);
     clearTimeout(t.timer);
     t.ctl.abort();
+  }
+
+  // Typed chats slip clearly relevant memories into each turn; a voice chat only has the memories it started
+  // with. After each thing she says, the ones that match her words (and that he wasn't given yet) are added
+  // as a quiet note, so the rest of the conversation can use names, dates and plans he knows.
+  memoryNote(words) {
+    if (!this.memSent) this.memSent = new Set(coreFacts(40).map((f) => f.id));
+    const session = this.session;
+    relevantMemories(words, { limit: 3, exclude: [...this.memSent] })
+      .then((list) => {
+        if (!list.length || !this.active || session !== this.session) return;
+        for (const f of list) this.memSent.add(f.id);
+        const c = config();
+        const lines = list.map((f) => `- ${f.text}`).join('\n');
+        session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: `[Memory note, not words from ${c.herName}; don't reply to it. Things you know that fit what she just said:\n${lines}]` }] }], turnComplete: false });
+      })
+      .catch((e) => log('memory note failed', e.message));
   }
 
   // In a long conversation the "right now" in his instructions grows stale (the hour, her calendar, what she

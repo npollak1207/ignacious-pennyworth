@@ -15,6 +15,7 @@ import { createSenses } from './senses/senses.js';
 import { setupLock } from './passkeys-ui.js';
 import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
+import { initTalk } from './talk-ui.js';
 
 const app = {
   state: null,
@@ -80,6 +81,7 @@ app.caption = (who, text, { append = false } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
   el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
   $('#bubble').classList.toggle('empty', !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim());
+  app.talk?.live(who, el.textContent, { append });
   if (who === 'her' && !append) cardPinned = true;
   requestAnimationFrame(() => {
     const c = chatCard();
@@ -477,8 +479,8 @@ function tick() {
   // In an app, the corner bear pops up while the two of you are talking.
   const up = app.session.on || app.audio.playing || $('#bubble').classList.contains('show');
   if (up !== app._up) document.body.classList.toggle('bear-up', (app._up = up));
-  const ring = $('#btnMic .mic-ring');
-  ring.style.setProperty('--lv', (1 + Math.min(0.35, app.audio.micLevel * 3)).toFixed(3));
+  const ringLv = (1 + Math.min(0.35, app.audio.micLevel * 3)).toFixed(2);
+  if (ringLv !== app._lv) $('#btnMic .mic-ring').style.setProperty('--lv', (app._lv = ringLv));
 }
 
 function timeOfDay() {
@@ -563,6 +565,12 @@ async function boot() {
   app.workshop = new Workshop(app);
   app.notices = new Notices(app);
   app.panels = new Panels(app);
+  app.talk = initTalk(app);
+  // the conversation card opens the whole conversation
+  $('#chatMore').onclick = () => app.talk.open();
+  $('#chatCard').addEventListener('click', () => {
+    if (!document.body.classList.contains('app-open')) app.talk.open();
+  });
   app.room = new Room(app);
   app.applyName(st.bearName);
   app.skills.render(st.skills);

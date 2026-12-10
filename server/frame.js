@@ -35,6 +35,43 @@ const TEST_QUIZ = [
 const BRIDGE = String.raw`(() => {
   const INIT = __INIT__;
   const TEST = INIT.test === true;
+  // Frame pacing for whatever the app animates: requestAnimationFrame callbacks run at most 60 times a second
+  // (a 120 Hz screen would otherwise double the work for no visible gain), and none run while the app is
+  // hidden. Counts frames for the test bench's idle check (window.__bearFrames).
+  (() => {
+    if (typeof window.requestAnimationFrame !== 'function') return;
+    const raf = window.requestAnimationFrame.bind(window);
+    const cbs = new Map();
+    let nextId = 1, scheduled = false, last = -1e9;
+    window.__bearFrames = 0;
+    const pump = (t) => {
+      if (t - last < 1000 / 60 - 2 || document.hidden) return void raf(pump);
+      last = t;
+      scheduled = false;
+      window.__bearFrames++;
+      const list = [...cbs];
+      cbs.clear();
+      for (const [, cb] of list) {
+        try {
+          cb(t);
+        } catch (e) {
+          setTimeout(() => {
+            throw e;
+          });
+        }
+      }
+    };
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      cbs.set(id, cb);
+      if (!scheduled) {
+        scheduled = true;
+        raf(pump);
+      }
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => void cbs.delete(id);
+  })();
   const pending = new Map();
   let seq = 0;
   const calls = [];

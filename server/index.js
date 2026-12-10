@@ -8,7 +8,7 @@ import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, cl
 import { config, updateConfig, validTimezone, VOICES } from './config.js';
 import { speak, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
 import { textTurn } from './brain.js';
-import { publicFacts, diary, history, forget, setPinned } from './memory.js';
+import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
 import { buildFrameHtml, FRAME_CSP } from './frame.js';
 import { startBuild, buildSnapshot, onBuildEvent, activeBuilds, recentBuilds, setBaseUrl } from './builder.js';
@@ -416,6 +416,7 @@ async function api(req, res, url, p, m) {
   }
 
   if (p === '/api/memory' && m === 'GET') return sendJSON(res, 200, { facts: publicFacts(), diary: diary().slice(-60), history: history().slice(-80) });
+  if (p === '/api/history' && m === 'GET') return sendJSON(res, 200, historyPage({ before: url.searchParams.get('before'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') }));
   if ((mm = p.match(/^\/api\/memory\/(m[a-z0-9]+)$/)) && m === 'DELETE') return sendJSON(res, 200, forget({ fact_id: mm[1] }));
   if ((mm = p.match(/^\/api\/memory\/(m[a-z0-9]+)\/pin$/)) && m === 'POST') {
     const body = await readBody(req);

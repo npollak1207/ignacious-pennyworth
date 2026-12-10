@@ -183,9 +183,15 @@ export class Panels {
         : `<p class="muted">${name} writes in the diary after each chat. Nothing yet!</p>`;
     } else {
       const h = m.history.slice(-60);
-      body.innerHTML = h.length
-        ? h.map((t) => `<div class="chat-line ${t.role === 'user' ? 'user' : 'bear'}" title="${esc(ago(t.at))}">${esc(t.text)}</div>`).join('')
-        : `<p class="muted">No chats yet. Tap the paw and say hi, ${her}!</p>`;
+      body.innerHTML =
+        `<button class="btn ghost talk-open" type="button">Open the whole conversation, with search</button>` +
+        (h.length
+          ? h.map((t) => `<div class="chat-line ${t.role === 'user' ? 'user' : 'bear'}" title="${esc(ago(t.at))}">${esc(t.text)}</div>`).join('')
+          : `<p class="muted">No chats yet. Tap the paw and say hi, ${her}!</p>`);
+      body.querySelector('.talk-open').onclick = () => {
+        closeSheet('sheetJournal');
+        this.app.talk?.open();
+      };
       body.scrollTop = body.scrollHeight;
     }
   }
