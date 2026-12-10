@@ -4,13 +4,14 @@
 // - delivery: by voice if they are talking right now, as a bubble (and his voice) if the app is open,
 //   and as a phone/desktop notification either way; anything unseen waits in his inbox.
 import webpush from 'web-push';
-import { dataPath, readJSON, writeJSON, id as newId, clip, log } from './util.js';
+import { dataPath, readJSON, writeJSON, id as newId, clip, log, noEmoji } from './util.js';
 import { config } from './config.js';
 import { parts, zonedToDate, addLocalDays, human, minutesOf, daysBetween } from './clock.js';
 import { quickText, spendToday } from './gemini.js';
 import { coreMemories, diary, history } from './memory.js';
 import * as skills from './skills.js';
 import { runTool } from './sandbox.js';
+import { weatherLine } from './weather.js';
 
 const F = {
   moments: dataPath('moments.json'),
@@ -38,8 +39,9 @@ export function initMoments(channels) {
   setTimeout(tick, 5_000);
   // Each skill's daily check has its own time, so these are checked every minute.
   clearInterval(skillTimer);
-  skillTimer = setInterval(runSkillSchedules, 60_000);
-  setTimeout(runSkillSchedules, 15_000);
+  const skillsSafely = () => runSkillSchedules().catch((e) => log('skill schedules failed', e.message));
+  skillTimer = setInterval(skillsSafely, 60_000);
+  setTimeout(skillsSafely, 15_000);
 }
 
 // ---------- scheduled moments ----------
@@ -52,15 +54,21 @@ export function scheduleMoment({ when, text, repeat, kind = 'reminder', by = 'be
   if (!text) return { ok: false, error: 'What should you say at that moment?' };
   const list = readJSON(F.moments, []);
   if (list.filter((x) => x.status === 'scheduled').length >= 200) return { ok: false, error: 'Too many things scheduled already.' };
+  repeat = ['daily', 'weekly', 'yearly'].includes(repeat) ? repeat : null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(when).trim());
   const m = {
     id: newId('t'),
     kind,
     text,
     at: at.toISOString(),
-    repeat: ['daily', 'weekly', 'yearly'].includes(repeat) ? repeat : null,
+    repeat,
     by,
     status: 'scheduled',
     createdAt: new Date().toISOString(),
+    // Repeats keep the wall time and day they were set for (a DST night or Feb 29 never shifts them for good).
+    ...(repeat && at.wall ? { wall: `${pad(at.wall.hh)}:${pad(at.wall.mm)}` } : {}),
+    ...(repeat === 'yearly' && day ? { yearDay: `${+day[2]}-${+day[3]}` } : {}),
     ...(action ? { action } : {}),
   };
   list.push(m);
@@ -87,14 +95,20 @@ export function cancelMoment(momentId) {
 
 function nextAt(m) {
   const tz = config().timezone;
+  const pad = (n) => String(n).padStart(2, '0');
   const days = { daily: 1, weekly: 7 }[m.repeat];
+  const w = /^(\d{2}):(\d{2})$/.exec(m.wall || '');
+  const wall = w ? { hh: +w[1], mm: +w[2] } : undefined;
   let at = new Date(m.at);
   for (let i = 0; i < 4000 && at.getTime() <= Date.now(); i++) {
-    if (days) at = addLocalDays(at, days, tz);
+    if (days) at = addLocalDays(at, days, tz, wall);
     else {
+      // Same day next year; Feb 29 falls on Feb 28 in other years and comes back in leap years.
       const p = parts(at, tz);
-      const pad = (n) => String(n).padStart(2, '0');
-      at = zonedToDate(`${p.y + 1}-${pad(p.m)}-${pad(p.d)}T${pad(p.hh)}:${pad(p.mm)}`, tz);
+      const [mo, d] = (m.yearDay || `${p.m}-${p.d}`).split('-').map(Number);
+      const y = p.y + 1;
+      const inMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      at = zonedToDate(`${y}-${pad(mo)}-${pad(Math.min(d, inMonth))}T${pad(wall?.hh ?? p.hh)}:${pad(wall?.mm ?? p.mm)}`, tz);
     }
   }
   return at.toISOString();
@@ -117,11 +131,32 @@ export function markSeen(ids) {
   return { ok: true };
 }
 
+// The idea notice a build request came from (by notice id, or by its exact request text), marked accepted.
+export function acceptIdea({ noticeId, request } = {}) {
+  const box = inbox();
+  const it = box.findLast((x) => x.action?.type === 'suggest' && !x.accepted && !x.declined && ((noticeId && x.id === noticeId) || (request && x.action.request === request)));
+  if (!it) return null;
+  Object.assign(it, { accepted: true, seen: true });
+  writeJSON(F.inbox, box);
+  return it;
+}
+
+// "Not now" on a notice. Returns the item, or null if there is no such notice.
+export function declineNotice(noticeId) {
+  const box = inbox();
+  const it = box.find((x) => x.id === noticeId);
+  if (!it) return null;
+  Object.assign(it, { seen: true, declined: true, declinedAt: new Date().toISOString() });
+  writeJSON(F.inbox, box);
+  return it;
+}
+
 // ---------- delivery ----------
 // text: what he says, in his own voice. voiceNote: optional extra instructions for a live conversation.
 export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
   const c = config();
-  const item = { id: newId('n'), kind, text: clip(text, 600), at: new Date().toISOString(), seen: false, ...(action ? { action } : {}) };
+  // He never uses emoji, even when a model slips one in.
+  const item = { id: newId('n'), kind, text: clip(noEmoji(text), 600), at: new Date().toISOString(), seen: false, ...(action ? { action } : {}) };
   const box = inbox();
   box.push(item);
   writeJSON(F.inbox, box.slice(-60));
@@ -161,8 +196,9 @@ export function addPushSubscription(sub, label) {
   if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) throw new Error('Not a push subscription');
   const list = readJSON(F.push, []).filter((s) => s.endpoint !== sub.endpoint);
   list.push({ endpoint: sub.endpoint, keys: sub.keys, label: clip(label, 60), addedAt: new Date().toISOString() });
-  writeJSON(F.push, list.slice(-10));
-  return { ok: true, devices: list.length };
+  const kept = list.slice(-10);
+  writeJSON(F.push, kept);
+  return { ok: true, devices: kept.length };
 }
 
 export function removePushSubscription(endpoint) {
@@ -255,7 +291,7 @@ const awake = () => !spendToday().sleepy;
 async function line(prompt) {
   for (let i = 0; i < 2; i++) {
     let t = await quickText({ kind: 'proactive', prompt, maxOutputTokens: 2048 });
-    t = String(t || '')
+    t = noEmoji(t)
       .replace(/[*_#`]+/g, '')
       .replace(/^["'“”\s]+|["'“”\s]+$/g, '')
       .replace(/\s+/g, ' ')
@@ -276,7 +312,7 @@ function context() {
 What you know about her:\n${mems || '- (nothing yet)'}
 Your latest diary entries:\n${lastDiary || '- (none yet)'}
 Coming up soon (already scheduled; don't repeat these word for word):\n${today.map((m) => `- ${m.when}: ${m.text}`).join('\n') || '- nothing'}
-It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date())}.`;
+It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date())}.${weatherLine() ? `\n${weatherLine()}` : ''}`;
 }
 
 routine('morning-hello', {
@@ -322,18 +358,23 @@ async function runSkillSchedules() {
       if (st.skillRuns[key] === p.date || p.min < start || p.min > start + 6 * 60) continue;
       st.skillRuns[key] = p.date;
       writeJSON(F.state, st);
-      const code = skills.readFiles(s.id, s.live)['tools.js'];
-      if (!code) continue;
-      const ctx = { now: new Date().toISOString(), timezone: c.timezone, localTime: new Date().toLocaleString('en-US', { timeZone: c.timezone }), user: { name: c.herName }, storage: skills.getStorage(s.id) };
-      const r = await runTool(code, sch.tool, sch.input || {}, ctx);
-      if (!r.ok) {
-        log('skill schedule failed', key, r.error);
-        ch.reportError(s.id, s.live, r.error, 'schedule');
-        continue;
+      // One skill's check failing never stops the others.
+      try {
+        const code = skills.readFiles(s.id, s.live)['tools.js'];
+        if (!code) continue;
+        const ctx = { now: new Date().toISOString(), timezone: c.timezone, localTime: new Date().toLocaleString('en-US', { timeZone: c.timezone }), user: { name: c.herName }, storage: skills.getStorage(s.id) };
+        const r = await runTool(code, sch.tool, sch.input || {}, ctx);
+        if (!r.ok) {
+          log('skill schedule failed', key, r.error);
+          ch.reportError(s.id, s.live, r.error, 'schedule');
+          continue;
+        }
+        if (r.storage && JSON.stringify(r.storage) !== JSON.stringify(ctx.storage)) skills.setStorage(s.id, r.storage);
+        const notify = typeof r.result?.notify === 'string' ? r.result.notify.trim() : '';
+        if (notify) await deliver({ kind: 'skill', text: notify, action: { type: 'open_skill', skillId: s.id, version: s.live } });
+      } catch (e) {
+        log('skill schedule failed', key, e.message);
       }
-      if (r.storage && JSON.stringify(r.storage) !== JSON.stringify(ctx.storage)) skills.setStorage(s.id, r.storage);
-      const notify = typeof r.result?.notify === 'string' ? r.result.notify.trim() : '';
-      if (notify) await deliver({ kind: 'skill', text: notify, action: { type: 'open_skill', skillId: s.id, version: s.live } });
     }
   }
 }

@@ -5,6 +5,7 @@
 // Files are streamed as plain text between <<<file:NAME>>> and <<<end>>> markers, so the app can show the
 // code appearing live. Everything a build writes lands in a new numbered version of one skill; nothing
 // outside that folder can be touched, and nothing goes live until someone approves it.
+import { SKILL_ICONS } from '../public/js/icons.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ai, record, assertBudget, makeImage, BudgetError } from './gemini.js';
@@ -24,6 +25,7 @@ import {
   FILES,
 } from './skills.js';
 import { testSkill, shrinkImage } from './harness.js';
+import { tasteNotes } from './taste.js';
 import { dataPath, writeJSON, readJSON, id as newId, clip, log, sleep, localNow } from './util.js';
 
 const MAX_ROUNDS = 16;
@@ -195,7 +197,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'short-kebab-name, e.g. "honey-jar"' },
-        prompt: { type: 'string', description: 'What to paint, including style (e.g. "cute watercolor sticker of a honey jar, white background, soft shading")' },
+        prompt: { type: 'string', description: 'What to paint, including style (e.g. "refined watercolor illustration of a honey jar, muted palette, soft shading, plain background")' },
         size: { type: 'integer', description: 'Longest side in px, 128-768 (default 512)' },
       },
       required: ['name', 'prompt'],
@@ -220,6 +222,17 @@ const TOOLS = [
   },
 ];
 
+// What he has learned about her taste from how she reacted to earlier builds (empty until he knows some).
+function tasteSection() {
+  const notes = tasteNotes();
+  if (!notes.length) return '';
+  return `
+## What she likes, learned from how she reacts to what you build
+${notes.map((n) => `- ${n.text}`).join('\n')}
+Let these guide your choices wherever they fit; what she asks for in this request always comes first.
+`;
+}
+
 function systemPrompt() {
   const c = config();
   return `You are the workshop of ${c.bearName}, a cuddly teddy-bear AI companion that ${c.creatorName} made for ${c.herName}. You extend ${c.bearName} by writing new SKILLS: small, polished, self-contained programs. You are an excellent product designer and front-end engineer. Everything you make should feel handcrafted, delightful and bug-free on a phone.
@@ -233,8 +246,8 @@ kind is "app", "ability" or "both".
 
 ## manifest.json
 {
-  "name": "Star Catcher",            // short, cute, Title Case
-  "emoji": "⭐",
+  "name": "Star Catcher",            // short, elegant, Title Case
+  "icon": "star",                    // one of: ${SKILL_ICONS.join(', ')}
   "description": "Catch falling stars before they hit the ground.",
   "kind": "app",
   "color": "#f2b544",
@@ -274,10 +287,11 @@ Write 2-5 tests that walk through the real flows. Tests must be deterministic (d
 
 ## Design bar
 - Phone first: 412x915 CSS px, portrait, with env(safe-area-inset-*) padding. Nothing may overflow horizontally. Text at least 15px; tap targets at least 44px.
-- Cozy and premium: warm rounded shapes, soft shadows, gentle gradients, a clear focal point, generous spacing, smooth 60fps animation (transform/opacity, requestAnimationFrame), small delightful touches (a bounce, sparkles, a sound). Use ${c.herName}'s name where it feels natural.
+- Refined and grown-up, like a premium app from a good design studio, never childish: a calm warm-neutral palette (oat, linen, walnut, sage, slate, one accent such as brass #a9854a), a clear type hierarchy (a serif such as ui-serif/Georgia for headings, system-ui for text), generous spacing, hairline borders, soft restrained shadows, a clear focal point. Smooth 60fps animation (transform/opacity, requestAnimationFrame) and small, tasteful touches of delight (a gentle ease, a soft sound).
+- No emoji anywhere in the interface. For symbols draw simple inline SVG line icons (24x24 viewBox, stroke="currentColor", stroke-width 1.6, round caps). Use ${c.herName}'s name where it feels natural.
 - Complete, not a demo: real game loops with win/lose and restart, empty states, saved progress or high scores when it makes sense, and no dead buttons.
 - Accessible: good contrast, aria-labels on icon buttons, works with touch and mouse.
-
+${tasteSection()}
 ## tools.js rules (abilities)
 Runs in a tiny sandboxed JavaScript engine (QuickJS), synchronously, with a 1.5 s limit. No imports, network, timers, async, or Intl (do date math by hand; Date itself works).
 Define handlers on the provided object:
@@ -304,7 +318,7 @@ function taskPrompt(b, skill, current) {
   const c = config();
   const others = catalog()
     .filter((s) => s.id !== skill.id)
-    .map((s) => `${s.emoji} ${s.name} (${s.kind}): ${s.description}`)
+    .map((s) => `${s.name} (${s.kind}): ${s.description}`)
     .join('\n');
   let p = `Today is ${localNow(c.timezone)}.\n`;
   if (b.revision) {
@@ -639,7 +653,7 @@ async function runBuild(b) {
   b.result = outcome;
   const updated = finishVersion(skill.id, b.version, { ok: outcome.ok, summary: outcome.summary, report: lastReport && { ...lastReport, shots: undefined } });
   setPhase(b, outcome.ok ? 'ready' : 'failed', outcome.ok ? 'Ready for you to try' : 'Did not work out');
-  emit(b, 'done', { ok: outcome.ok, summary: outcome.summary, howTo: outcome.howTo, skill: updated.id, name: updated.name, emoji: updated.emoji, version: b.version, usd: +b.usd.toFixed(4), gaveUp: !!outcome.gaveUp, origin: b.origin || 'her', revision: b.revision });
+  emit(b, 'done', { ok: outcome.ok, summary: outcome.summary, howTo: outcome.howTo, skill: updated.id, name: updated.name, icon: updated.icon, version: b.version, usd: +b.usd.toFixed(4), gaveUp: !!outcome.gaveUp, origin: b.origin || 'her', revision: b.revision });
 }
 
 function fs_write(file, buf) {

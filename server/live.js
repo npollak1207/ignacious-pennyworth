@@ -9,6 +9,7 @@ import { persona, tools, executeTool } from './brain.js';
 import { addTurn, writeDiaryEntry, history } from './memory.js';
 import { onBuildEvent } from './builder.js';
 import { log, clip } from './util.js';
+import { milestonesSoon } from './milestones.js';
 
 // Live models that refused enableAffectiveDialog (learned at runtime, kept until restart).
 const noAffective = new Set();
@@ -246,6 +247,7 @@ class LiveSession {
     if (u) {
       addTurn('user', u, { via: 'voice', newTurn: true });
       this.turns.push({ role: 'user', text: u });
+      milestonesSoon();
     }
     if (b) {
       addTurn('bear', b, { via: 'voice', newTurn: true });

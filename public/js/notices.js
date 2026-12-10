@@ -2,9 +2,11 @@
 // above the dock. He reads each one aloud when the app is open and sound is allowed; anything unseen
 // waits for her in his inbox. Also: this device's push notifications.
 import { $, esc, api, toast } from './ui.js';
+import { icon } from './icons.js';
 
-const ICON = { morning: '☀️', reminder: '⏰', checkin: '💛', idea: '💡', outfit: '🎀', repair: '🔧', skill: '🧸', test: '🔔', note: '💌' };
-const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy' };
+const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon' };
+const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime' };
+const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy' };
 
 export class Notices {
   constructor(app) {
@@ -36,15 +38,17 @@ export class Notices {
     const el = $('#notice');
     if (!this.cur) return el.classList.add('hidden');
     const it = this.cur;
-    $('#noticeIcon').textContent = ICON[it.kind] || '💌';
+    $('#noticeIcon').innerHTML = icon(ICON[it.kind] || 'mail');
+    $('#noticeKind').textContent = KIND[it.kind] || '';
     $('#noticeText').textContent = it.text;
     const btns = [];
     const a = it.action || {};
     if (a.type === 'open_skill' && this.app.skills.map.get(a.skillId)) btns.push(['open', 'Open it', 'primary']);
     if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
+    if (it.kind === 'bedtime') btns.push(['talk', 'Yes, tell me one', 'primary']);
     // With other choices on the card, "hear it" shrinks to a speaker icon so everything fits on one row.
-    btns.push(['hear', btns.length ? '🔊' : '🔊 Hear it', 'ghost n-hear']);
-    $('#noticeBtns').innerHTML = btns.map(([k, label, cls]) => `<button type="button" class="${cls}" data-k="${k}" ${k === 'hear' ? 'aria-label="Hear it"' : ''}>${esc(label)}</button>`).join('') + (this.queue.length ? `<span class="n-more">+${this.queue.length} more</span>` : '');
+    btns.push(['hear', btns.length ? '' : 'Hear it', 'ghost n-hear']);
+    $('#noticeBtns').innerHTML = btns.map(([k, label, cls]) => `<button type="button" class="${cls}" data-k="${k}" ${k === 'hear' ? 'aria-label="Hear it"' : ''}>${k === 'hear' ? icon('speaker') : ''}${esc(label)}</button>`).join('') + (this.queue.length ? `<span class="n-more">+${this.queue.length} more</span>` : '');
     for (const b of $('#noticeBtns').querySelectorAll('button')) b.onclick = () => this.act(b.dataset.k);
     el.classList.remove('hidden');
     el.classList.remove('pop');
@@ -71,12 +75,17 @@ export class Notices {
         if (['app', 'both'].includes(s.kind) && s.frames?.[n]) this.app.skills.open(s, n);
         else this.app.skills.showInfo(s.id);
       }
+      if (k === 'no' && a.type === 'suggest') api(`/api/inbox/${it.id}/decline`, {}).catch(() => {});
+      if (k === 'talk') {
+        this.done();
+        return this.app.startVoice?.();
+      }
       if (k === 'yes') {
         const r = a.skillId ? await api(`/api/skills/${a.skillId}/revise`, { request: a.request }) : await api('/api/build', { request: a.request });
         this.app.workshop.watch(r.buildId, { open: false });
         this.app.bear.setMood('excited', 4000);
         this.app.bear.act('celebrate');
-        toast('⛑️ Off to the workshop!');
+        toast('Off to the workshop');
       }
     } catch (e) {
       toast(e.message);

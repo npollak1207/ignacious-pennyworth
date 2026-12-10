@@ -52,7 +52,7 @@ process.on('exit', () => {
 const PHONE = { width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true };
 
 // ---------- static checks on the source ----------
-function staticChecks(files) {
+export function staticChecks(files) {
   const problems = [];
   const warn = [];
   const ui = files['ui.html'];
@@ -64,7 +64,8 @@ function staticChecks(files) {
     problems.push(`manifest.json is not valid JSON: ${e.message}`);
   }
   if (manifest) {
-    for (const k of ['name', 'emoji', 'description', 'kind']) if (!manifest[k]) problems.push(`manifest.json is missing "${k}"`);
+    for (const k of ['name', 'description', 'kind']) if (!manifest[k]) problems.push(`manifest.json is missing "${k}"`);
+    if (!manifest.icon && !manifest.emoji) problems.push('manifest.json is missing "icon"');
     if (manifest.kind && !['app', 'ability', 'both'].includes(manifest.kind)) problems.push('manifest.kind must be "app", "ability" or "both"');
     const needsUi = ['app', 'both'].includes(manifest.kind);
     const needsTools = ['ability', 'both'].includes(manifest.kind);

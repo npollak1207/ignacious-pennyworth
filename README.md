@@ -27,6 +27,7 @@ Google Chrome must be installed: the bear uses it to test the skills he writes a
 | `npm start` | Runs the bear in this terminal. |
 | `npm run autostart` | Starts him at login and restarts him if he crashes (`-- off`, `-- restart`, `-- status`). Log: `logs/bear.log`. |
 | `npm run phone-setup` | Sets up her phone on the home Wi-Fi (below). |
+| `npm run tailscale` | Lets her phone reach him away from home, inside your private Tailscale network only (`-- off`, `-- status`). |
 | `npm run screenshots` | Screenshots of every screen at phone and desktop size (the bear must be running). |
 | `npm run export-site` | Builds the public showcase page in `site/` (no private data, no key). |
 
@@ -45,6 +46,33 @@ On her phone: open the setup page, install the certificate, open the bear, type 
 Home screen" and turn on notifications in Settings. Re-run `phone-setup` if the Mac's home IP changes; the phone
 keeps the same certificate. The Mac has to be awake and on the same Wi-Fi.
 
+## Away from home, with Tailscale
+
+`npm run tailscale` publishes the bear **inside your private tailnet only** with `tailscale serve`, on this Mac's
+`https://<mac>.<tailnet>.ts.net` name with Tailscale's real certificate (so the microphone works without the home
+certificate). It never uses `tailscale funnel`, so he is not on the public internet; requests that arrive through a
+funnel anyway are refused.
+
+1. On this Mac: install Tailscale (Mac App Store or tailscale.com/download), open it and sign in. In the Tailscale
+   admin console, turn on MagicDNS and HTTPS Certificates (DNS page) if they are off.
+2. On her phone: install Tailscale and sign in to the same tailnet, or share this Mac with her account
+   (admin console, Machines, this Mac, Share).
+3. Make sure a passphrase is set (`npm run phone-setup` does it), then run `npm run tailscale`. It prints the address.
+4. On her phone, with Tailscale on: open that address, type the passphrase once, "Add to Home screen", and turn
+   notifications on again in Settings (a new address counts as a new app to the phone).
+
+`npm run tailscale -- status` shows what is published; `npm run tailscale -- off` removes it. The setting survives
+restarts until turned off. The passphrase is still required: requests relayed by the proxy are never treated as
+"this computer". Settings shows whether he is reachable this way (`remote` in `/api/state`).
+
+## Keeping the Mac awake
+
+With **Keep awake** on (the default, in Settings), the bear runs macOS's `caffeinate -s` tied to his own process:
+the Mac does not go to sleep **while it is plugged in**, so he can keep his appointments and answer her phone, and
+the guard ends the moment he stops. On battery the Mac still sleeps normally, and closing a MacBook's lid still
+puts it to sleep unless it has power and an external display (clamshell mode). `npm run autostart -- status` shows
+whether the guard is active.
+
 ## What's in it
 
 | Part | File | What it does |
@@ -60,6 +88,10 @@ keeps the same certificate. The Mac has to be awake and on the same Wi-Fi.
 | Designer | `server/designer.js`, `public/js/svgsafe.js` | He draws an object for every skill (it goes on his shelf) and designs outfits: seasonal ones on his own, or whatever she asks for. Each drawing is SVG rebuilt through an allowlist (shapes, gradients, colours; no scripts, links, text, images or styles), rendered in headless Chrome so he can look at it, fixed once, then saved. |
 | Room | `public/js/room.js` | His room: a window with the real time of day in it (sun, clouds, moon, stars), a floor and rug, a coat hook that opens his wardrobe, and a shelf that fills up left to right with the things he has learned. |
 | App | `public/` | Live workshop view, try/keep/change review bar, notices for what he says on his own, journal (memories, diary, chats, planned moments), settings (voice, budget, what he does on his own, notifications, backups), pop-out bear (desktop Chrome), installable PWA with push. |
+| Weather | `server/weather.js` | The real weather where she lives (a place she types in Settings, looked up once with Open-Meteo; afterwards only the coordinates are sent, every 20 minutes, no key) for the window in his room and one line in his persona. |
+| Milestones | `server/milestones.js` | Little anniversaries (first chat, one week, a month, 100 days, a year, his first, fifth and tenth skill, first and fiftieth memory), each celebrated once, and the season in her timezone for the room. |
+| Bedtime | `server/bedtime.js` | When she says goodnight he dims the app, asks about the best part of her day and tells a short gentle story made from her real day, then says goodnight. Ends itself after 45 minutes or at 06:00. An optional evening nudge ("Want a bedtime story tonight?") is off by default. |
+| Taste | `server/taste.js` | Learns her taste from how she reacts to what he makes (kept or not and why, changes she asks for, time spent in each app, outfits, ideas she says yes or no to), distilled a few times a day into a dozen short notes that guide the workshop, his drawings, his ideas and his persona. Notes can be added or removed by hand. |
 | Backups | `server/backup.js` | A daily `.tar.gz` of `data/` in `~/Ignacious Backups` (21 kept, chmod 600), outside the project folder. |
 
 ## Safety rails
@@ -74,7 +106,8 @@ keeps the same certificate. The Mac has to be awake and on the same Wi-Fi.
 ## Data
 
 Everything lives in `data/` (git-ignored): `config.json`, `memory/`, `skills/<id>/v<n>/`, `builds/`, `usage.json`,
-`moments.json`, `inbox.json`, `wardrobe.json` + `wardrobe/`, `room.json`, `doctor.json`, `push.json` + `vapid.json`
+`moments.json`, `inbox.json`, `wardrobe.json` + `wardrobe/`, `room.json`, `doctor.json`, `weather.json`, `milestones.json`,
+`bedtime.json`, `taste.json`, `push.json` + `vapid.json`
 (notification keys), `tls/` (home certificate), and `secret` (signs frame links and the login cookie).
 
 ## Debugging

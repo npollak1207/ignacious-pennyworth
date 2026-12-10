@@ -2,6 +2,7 @@
 // opens in a locked-down frame), an "ability" (functions in tools.js the bear can call while it talks),
 // or both. Every build makes a new numbered version; only an approved version goes live, and any older
 // approved version can be restored.
+import { validIcon, guessIcon } from '../public/js/icons.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -55,7 +56,7 @@ export function createSkill({ name, request, kind }) {
   const s = {
     id: sid,
     name: clip(name || 'New skill', 40),
-    emoji: '🧸',
+    icon: 'sparkle',
     description: clip(request, 200),
     kind: kind || 'app',
     status: 'building',
@@ -140,6 +141,7 @@ export function finishVersion(sid, n, { ok, summary, report }) {
     if (!s.live) {
       s.name = clip(m.name || s.name, 40);
       s.emoji = clip(m.emoji || s.emoji, 4);
+      s.icon = validIcon(m.icon) || s.icon || guessIcon(`${s.name} ${s.description}`);
       s.description = clip(m.description || s.description, 200);
       s.kind = ['app', 'ability', 'both'].includes(m.kind) ? m.kind : s.kind;
     }
@@ -162,6 +164,7 @@ export function approve(sid, n) {
   const m = manifestOf(sid, v.n) || {};
   s.name = clip(m.name || s.name, 40);
   s.emoji = clip(m.emoji || s.emoji, 4);
+  s.icon = validIcon(m.icon) || s.icon || guessIcon(`${s.name} ${m.description || s.description}`);
   s.description = clip(m.description || s.description, 200);
   s.color = m.color;
   s.kind = ['app', 'ability', 'both'].includes(m.kind) ? m.kind : s.kind;
@@ -274,6 +277,7 @@ export function catalog() {
       id: s.id,
       name: s.name,
       emoji: s.emoji,
+      icon: s.icon || guessIcon(`${s.name} ${s.description}`),
       kind: s.kind,
       description: s.description,
       live: s.live,

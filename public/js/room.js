@@ -1,42 +1,77 @@
-// The bear's room: a window that follows the time of day, a floor and rug, a coat hook for his wardrobe,
-// and a shelf that fills up as he learns. Each skill sits there as a little object he drew himself
-// (server/designer.js); until it's drawn, it shows as a framed picture of its emoji.
+// The bear's room: a sash window with the real time of day and weather in it, an oak floor, a brass coat hook
+// for his wardrobe, a floating shelf that fills up as he learns (each skill sits there as an object he drew
+// himself in server/designer.js), small seasonal touches on the windowsill, and keepsakes that arrive as
+// the two of them reach milestones.
 import { $, esc, api, openSheet, closeSheet, toast } from './ui.js';
 import { sanitizeSvg } from './svgsafe.js';
+import { icon, guessIcon } from './icons.js';
 
-const SHADOW = '<ellipse cx="60" cy="112" rx="32" ry="5" fill="#7a4a22" opacity=".18"/>';
+const SHADOW = '<ellipse cx="60" cy="112" rx="30" ry="4.5" fill="#3b2614" opacity=".14"/>';
 const DECOR = {
   plant: `${SHADOW}
-    <path d="M60 76 C57 56 48 42 33 36 C37 54 45 67 60 76 Z" fill="#7fae8a"/>
-    <path d="M60 76 C63 54 73 40 89 33 C85 52 77 66 60 76 Z" fill="#8fc19a"/>
-    <path d="M60 76 C55 52 57 32 62 18 C69 36 67 58 60 76 Z" fill="#6c9b78"/>
-    <path d="M60 76 C47 68 35 66 24 71 C37 79 50 80 60 76 Z" fill="#94c3a0"/>
-    <path d="M60 76 C73 68 86 66 97 72 C85 80 71 80 60 76 Z" fill="#7fae8a"/>
-    <path d="M60 74 C58 56 52 46 40 40 M60 74 C63 56 70 46 82 39 M60 74 C59 52 60 36 62 24" stroke="#5f8f6c" stroke-width="1.6" fill="none" opacity=".55" stroke-linecap="round"/>
-    <path d="M41 80 L79 80 L74 108 C73 112 47 112 46 108 Z" fill="#d98b62"/>
-    <path d="M41 80 L79 80 L77.5 88 L42.5 88 Z" fill="#c4744d" opacity=".55"/>
-    <rect x="37" y="73" width="46" height="10" rx="4" fill="#e59a70"/>
-    <path d="M46 92 C45 99 46 104 48 108" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".28" fill="none"/>`,
+    <path d="M60 78 C58 60 55 44 50 30 M60 78 C62 58 68 44 78 34 M60 78 C56 64 46 56 36 52" fill="none" stroke="#5f6f55" stroke-width="1.6" stroke-linecap="round"/>
+    <g fill="#7d927a"><ellipse cx="49" cy="28" rx="4" ry="10" transform="rotate(-18 49 28)"/><ellipse cx="80" cy="32" rx="4" ry="10" transform="rotate(32 80 32)"/><ellipse cx="34" cy="50" rx="4" ry="10" transform="rotate(-62 34 50)"/></g>
+    <g fill="#93a68e"><ellipse cx="55" cy="46" rx="3.6" ry="9" transform="rotate(-32 55 46)"/><ellipse cx="68" cy="48" rx="3.6" ry="9" transform="rotate(38 68 48)"/><ellipse cx="45" cy="60" rx="3.4" ry="8.5" transform="rotate(-70 45 60)"/><ellipse cx="73" cy="62" rx="3.4" ry="8.5" transform="rotate(64 73 62)"/></g>
+    <g fill="#68805f"><ellipse cx="52" cy="38" rx="3.2" ry="8" transform="rotate(14 52 38)"/><ellipse cx="72" cy="42" rx="3.2" ry="8" transform="rotate(-12 72 42)"/></g>
+    <path d="M43 80 H77 L73 108 C72.6 111 47.4 111 47 108 Z" fill="#b8805f"/>
+    <path d="M43 80 H77 L76 86 H44 Z" fill="#9f6a4c" opacity=".55"/>
+    <rect x="40.5" y="75" width="39" height="7" rx="1.5" fill="#c79173"/>
+    <path d="M49 90 C48.4 96 48.8 101 50 106" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".22" fill="none"/>`,
   honey: `${SHADOW}
-    <path d="M33 50 C31 44 89 44 87 50 L91 96 C92 108 84 112 60 112 C36 112 28 108 29 96 Z" fill="#f2b544"/>
-    <path d="M33 50 C31 44 89 44 87 50 L91 96 C92 108 84 112 60 112 C36 112 28 108 29 96 Z" fill="#e39a1f" opacity=".35" transform="translate(4 0) scale(.93 1)"/>
-    <path d="M29 40 C40 28 80 28 91 40 L86 50 C72 45 48 45 34 50 Z" fill="#e98f8f"/>
-    <path d="M38 36 L44 46 M52 32 L56 45 M68 32 L66 45 M82 36 L77 46" stroke="#fff" stroke-width="2.4" opacity=".55" stroke-linecap="round"/>
-    <path d="M34 49 C48 54 72 54 86 49" stroke="#8a5a2b" stroke-width="2.6" fill="none" stroke-linecap="round"/>
-    <rect x="42" y="66" width="36" height="25" rx="7" fill="#fff4dd"/>
-    <path d="M60 84 C53 79 50 76 52 72.5 C53.6 70 57 70.5 60 73.5 C63 70.5 66.4 70 68 72.5 C70 76 67 79 60 84 Z" fill="#e7798a"/>
-    <path d="M38 60 C36 74 37 88 40 99" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".38" fill="none"/>
-    <path d="M47 51 C47 58 51 60 51 54 Z" fill="#e39a1f"/>`,
+    <path d="M36 52 C36 47 84 47 84 52 L86 100 C86 108 80 112 60 112 C40 112 34 108 34 100 Z" fill="#e9e2d6" opacity=".55"/>
+    <path d="M37 62 L83 62 L85 100 C85 107 79.5 110.5 60 110.5 C40.5 110.5 35 107 35 100 Z" fill="#c38b3a"/>
+    <path d="M37 62 L83 62 L83.4 70 C70 73 50 73 36.6 70 Z" fill="#d7a256" opacity=".8"/>
+    <path d="M36 52 C36 47 84 47 84 52 L86 100 C86 108 80 112 60 112 C40 112 34 108 34 100 Z" fill="none" stroke="#b9ab96" stroke-width="1.4" opacity=".8"/>
+    <path d="M40 58 C39 72 39.5 88 41.5 100" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".45" fill="none"/>
+    <path d="M30 46 C38 34 82 34 90 46 L88 52 C76 47 44 47 32 52 Z" fill="#e6dccb"/>
+    <path d="M32 52 C44 47 76 47 88 52" fill="none" stroke="#8a6a45" stroke-width="1.6"/>
+    <path d="M80 50 C84 54 86 60 84 64" fill="none" stroke="#8a6a45" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="46" y="78" width="28" height="18" rx="1.5" fill="#e3d3b4"/>
+    <path d="M51 84 H69 M53 89 H67" stroke="#8a7457" stroke-width="1.2" stroke-linecap="round"/>`,
   crate: `${SHADOW}
-    <rect x="25" y="56" width="70" height="56" rx="6" fill="#ddb07a"/>
-    <path d="M25 75 H95 M25 94 H95" stroke="#bb8a52" stroke-width="3"/>
-    <path d="M31 61 L89 107" stroke="#c99660" stroke-width="6" stroke-linecap="round"/>
-    <rect x="25" y="56" width="70" height="56" rx="6" fill="none" stroke="#b07a43" stroke-width="3"/>`,
+    <rect x="27" y="60" width="66" height="50" rx="2" fill="#c7a47b"/>
+    <path d="M27 77 H93 M27 94 H93" stroke="#a8845b" stroke-width="2"/>
+    <path d="M34 64 L86 106" stroke="#b38f66" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+    <path d="M24 60 C40 52 80 52 96 60 L94 66 C80 60 40 60 26 66 Z" fill="#e7dcc8"/>
+    <rect x="27" y="60" width="66" height="50" rx="2" fill="none" stroke="#9c7850" stroke-width="1.6"/>`,
   frame: `${SHADOW}
-    <rect x="28" y="36" width="64" height="74" rx="8" fill="#c99a68"/>
-    <rect x="34" y="42" width="52" height="62" rx="5" fill="#fff4e2"/>
-    <rect x="34" y="42" width="52" height="62" rx="5" fill="none" stroke="#b07a43" stroke-width="1.6" opacity=".5"/>`,
+    <rect x="31" y="38" width="58" height="72" rx="2" fill="#b89767"/>
+    <rect x="31" y="38" width="58" height="72" rx="2" fill="none" stroke="#8d6f45" stroke-width="1.4"/>
+    <rect x="37" y="44" width="46" height="60" rx="1" fill="#f5efe4"/>
+    <rect x="37" y="44" width="46" height="60" rx="1" fill="none" stroke="#000" stroke-opacity=".08" stroke-width="1"/>`,
 };
+
+// Little things on the windowsill for the season (viewBox 0 0 60 60, standing on y=60).
+const SILL = {
+  candle: `<rect x="23" y="54" width="14" height="5" rx="1.5" fill="#a98349"/><rect x="25.5" y="34" width="9" height="21" rx="1" fill="#efe6d4"/><path d="M30 33 C27.5 29 29 25 30 22 C31 25 32.5 29 30 33 Z" fill="#e6b35c"/><circle class="flame-glow" cx="30" cy="28" r="9" fill="#ffd28a" opacity=".22"/>`,
+  pine: `<path d="M23 60 L25 45 H35 L37 60 Z" fill="#cdbfa8"/><path d="M30 46 L27 22 M30 46 L35 26 M30 46 L22 32" stroke="#4a6550" stroke-width="1.4" fill="none"/><g fill="#3f5e49"><ellipse cx="27" cy="25" rx="2" ry="6"/><ellipse cx="35" cy="28" rx="2" ry="6" transform="rotate(20 35 28)"/><ellipse cx="23" cy="33" rx="2" ry="6" transform="rotate(-30 23 33)"/></g><circle cx="33" cy="35" r="2" fill="#9c3f3a"/>`,
+  rose: `<path d="M25 60 C24 52 26 46 28 44 H32 C34 46 36 52 35 60 Z" fill="#dfe3df" opacity=".9"/><path d="M30 44 C30 36 31 28 30 20" stroke="#4f6a52" stroke-width="1.3" fill="none"/><ellipse cx="33" cy="32" rx="3" ry="1.6" fill="#5f7a60" transform="rotate(-30 33 32)"/><path d="M26.5 19 C26 14 29 11 30 11 C31.5 11 34.5 14 33.5 19 C32 21.5 28 21.5 26.5 19 Z" fill="#8e3a3a"/><path d="M28 16 C29 14 31 14 32 16" stroke="#6e2a2a" stroke-width="1" fill="none"/>`,
+  tulips: `<path d="M22 60 C21 52 24 46 26 45 H34 C36 46 39 52 38 60 Z" fill="#d8cdb9"/><path d="M27 45 C26 36 24 30 22 24 M30 45 V20 M33 45 C34 36 36 30 39 25" stroke="#5f7a60" stroke-width="1.3" fill="none"/><g fill="#d4a19a"><path d="M19 25 C19 19 22 17 22 17 C22 17 25 19 25 25 C24 27 20 27 19 25 Z"/><path d="M36 26 C36 20 39 18 39 18 C39 18 42 20 42 26 C41 28 37 28 36 26 Z"/></g><path d="M27 21 C27 15 30 13 30 13 C30 13 33 15 33 21 C32 23 28 23 27 21 Z" fill="#e7d7c3"/>`,
+  daisies: `<path d="M24 60 C23 54 25 48 27 47 H33 C35 48 37 54 36 60 Z" fill="#c9d3d6"/><path d="M28 47 C26 38 24 32 21 27 M30 47 V22 M32 47 C34 40 36 34 39 29" stroke="#5f7a60" stroke-width="1.2" fill="none"/><g fill="#f4efe4"><circle cx="21" cy="26" r="4"/><circle cx="30" cy="21" r="4.5"/><circle cx="39" cy="28" r="4"/></g><g fill="#d7a94e"><circle cx="21" cy="26" r="1.5"/><circle cx="30" cy="21" r="1.7"/><circle cx="39" cy="28" r="1.5"/></g>`,
+  pumpkins: `<ellipse cx="22" cy="51" rx="13" ry="9.5" fill="#c4834a"/><path d="M15 51 C15 44 18 42 18 42 M22 42 V60 M29 51 C29 44 26 42 26 42" stroke="#a96a35" stroke-width="1.1" fill="none" opacity=".7"/><path d="M22 42 C22 38 24 36 25 36" stroke="#5f5a3c" stroke-width="2" fill="none" stroke-linecap="round"/><ellipse cx="41" cy="54" rx="9" ry="6.5" fill="#e5d9c2"/><path d="M41 47.5 V60.5 M36 54 C36 50 38 48 38 48 M46 54 C46 50 44 48 44 48" stroke="#c9b997" stroke-width="1" fill="none"/><path d="M41 48 C41 45 42.5 44 43.5 44" stroke="#5f5a3c" stroke-width="1.6" fill="none" stroke-linecap="round"/>`,
+  lantern: `<ellipse cx="30" cy="49" rx="15" ry="11" fill="#c4834a"/><path d="M22 49 C22 41 25 39 25 39 M30 38 V60 M38 49 C38 41 35 39 35 39" stroke="#a96a35" stroke-width="1.1" fill="none" opacity=".6"/><path d="M30 38 C30 34 32 32 33 32" stroke="#5f5a3c" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M23.5 45 L27 43 L28 46 Z M36.5 45 L33 43 L32 46 Z M24 51 C27 55 33 55 36 51 C33 53 27 53 24 51 Z" fill="#f1c776"/><circle class="flame-glow" cx="30" cy="49" r="14" fill="#ffc874" opacity=".16"/>`,
+};
+const SEASON_SILL = {
+  holidays: ['pine', 'candle'],
+  winter: ['candle'],
+  valentines: ['rose'],
+  spring: ['tulips'],
+  summer: ['daisies'],
+  autumn: ['pumpkins'],
+  harvest: ['pumpkins', 'candle'],
+  halloween: ['lantern'],
+};
+
+// Keepsakes that arrive at milestones.
+const KEEPSAKE = {
+  'one-week': { cls: 'ks-frame', title: 'One week together', svg: `<svg viewBox="0 0 40 50"><rect x="1" y="1" width="38" height="48" rx="1" fill="#b89767" stroke="#8d6f45" stroke-width="1"/><rect x="5" y="5" width="30" height="40" fill="#f3ede2"/><rect x="8" y="9" width="24" height="31" fill="#dfe6e3"/><circle cx="25" cy="16" r="3" fill="#efe3c4"/><path d="M8 32 C13 26 17 27 21 31 C24 28 28 27 32 30 V40 H8 Z" fill="#9fb09a"/><path d="M8 36 C14 33 22 34 32 35 V40 H8 Z" fill="#7f927b"/></svg>` },
+  'one-year': { cls: 'ks-portrait', title: 'A year together', svg: `<svg viewBox="0 0 40 50"><rect x="1" y="1" width="38" height="48" rx="2" fill="#c3a16a" stroke="#8d6f45" stroke-width="1.2"/><rect x="4" y="4" width="32" height="42" rx="1" fill="none" stroke="#e5cf9f" stroke-width=".8"/><ellipse cx="20" cy="25" rx="12" ry="16" fill="#2f3a35"/><g fill="#a8743f"><circle cx="14" cy="17" r="3.4"/><circle cx="26" cy="17" r="3.4"/><ellipse cx="20" cy="23" rx="7" ry="6.4"/><path d="M11 40 C11 31 15 29 20 29 C25 29 29 31 29 40 Z"/></g><ellipse cx="20" cy="25" rx="3" ry="2.2" fill="#d9bf96"/><path d="M14 31 C17 33 23 33 26 31 L25 34 C22 35.5 18 35.5 15 34 Z" fill="#3f5e49"/></svg>` },
+  'one-month': { cls: 'ks-lamp', title: 'A month together', svg: `<svg viewBox="0 0 40 120" preserveAspectRatio="xMidYMax meet"><defs><radialGradient id="ks-lamp-glow"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".55"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient></defs><circle class="glow" cx="20" cy="30" r="40" fill="url(#ks-lamp-glow)"/><path d="M8 34 L12 12 H28 L32 34 Z" fill="#ece2cf"/><path d="M8 34 L12 12 H28 L32 34 Z" fill="none" stroke="#cdbd9f" stroke-width="1"/><path d="M20 34 V112" stroke="#a17c45" stroke-width="1.8"/><ellipse cx="20" cy="114" rx="9" ry="3" fill="#8d6a3b"/></svg>` },
+  'hundred-days': { cls: 'ks-tree', title: 'One hundred days', svg: `<svg viewBox="0 0 60 140" preserveAspectRatio="xMidYMax meet"><path d="M30 112 C30 90 28 70 31 40" stroke="#6b5440" stroke-width="2.2" fill="none"/><g fill="#5f7559"><ellipse cx="22" cy="44" rx="9" ry="13" transform="rotate(-25 22 44)"/><ellipse cx="40" cy="36" rx="9" ry="13" transform="rotate(28 40 36)"/><ellipse cx="30" cy="22" rx="9" ry="13"/><ellipse cx="20" cy="68" rx="8" ry="12" transform="rotate(-40 20 68)"/><ellipse cx="41" cy="62" rx="8" ry="12" transform="rotate(38 41 62)"/></g><g fill="#728a6b"><ellipse cx="34" cy="50" rx="7" ry="11" transform="rotate(20 34 50)"/><ellipse cx="25" cy="32" rx="7" ry="10" transform="rotate(-12 25 32)"/><ellipse cx="38" cy="80" rx="6" ry="9" transform="rotate(30 38 80)"/></g><path d="M16 110 H44 L41 136 H19 Z" fill="#d9d0c1"/><path d="M16 110 H44 L43.4 115 H16.6 Z" fill="#c4b9a7"/></svg>` },
+  'fifty-memories': { cls: 'ks-books', title: 'Fifty memories', svg: `<svg viewBox="0 0 60 36" preserveAspectRatio="xMidYMax meet"><rect x="4" y="26" width="52" height="9" rx="1" fill="#3f5e49"/><rect x="8" y="17" width="44" height="9" rx="1" fill="#8c3d38"/><rect x="6" y="8" width="46" height="9" rx="1" fill="#5f6f86"/><path d="M10 30.5 H52 M12 21.5 H48 M10 12.5 H48" stroke="#e3cf9f" stroke-width=".7" opacity=".7"/></svg>` },
+};
+
+const WX_LABEL = { clear: 'Clear', partly: 'Partly cloudy', cloudy: 'Overcast', fog: 'Fog', drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storm: 'Thunderstorm' };
 
 const svg = (inner) => `<svg viewBox="0 0 120 120" aria-hidden="true">${inner}</svg>`;
 
@@ -44,6 +79,8 @@ export class Room {
   constructor(app) {
     this.app = app;
     this.objects = {};
+    this.season = null;
+    this.milestones = [];
     this.el = $('#roomShelf');
     this.el.classList.remove('hidden');
     let t;
@@ -60,9 +97,14 @@ export class Room {
 
   async load() {
     try {
-      this.objects = (await api('/api/room')).objects || {};
+      const r = await api('/api/room');
+      this.objects = r.objects || {};
+      this.season = r.season || null;
+      this.milestones = r.milestones || [];
     } catch {}
     this.render();
+    this.renderSeason();
+    this.renderKeepsakes();
   }
 
   setObject(sid, obj) {
@@ -75,6 +117,44 @@ export class Room {
     }
   }
 
+  // ---------- the window ----------
+  setWeather(w) {
+    this.weather = w || null;
+    const win = $('#window');
+    if (!win) return;
+    for (const c of [...win.classList]) if (c.startsWith('w-')) win.classList.remove(c);
+    const forced = new URLSearchParams(location.search).get('wx'); // ?wx=snow etc., for screenshots
+    const kind = forced || w?.kind;
+    if (kind) win.classList.add(`w-${kind}`);
+    const cold = (w && (w.units === 'C' ? w.temp <= 0 : w.temp <= 32)) || ['winter', 'holidays'].includes(this.season);
+    win.classList.toggle('cold', !!cold);
+    $('#wxLabel').textContent = w && !forced ? `${Math.round(w.temp)}° · ${WX_LABEL[w.kind] || ''}` : forced ? WX_LABEL[forced] || '' : '';
+  }
+
+  renderSeason() {
+    for (const c of [...this.el.classList]) if (c.startsWith('season-')) this.el.classList.remove(c);
+    const season = new URLSearchParams(location.search).get('season') || this.season;
+    if (season) this.el.classList.add(`season-${season}`);
+    $('#sillItems').innerHTML = (SEASON_SILL[season] || []).map((k) => `<svg viewBox="0 0 60 60" aria-hidden="true">${SILL[k]}</svg>`).join('');
+    this.setWeather(this.weather);
+  }
+
+  renderKeepsakes() {
+    const forced = new URLSearchParams(location.search).get('keepsakes'); // ?keepsakes=all for screenshots
+    const have = new Set(forced === 'all' ? Object.keys(KEEPSAKE) : this.milestones.map((m) => m.id));
+    if (have.has('one-year')) have.delete('one-week');
+    $('#keepsakes').innerHTML = [...have]
+      .filter((id) => KEEPSAKE[id])
+      .map((id) => {
+        const k = KEEPSAKE[id];
+        const at = this.milestones.find((m) => m.id === id)?.at;
+        const when = at ? ` (${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })})` : '';
+        return `<span class="ks ${k.cls}" title="${esc(k.title + when)}" role="img" aria-label="${esc(k.title)}">${k.svg}</span>`;
+      })
+      .join('');
+  }
+
+  // ---------- the shelf ----------
   // Oldest first, so the shelf fills left to right as he learns.
   list() {
     return this.app.skills.visible().sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
@@ -83,16 +163,16 @@ export class Room {
   render() {
     const items = this.list();
     const width = this.el.clientWidth || innerWidth * 0.92;
-    const per = Math.max(3, Math.floor(width / 70));
+    const per = Math.max(3, Math.floor(width / 66));
     const rows = items.length > per - 2 && innerHeight > 820 ? 2 : 1;
-    const cap = per * rows - 2; // plant and honey jar bookend the shelf
+    const cap = per * rows - 2; // a plant and a honey jar bookend the shelf
     const shown = items.slice(0, Math.max(0, items.length > cap ? cap - 1 : cap));
     const extra = items.length - shown.length;
     const cells = [{ decor: 'plant' }, ...shown.map((s) => ({ s })), extra > 0 ? { more: extra } : { decor: 'honey' }];
     const rowsHtml = [];
     for (let r = 0; r < rows; r++) rowsHtml.push(cells.slice(r * per, (r + 1) * per));
     this.el.innerHTML = rowsHtml
-      .map((row) => `<div class="shelf-row">${row.map((c) => this.cell(c)).join('')}</div><div class="plank"><i></i><i></i></div>`)
+      .map((row) => `<div class="shelf-row">${row.map((c) => this.cell(c)).join('')}</div><div class="plank"></div>`)
       .join('');
     for (const b of this.el.querySelectorAll('.obj[data-id]')) this.wire(b);
     const more = this.el.querySelector('.obj.more');
@@ -101,14 +181,14 @@ export class Room {
   }
 
   cell(c) {
-    if (c.decor) return `<button class="obj decor" type="button" aria-label="${c.decor === 'plant' ? 'A little plant' : 'A jar of honey'}">${svg(DECOR[c.decor])}</button>`;
-    if (c.more) return `<button class="obj more" type="button" aria-label="${c.more} more skills">${svg(DECOR.crate)}<span class="obj-emoji">+${c.more}</span></button>`;
+    if (c.decor) return `<button class="obj decor" type="button" aria-label="${c.decor === 'plant' ? 'A small olive tree' : 'A jar of honey'}">${svg(DECOR[c.decor])}</button>`;
+    if (c.more) return `<button class="obj more" type="button" aria-label="${c.more} more skills">${svg(DECOR.crate)}<span class="obj-ico">+${c.more}</span></button>`;
     const s = c.s;
     const ready = s.live || s.pending;
     const drawn = ready && this.objects[s.id]?.svg ? sanitizeSvg(this.objects[s.id].svg, { prefix: `r-${s.id}-` }).svg : '';
-    const art = drawn ? svg(drawn) : `${svg(ready ? DECOR.frame : DECOR.crate)}<span class="obj-emoji ${ready ? '' : 'up'}">${esc(s.emoji || '🧸')}</span>`;
+    const art = drawn ? svg(drawn) : ready ? `${svg(DECOR.frame)}<span class="obj-ico">${icon(s.icon || guessIcon(`${s.name} ${s.description}`))}</span>` : svg(DECOR.crate);
     const cls = ['obj', s.pending ? 'new' : '', !ready ? 'building' : ''].join(' ');
-    const tag = s.pending ? '<span class="obj-tag">New!</span>' : !ready ? '<span class="obj-tag hat">⛑️</span>' : '';
+    const tag = s.pending ? '<span class="obj-tag">New</span>' : !ready ? `<span class="obj-tag hat">${icon('pencil')}</span>` : '';
     return `<button class="${cls}" type="button" data-id="${esc(s.id)}" aria-label="${esc(s.name)}" title="${esc(s.name)}">${art}${tag}</button>`;
   }
 
@@ -161,7 +241,12 @@ export class Room {
       `<button class="outfit ${!w.current ? 'on' : ''}" data-id="none"><img src="/api/wardrobe/none.png" alt="" class="o-plain"><b>Just my scarf</b></button>` +
       items.map((x) => `<button class="outfit ${x.id === w.current ? 'on' : ''}" data-id="${esc(x.id)}"><img src="${esc(x.thumb)}" alt="" loading="lazy"><b>${esc(x.name)}</b></button>`).join('');
     const plain = grid.querySelector('.o-plain');
-    plain.onerror = () => plain.replaceWith(Object.assign(document.createElement('span'), { className: 'o-none', textContent: '🧸' }));
+    plain.onerror = () => {
+      const ph = document.createElement('span');
+      ph.className = 'o-none';
+      ph.innerHTML = icon('hanger');
+      plain.replaceWith(ph);
+    };
     for (const b of grid.querySelectorAll('.outfit')) {
       b.onclick = async () => {
         try {
@@ -185,7 +270,7 @@ export class Room {
       closeSheet('sheetWardrobe');
       this.app.bear.setMood('focused', 6000);
       this.app.bear.act('think');
-      this.app.setStatus(`${this.app.nick} is designing it… (about a minute)`, 8000);
+      this.app.setStatus(`${this.app.nick} is designing it (about a minute)`, 8000);
     } catch (e) {
       toast(e.message);
     }

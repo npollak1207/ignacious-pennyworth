@@ -24,22 +24,36 @@ function offsetMs(date, tz) {
   return Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm, p.ss) - Math.floor(date.getTime() / 1000) * 1000;
 }
 
-// "2026-12-10T09:00" (wall-clock time in tz) -> Date. Handles daylight-saving changes.
+// "2026-12-10T09:00" (wall-clock time in tz) -> Date. Handles daylight-saving changes: a time that happens
+// twice (the autumn night) is the first one; a time that doesn't exist (the hour skipped in spring) moves
+// forward by the size of the jump (02:30 -> 03:30), like a wall clock would.
+// The returned Date remembers the wall time it was asked for (date.wall), so addLocalDays can keep 02:30 on
+// the following days even though that one night it fell at 03:30.
 export function zonedToDate(local, tz) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2}))?/.exec(String(local || '').trim());
   if (!m) return null;
-  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 9), +(m[5] || 0));
-  let t = guess - offsetMs(new Date(guess), tz);
-  t = guess - offsetMs(new Date(t), tz);
-  return new Date(t);
+  const want = { y: +m[1], m: +m[2], d: +m[3], hh: +(m[4] || 9), mm: +(m[5] || 0) };
+  const guess = Date.UTC(want.y, want.m - 1, want.d, want.hh, want.mm);
+  if (!Number.isFinite(guess)) return null;
+  // The offsets a day either side cover the one transition that can be near this time.
+  const candidates = [...new Set([offsetMs(new Date(guess - 86400000), tz), offsetMs(new Date(guess), tz), offsetMs(new Date(guess + 86400000), tz)])].map((o) => guess - o);
+  const exact = candidates.filter((t) => {
+    const p = parts(new Date(t), tz);
+    return p.y === want.y && p.m === want.m && p.d === want.d && p.hh === want.hh && p.mm === want.mm;
+  });
+  const t = exact.length ? Math.min(...exact) : Math.max(...candidates);
+  const d = new Date(t);
+  // Dates roll over like Date.UTC does (Feb 30 -> Mar 2); only a real wall time is remembered.
+  if (want.hh < 24 && want.mm < 60) Object.defineProperty(d, 'wall', { value: { hh: want.hh, mm: want.mm } });
+  return d;
 }
 
-// Wall-clock string N days after a date's local day, keeping the local time of day.
-export function addLocalDays(date, days, tz) {
+// The date N days after a date's local day, at the same wall-clock time (the one it was made for, if known).
+export function addLocalDays(date, days, tz, wall = date.wall) {
   const p = parts(date, tz);
   const d = new Date(Date.UTC(p.y, p.m - 1, p.d + days));
   const pad = (n) => String(n).padStart(2, '0');
-  return zonedToDate(`${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(p.hh)}:${pad(p.mm)}`, tz);
+  return zonedToDate(`${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(wall?.hh ?? p.hh)}:${pad(wall?.mm ?? p.mm)}`, tz);
 }
 
 export function human(date, tz) {

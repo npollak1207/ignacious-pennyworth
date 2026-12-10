@@ -9,7 +9,8 @@
     "phone-setup": "node scripts/phone-setup.mjs",
     "export-site": "node scripts/export-site.mjs",
     "screenshots": "node --env-file-if-exists=.env scripts/screenshots.mjs",
-    "autostart": "node scripts/autostart.mjs"
+    "autostart": "node scripts/autostart.mjs",
+    "tailscale": "node scripts/tailscale.mjs"
   },
   "engines": {
     "node": ">=22"

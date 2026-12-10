@@ -160,6 +160,22 @@ export function clip(s, n) {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
 
+// Strips emoji and simple emoticons from text she will see or hear (he never uses them).
+const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}‍︎️⃣]/gu;
+const EMOTICON = /(^|\s)(?:[:;=8][-'^]?[)(\]\[DPpOo3|\\/*]+|<\/?3+|\^_+\^|[xX]D)(?=$|\s|[.,!?])/g;
+// For streamed chunks: only removes the pictographs, never touches spacing.
+export function stripEmoji(s) {
+  return String(s ?? '').replace(EMOJI, '');
+}
+export function noEmoji(s) {
+  return String(s ?? '')
+    .replace(EMOJI, '')
+    .replace(EMOTICON, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,!?])/g, '$1')
+    .trim();
+}
+
 export function log(...a) {
   console.log(new Date().toISOString().slice(11, 19), ...a);
 }

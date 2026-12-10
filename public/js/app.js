@@ -9,6 +9,8 @@ import { Panels } from './panels.js';
 import { setupPip } from './pip.js';
 import { Room } from './room.js';
 import { Notices } from './notices.js';
+import { hydrateIcons } from './icons.js';
+import { Wake } from './wake.js';
 
 const app = {
   state: null,
@@ -76,7 +78,7 @@ app.fx = (e) => {
       if (e.action) app.bear.act(e.action);
       break;
     case 'memory':
-      toast(`💭 ${app.nick} will remember that`);
+      toast(`${app.nick} will remember that`);
       app.bear.act('nod');
       break;
     case 'build':
@@ -91,6 +93,9 @@ app.fx = (e) => {
       break;
     case 'renamed':
       app.applyName(e.name);
+      break;
+    case 'bedtime':
+      app.setBedtime(e);
       break;
     case 'ability':
       app.bear.act('think');
@@ -139,6 +144,7 @@ function micUi() {
 
 async function startVoice() {
   if (app.session.on || app.sleepy) return;
+  app.wake?.pause(true);
   app.session = { on: true, ready: false, connecting: true };
   micUi();
   app.setStatus('Waking up…');
@@ -181,7 +187,8 @@ function endVoice(fromSocket) {
   app.ws = null;
   stopCamera();
   micUi();
-  if (!app.sleepy) app.setStatus('Tap the paw to talk');
+  if (!app.sleepy) app.setStatus('Tap to talk');
+  app.wake?.pause(false);
 }
 
 function onLiveAudio(buf) {
@@ -199,7 +206,10 @@ const TOOL_STATUS = {
   remember: 'Writing that down…',
   recall: 'Remembering…',
   forget: 'Forgetting…',
-  build_skill: 'Putting on the hard hat…',
+  build_skill: 'Putting on his spectacles…',
+  schedule_moment: 'Making a note of it…',
+  design_outfit: 'Sketching something to wear…',
+  bedtime: 'Dimming the lights…',
   change_skill: 'Back to the workbench…',
   open_skill: 'Opening…',
   workshop_status: 'Checking the workshop…',
@@ -293,7 +303,7 @@ app.send = async (text) => {
   if (!text && !photo) return;
   setPhoto(null);
   if (app.session.ready && app.ws?.readyState === 1) {
-    app.caption('her', text || '📷');
+    app.caption('her', text || 'A photo');
     app.herTurnOpen = true;
     if (photo) app.ws.send(JSON.stringify({ type: 'photo', data: photo.data, mime: 'image/jpeg', text }));
     else app.ws.send(JSON.stringify({ type: 'text', text }));
@@ -301,7 +311,7 @@ app.send = async (text) => {
     return;
   }
   if (app.sleepy) return toast(`${app.nick} is asleep until tomorrow`);
-  app.caption('her', text || '📷');
+  app.caption('her', text || 'A photo');
   app.caption('bear', '');
   app.awaiting = true;
   app.setStatus('Thinking…');
@@ -356,7 +366,7 @@ app.send = async (text) => {
     toast('Could not reach the server');
   } finally {
     app.awaiting = false;
-    if (!app.sleepy) app.setStatus(app.session.on ? 'Listening' : 'Tap the paw to talk');
+    if (!app.sleepy) app.setStatus(app.session.on ? 'Listening' : 'Tap to talk');
   }
 };
 
@@ -436,15 +446,38 @@ function tick() {
 }
 
 function timeOfDay() {
+  const now = Date.now();
   const h = new Date().getHours();
   const forced = new URLSearchParams(location.search).get('sky'); // ?sky=night etc., for screenshots
-  const cls = ['dawn', 'day', 'dusk', 'night'].includes(forced) ? `sky-${forced}` : h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
+  const w = app.state?.weather;
+  const rise = Date.parse(w?.sunrise || '');
+  const set = Date.parse(w?.sunset || '');
+  let cls;
+  if (['dawn', 'day', 'dusk', 'night'].includes(forced)) cls = `sky-${forced}`;
+  else if (rise && set && new Date(rise).toDateString() === new Date().toDateString()) {
+    const M = 45 * 60000;
+    cls = now < rise - M || now > set + M ? 'sky-night' : now < rise + M ? 'sky-dawn' : now > set - M ? 'sky-dusk' : 'sky-day';
+  } else cls = h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
   $('#app').className = cls;
-  document.querySelector('meta[name=theme-color]').content = cls === 'sky-night' ? '#26264d' : '#f7e4c8';
+  const dark = cls === 'sky-night' || document.body.classList.contains('bedtime');
+  document.querySelector('meta[name=theme-color]').content = dark ? '#2a2529' : '#efe8dd';
 }
+app.timeOfDay = timeOfDay;
+app.startVoice = () => startVoice();
+
+// Bedtime story: lamplight, nightcap, a softer face. Ends on its own or when she says good morning.
+app.setBedtime = (b) => {
+  const on = !!b?.on;
+  app.state.bedtime = b || { on: false };
+  document.body.classList.toggle('bedtime', on);
+  app.bear.setBedtime(on);
+  timeOfDay();
+  if (on && !app.session.on) app.setStatus('Bedtime story', 4000);
+};
 
 // ---------- start ----------
 async function boot() {
+  hydrateIcons();
   wireSheets();
   timeOfDay();
   setInterval(timeOfDay, 60000);
@@ -467,6 +500,9 @@ async function boot() {
   app.applyName(st.bearName);
   app.skills.render(st.skills);
   app.room.load();
+  app.room.setWeather(st.weather);
+  timeOfDay();
+  if (st.bedtime?.on) app.setBedtime(st.bedtime);
   if (st.outfit) app.bear.setOutfit(st.outfit.slots);
   setTimeout(() => app.notices.load(), 900);
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
@@ -490,6 +526,13 @@ async function boot() {
     const r = JSON.parse(e.data);
     app.room.setObject(r.skill, r.object);
   });
+  events.addEventListener('weather', (e) => {
+    app.state.weather = JSON.parse(e.data);
+    app.room.setWeather(app.state.weather);
+    timeOfDay();
+  });
+  events.addEventListener('bedtime', (e) => app.setBedtime(JSON.parse(e.data)));
+  events.addEventListener('milestone', () => app.room.load());
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
     app.state.spend = s;
@@ -522,7 +565,7 @@ async function boot() {
     if (app.session.ready && app.ws?.readyState === 1) {
       app.ws.send(JSON.stringify({ type: 'photo', data, mime: 'image/jpeg' }));
       app.awaiting = true;
-      toast('📷 Shown to ' + app.nick);
+      toast(`Shown to ${app.nick}`);
     } else {
       setPhoto({ data });
       $('#typeBar').classList.remove('hidden');
@@ -551,6 +594,14 @@ async function boot() {
 
   requestAnimationFrame(tick);
   setTimeout(() => app.bear.act('wave'), 600);
+  // Hands-free: "Hey Ignacious" heard on this device starts a conversation.
+  app.wake = new Wake(app, () => {
+    if (app.session.on || app.sleepy) return;
+    app.bear.setMood('curious', 2500);
+    app.bear.lookAt(0, 0);
+    startVoice();
+  });
+  app.wake.restore();
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // Deep links used by screenshots and by notifications: ?mood=happy&act=wave&open=skill-id
@@ -561,6 +612,7 @@ async function boot() {
 }
 
 function showLock() {
+  hydrateIcons();
   $('#lock').hidden = false;
   new Bear($('#lockBear')).setMood('curious', 0);
   $('#lockForm').onsubmit = async (e) => {
@@ -568,8 +620,8 @@ function showLock() {
     try {
       await api('/api/login', { passphrase: $('#lockPass').value });
       location.reload();
-    } catch {
-      toast('That is not the secret word');
+    } catch (err) {
+      toast(err.status === 429 ? err.message : 'That is not the passphrase');
     }
   };
 }

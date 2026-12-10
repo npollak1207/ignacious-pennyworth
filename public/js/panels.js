@@ -1,5 +1,7 @@
 // The journal (what the bear remembers, its diary, past chats) and the settings sheet.
 import { $, $$, esc, api, toast, openSheet, closeSheet, ago } from './ui.js';
+import { icon } from './icons.js';
+import { wakeSupported } from './wake.js';
 
 export class Panels {
   constructor(app) {
@@ -20,7 +22,7 @@ export class Panels {
     $('#pushOn').onclick = async () => {
       try {
         await app.notices.enablePush();
-        toast('🔔 Notifications are on for this device');
+        toast('Notifications are on for this device');
         this.renderPush();
       } catch (e) {
         toast(e.message);
@@ -34,6 +36,15 @@ export class Panels {
         toast(e.message);
       }
     };
+    $('#wakeToggle').onchange = (e) => {
+      if (e.target.checked && !app.wake.ready) {
+        e.target.checked = false;
+        return this.trainWake();
+      }
+      app.wake.setEnabled(e.target.checked);
+      this.renderWake();
+    };
+    $('#wakeTrain').onclick = () => this.trainWake();
     $('#furToggle').onchange = (e) => {
       localStorage.setItem('brumm-fur', e.target.checked ? '1' : '0');
       app.bear.setFur(e.target.checked);
@@ -45,8 +56,8 @@ export class Panels {
     openSheet('sheetJournal');
     $('#journalBody').innerHTML = '<p class="muted">Opening the journal…</p>';
     try {
-      const [mem, inbox] = await Promise.all([api('/api/memory'), api('/api/inbox').catch(() => ({ items: [], upcoming: [] }))]);
-      this.mem = { ...mem, inbox: inbox.items, upcoming: inbox.upcoming };
+      const [mem, inbox, taste] = await Promise.all([api('/api/memory'), api('/api/inbox').catch(() => ({ items: [], upcoming: [] })), api('/api/taste').catch(() => ({ notes: [] }))]);
+      this.mem = { ...mem, inbox: inbox.items, upcoming: inbox.upcoming, taste: taste.notes || [] };
     } catch {
       $('#journalBody').innerHTML = '<p class="muted">The journal would not open.</p>';
       return;
@@ -69,8 +80,8 @@ export class Panels {
       body.innerHTML = facts
         .map(
           (f) => `<div class="mem" data-id="${esc(f.id)}"><p>${esc(f.text)}<small>${esc(f.category || '')} · ${ago(f.createdAt)}</small></p>
-          <button class="pin ${f.pinned ? 'on' : ''}" aria-label="${f.pinned ? 'Unpin' : 'Always remember'}" title="Always remember">📌</button>
-          <button class="del" aria-label="Forget this" title="Forget">🗑️</button></div>`,
+          <button class="pin ${f.pinned ? 'on' : ''}" aria-label="${f.pinned ? 'Unpin' : 'Always remember'}" title="Always remember">${icon('pin')}</button>
+          <button class="del" aria-label="Forget this" title="Forget">${icon('trash')}</button></div>`,
         )
         .join('');
       for (const row of $$('.mem', body)) {
@@ -84,7 +95,7 @@ export class Panels {
         row.querySelector('.del').onclick = async () => {
           if (row.dataset.confirm !== '1') {
             row.dataset.confirm = '1';
-            return toast('Tap 🗑️ again to forget it');
+            return toast('Tap again to forget it');
           }
           await api(`/api/memory/${id}`, undefined, 'DELETE').catch(() => {});
           m.facts = m.facts.filter((x) => x.id !== id);
@@ -92,13 +103,45 @@ export class Panels {
           this.app.bear.setMood('thinking', 1500);
         };
       }
+    } else if (this.tab === 'taste') {
+      const notes = m.taste || [];
+      body.innerHTML =
+        `<p class="fine" style="margin:0 2px 8px">What ${name} has learned you like, from what you keep, change and use. He uses it when he builds and designs.</p>` +
+        (notes.length
+          ? notes.map((t) => `<div class="mem" data-id="${esc(t.id)}"><p>${esc(t.text)}<small>${t.source === 'creator' ? 'Added by hand' : `Learned ${esc(ago(t.at))}`}</small></p>${t.n > 1 ? `<span class="n" title="Seen this many times">${t.n}×</span>` : ''}<button class="del" aria-label="Forget this" title="Forget">${icon('trash')}</button></div>`).join('')
+          : `<p class="muted">Nothing yet. ${name} learns as you keep, change or skip the things he makes.</p>`) +
+        `<form class="taste-add" id="tasteAdd"><input maxlength="200" placeholder="Add one: “Loves sage green”, “No timers”…" aria-label="Add a note about her taste"><button class="primary">Add</button></form>`;
+      for (const row of $$('.mem', body)) {
+        row.querySelector('.del').onclick = async () => {
+          if (row.dataset.confirm !== '1') {
+            row.dataset.confirm = '1';
+            return toast('Tap again to forget it');
+          }
+          await api(`/api/taste/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
+          m.taste = notes.filter((x) => x.id !== row.dataset.id);
+          this.renderJournal();
+        };
+      }
+      $('#tasteAdd').onsubmit = async (e) => {
+        e.preventDefault();
+        const inp = e.target.querySelector('input');
+        const text = inp.value.trim();
+        if (!text) return inp.focus();
+        try {
+          const r = await api('/api/taste', { text });
+          m.taste = r.notes || [...notes, { id: String(Date.now()), text, at: new Date().toISOString(), source: 'creator' }];
+          this.renderJournal();
+        } catch (err) {
+          toast(err.message);
+        }
+      };
     } else if (this.tab === 'plans') {
       const up = m.upcoming || [];
       const said = [...(m.inbox || [])].reverse().slice(0, 12);
       body.innerHTML =
         `<h3 class="j-h">Coming up</h3>` +
         (up.length
-          ? up.map((x) => `<div class="mem plan" data-id="${esc(x.id)}"><p>${esc(x.text)}<small>${esc(x.when)}${x.repeat ? ` · every ${esc(x.repeat.replace('ly', '').replace('dai', 'day'))}` : ''}</small></p><button class="del" aria-label="Cancel" title="Cancel">✕</button></div>`).join('')
+          ? up.map((x) => `<div class="mem plan" data-id="${esc(x.id)}"><p>${esc(x.text)}<small>${esc(x.when)}${x.repeat ? ` · every ${esc(x.repeat.replace('ly', '').replace('dai', 'day'))}` : ''}</small></p><button class="del" aria-label="Cancel" title="Cancel">${icon('close')}</button></div>`).join('')
           : `<p class="muted">Nothing planned. Ask ${name} to remind you of something!</p>`) +
         `<h3 class="j-h">Said on ${name}'s own</h3>` +
         (said.length ? said.map((x) => `<div class="chat-line bear" title="${esc(ago(x.at))}">${esc(x.text)}<small> · ${esc(ago(x.at))}</small></div>`).join('') : `<p class="muted">Nothing yet.</p>`);
@@ -106,7 +149,7 @@ export class Panels {
         row.querySelector('.del').onclick = async () => {
           if (row.dataset.confirm !== '1') {
             row.dataset.confirm = '1';
-            return toast('Tap ✕ again to cancel it');
+            return toast('Tap again to cancel it');
           }
           await api(`/api/moments/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
           m.upcoming = up.filter((x) => x.id !== row.dataset.id);
@@ -147,6 +190,16 @@ export class Panels {
     f.pIdeas.checked = pr.ideas !== false;
     f.pOutfits.checked = pr.outfits !== false;
     f.selfRepair.checked = st.selfRepair !== false;
+    f.pBedtime.checked = pr.bedtime === true;
+    f.pBedtimeAt.value = pr.bedtimeAt || '22:30';
+    f.units.value = st.units || 'F';
+    f.locationQuery.value = st.location?.name || '';
+    f.locationQuery.dataset.was = st.location?.name || '';
+    f.keepAwake.checked = st.keepAwake !== false;
+    const w = st.weather;
+    $('#wxInfo').textContent = st.location ? (w ? `Now in ${w.place || st.location.name}: ${Math.round(w.temp)}°${w.units || ''}, ${w.kind}. Only the town's coordinates are sent to Open-Meteo.` : 'Looking outside…') : 'Set her town and his window shows the real weather there.';
+    this.renderRemote();
+    this.renderWake();
     this.renderPush();
     openSheet('sheetSettings');
     try {
@@ -154,7 +207,43 @@ export class Panels {
       this.renderSpend(u);
     } catch {}
     const bk = st.backups?.last ? `last ${ago(st.backups.last)}` : 'none yet';
-    $('#sysInfo').textContent = `Skills: ${this.app.skills.visible().length} · Memories: ${st.memories} · Self-testing browser: ${st.chrome ? 'ready' : 'missing (builds cannot run their tests)'} · Backups: ${bk}`;
+    $('#sysInfo').textContent = `Skills ${this.app.skills.visible().length} · Memories ${st.memories} · Test browser ${st.chrome ? 'ready' : 'missing'} · Backups ${bk}`;
+  }
+
+  renderRemote() {
+    const r = this.app.state.remote;
+    const el = $('#remoteInfo');
+    if (!r) return (el.innerHTML = '');
+    el.innerHTML = r.serving && r.url
+      ? `<b>Away from home:</b> on, privately through Tailscale. Her phone (signed in to Tailscale) can open <code>${esc(r.url)}</code> from anywhere.`
+      : r.tailscale
+        ? '<b>Away from home:</b> Tailscale is installed. Run <code>npm run tailscale</code> on this computer to switch it on.'
+        : '<b>Away from home:</b> off. Install Tailscale on this computer and her phone, then run <code>npm run tailscale</code>.';
+  }
+
+  renderWake() {
+    const w = this.app.wake;
+    const ok = wakeSupported();
+    $('#wakeToggle').checked = ok && w.enabled && w.ready;
+    $('#wakeToggle').disabled = !ok;
+    $('#wakeTrain').hidden = !ok;
+    $('#wakeTrain').lastChild.textContent = w.ready ? 'Teach it again' : 'Teach it my voice';
+    $('#wakeInfo').textContent = !ok
+      ? 'Needs the secure home address (https) to use the microphone.'
+      : w.ready
+        ? 'Recognised on this device from your three recordings. Nothing leaves the phone until he wakes up.'
+        : 'Record the phrase three times first, so it knows your voice.';
+  }
+
+  async trainWake() {
+    const box = $('#wakeTrainBox');
+    try {
+      await this.app.wake.train(box, this.app.nick);
+      this.app.bear.act('nod');
+    } catch (e) {
+      box.innerHTML = `<p>${esc(e.message || 'The microphone did not start.')}</p>`;
+    }
+    this.renderWake();
   }
 
   async renderPush() {
@@ -204,10 +293,18 @@ export class Panels {
       voice: f.voice.value,
       micMode: f.micMode.value,
       approval: f.approval.value,
-      budget: { dailyUsd: +f.dailyUsd.value, perBuildUsd: +f.perBuildUsd.value },
-      proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked },
+      proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked, bedtime: f.pBedtime.checked, bedtimeAt: f.pBedtimeAt.value || '22:30' },
       selfRepair: f.selfRepair.checked,
+      units: f.units.value,
+      keepAwake: f.keepAwake.checked,
     };
+    // Empty budget boxes keep the current values instead of turning into $0.
+    const budget = {};
+    if (f.dailyUsd.value.trim() !== '' && Number.isFinite(+f.dailyUsd.value)) budget.dailyUsd = +f.dailyUsd.value;
+    if (f.perBuildUsd.value.trim() !== '' && Number.isFinite(+f.perBuildUsd.value)) budget.perBuildUsd = +f.perBuildUsd.value;
+    if (Object.keys(budget).length) patch.budget = budget;
+    const loc = f.locationQuery.value.trim();
+    if (loc !== (f.locationQuery.dataset.was || '')) patch.locationQuery = loc;
     try {
       const st = await api('/api/config', patch);
       const voiceChanged = st.voice !== this.app.state.voice;

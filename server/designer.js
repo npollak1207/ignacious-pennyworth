@@ -13,6 +13,7 @@ import { parts } from './clock.js';
 import * as skills from './skills.js';
 import { onBuildEvent } from './builder.js';
 import { deliver, routine } from './moments.js';
+import { tasteBrief } from './taste.js';
 
 const WARDROBE = dataPath('wardrobe.json');
 const ROOM = dataPath('room.json');
@@ -27,28 +28,26 @@ export function initDesigner({ baseUrl, broadcast: b }) {
   // Draw room objects for any skill that doesn't have one yet (e.g. made before the room existed),
   // and the wardrobe's picture of him in just his scarf.
   setTimeout(() => fillRoom().catch((e) => log('room fill failed', e.message)), 30_000);
-  setTimeout(async () => {
-    const f = path.join(THUMBS, 'none.png');
-    if (!fs.existsSync(f) && chromePath()) fs.writeFileSync(f, await renderOutfit(null).catch(() => Buffer.alloc(0)));
-  }, 8_000);
+  setTimeout(() => redrawThumbs().catch((e) => log('wardrobe pictures failed', e.message)), 8_000);
   onBuildEvent((ev) => {
     if (ev.type === 'done' && ev.ok && !ev.revision) setTimeout(() => designObject(ev.skill).catch((e) => log('room object failed', e.message)), 2000);
   });
 }
 
 // ---------- shared drawing brief ----------
-const STYLE = `Style: a cozy storybook illustration in flat vector shapes. Soft, rounded forms; gentle two-stop gradients; a slightly darker shade of each colour for edges and creases instead of black outlines; a small white highlight or two. Warm, harmonious colours that go with honey-brown fur (#c98a4b) and cream (#f6e3c4). Charming and simple, never busy.
+const STYLE = `Style: a refined, grown-up illustration in flat vector shapes, like the artwork of a well-made heirloom toy or an elegant picture book for adults, never cartoonish or cute-for-kids. Natural proportions, simple confident silhouettes, a calm muted palette (oat, linen, walnut, sage, slate blue, deep plum, terracotta, brass #b08d57, ink #2b2420) with at most five colours; subtle shading with two-stop gradients and a slightly darker tone of each colour for edges and seams (no black outlines). Textile pieces should look like real tailoring: wool, tweed, velvet, knit, felt, with neat seams and small stitched details. Restrained and balanced, never busy, no faces on objects, no glitter. Colours must sit well beside a warm caramel mohair bear (#a8743f) and oat (#e9dcc6).
 Allowed elements ONLY: g, path, circle, ellipse, rect, line, polyline, polygon, defs, linearGradient, radialGradient, stop. Allowed attributes: geometry, fill, stroke, stroke-width, stroke-linecap, stroke-linejoin, stroke-dasharray, opacity, fill-opacity, stroke-opacity, fill-rule, transform, id, offset, stop-color, stop-opacity, gradientUnits, gradientTransform. Colours as hex or url(#id) for your own gradients. No text, images, filters, masks, clip paths, styles, classes, scripts or links. Use fewer than 120 shapes.`;
 
 const BEAR_MAP = `The bear's SVG coordinates (viewBox -210 -262 420 510; x grows right, y grows down):
-- Head: a rounded shape from y=-190 (top) to y=20 (chin), widest at y=-82 where x runs -122..122. Ears: circles r=38 centered (-84,-158) and (84,-158). Eyes at (-44,-92) and (44,-92) (keep y -112..-72 clear). Muzzle and nose around (0,-60).
+- He is a classic jointed mohair teddy: caramel fur, cream muzzle, small black glass-bead eyes, a stitched nose and mouth, felt paw pads.
+- Head: a rounded shape from y=-190 (top) to y=20 (chin), widest at y=-82 where x runs -122..122. Ears: circles r=38 centered (-84,-158) and (84,-158). Eyes are small beads (r≈12) at (-44,-92) and (44,-92) (keep y -112..-72 clear). Muzzle: a cream oval from y=-80 to y=3, about 108 wide; the nose sits at (0,-62). On screen the head is drawn a little smaller (scaled 0.91 toward the chin at (0,18)); draw head pieces in these coordinates and they scale with it.
 - Neck: his usual knitted scarf is a curved band from x=-92..92: top edge "M-92 2 C-62 30 62 30 92 2", bottom edge "C60 62 -60 62 -90 30"; a tail hangs from (44,58) down to y≈150.
-- Body: y=20 (shoulders) to y=240 (seat), widest x=-128..128 around y=140. Belly patch: ellipse center (0,150) rx 68 ry 64, with a small pink heart patch at (36,120). Arms hang from (-94,66) and (94,66) down to y≈176, about 46 wide. Feet: ellipses at (-74,204) and (74,204).`;
+- Body: y=20 (shoulders) to y=240 (seat), widest x=-128..128 around y=140. No belly patch: plain fur with a stitched seam running down the middle (x=0, y 44..236). Arms hang from (-94,66) and (94,66) down to y≈176, about 46 wide. Feet: ellipses at (-74,204) and (74,204).`;
 
 const SLOTS = `Slots (each optional; give an empty string for slots you don't use):
 - head: worn on the head and moves with it (hats, bows, flower crowns, earmuffs, headbands, antlers). It must sit ON the head: a hat brim around y=-150 resting between or in front of the ears, a bow near an ear. Never cover the eyes or face.
 - neck: replaces his usual scarf (a different scarf, bow tie, collar, bandana, necklace). Wrap it around the neck band area (y about -5..70); a tail may hang lower.
-- body: drawn over his tummy (buttons, a little vest edge, a badge, a pocket, a sweater pattern). Keep the heart patch at (36,120) visible.
+- body: drawn over his chest and tummy (a waistcoat, a cardigan edge, buttons, a pocket square, a sweater pattern). Shapes should follow his body outline and stay inside x -120..120.
 - back: drawn behind his whole body (a cape, wings, a backpack, a scarf trailing behind).`;
 
 function parseJSON(text) {
@@ -125,6 +124,28 @@ export function wear(outfitId, { manual = true } = {}) {
   return { ok: true, wearing: currentOutfit()?.name || 'just my scarf' };
 }
 
+// The wardrobe's pictures are redrawn when the bear himself is redrawn (bump BEAR_LOOK in that case).
+const BEAR_LOOK = 'jointed-mohair-1';
+async function redrawThumbs() {
+  if (!chromePath()) return;
+  const stamp = path.join(THUMBS, '.look');
+  const fresh = fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8').trim() === BEAR_LOOK;
+  const todo = [{ id: 'none', slots: null }, ...wardrobe().items];
+  for (const it of todo) {
+    const f = path.join(THUMBS, `${it.id}.png`);
+    if (fresh && fs.existsSync(f) && fs.statSync(f).size > 0) continue;
+    try {
+      fs.writeFileSync(f, await renderOutfit(it.slots));
+    } catch (e) {
+      log('wardrobe picture failed', it.id, e.message);
+    }
+  }
+  if (!fresh) {
+    fs.writeFileSync(stamp, BEAR_LOOK);
+    log('wardrobe pictures redrawn', todo.length);
+  }
+}
+
 export function thumbPath(outfitId) {
   return /^(w[a-z0-9]+|none)$/.test(outfitId) ? path.join(THUMBS, `${outfitId}.png`) : null;
 }
@@ -145,7 +166,8 @@ export async function designOutfit({ idea, occasion, by = 'her' } = {}) {
 ${BEAR_MAP}
 ${SLOTS}
 ${STYLE}
-Keep it tasteful and cute; one to three pieces is plenty.
+${tasteBrief()}
+Keep it tasteful and refined, like real tailoring; one to three pieces is plenty.
 Answer with JSON only: {"name": "short outfit name", "say": "one short spoken sentence you'd say showing it off", "head": "<g>...</g>", "neck": "", "body": "", "back": ""}`,
         },
       ],
@@ -208,7 +230,7 @@ export function occasionFor(date) {
     [216, 531, 'spring', 'spring (flowers, fresh pastels, a light scarf)'],
     [601, 831, 'summer', 'summer (sunny, breezy, playful)'],
     [901, 1020, 'autumn', 'autumn (falling leaves, warm oranges, a cozy knit)'],
-    [1021, 1031, 'halloween', 'Halloween week (cute and cozy, never scary)'],
+    [1021, 1031, 'halloween', 'Halloween week (cozy and elegant, never scary)'],
     [1101, 1130, 'harvest', 'late autumn and Thanksgiving time (harvest colours, warm and grateful)'],
     [1201, 1231, 'holidays', 'the winter holidays (festive, twinkly, cozy)'],
   ];
@@ -256,10 +278,11 @@ export async function designObject(sid, { force = false } = {}) {
     parts: [
       {
         text: `You are ${c.bearName}, a teddy bear with a cozy room. Every skill you learn becomes a little object on the shelf in your room. Design the object for this skill:
-"${s.emoji || ''} ${s.name}": ${clip(s.description, 300)}
-Make it a charming, recognisable keepsake that hints at what the skill does (for a countdown maybe a little honey-jar calendar, for a game a tiny arcade box, for a journal a book with a ribbon). It stands on a shelf, seen from the front.
+"${s.name}": ${clip(s.description, 300)}
+Make it an elegant, recognisable keepsake that hints at what the skill does (for a countdown a small brass desk calendar, for a game a wooden puzzle box, for a journal a cloth-bound book with a ribbon). It stands on a shelf, seen from the front.
 Draw it in a 120 x 120 box (viewBox "0 0 120 120"): centred on x=60, standing with its base on y=112, about 70-100 units tall, with a soft shadow ellipse under it at y≈112.
 ${STYLE}
+${tasteBrief()}
 Answer with JSON only: {"svg": "<g>...</g>", "label": "two or three word name for the object"}`,
       },
     ],
@@ -268,7 +291,7 @@ Answer with JSON only: {"svg": "<g>...</g>", "label": "two or three word name fo
   let { svg } = sanitizeSvg(first?.svg, { prefix: '' });
   if (!svg) return null;
   const page = (inner) =>
-    `<!DOCTYPE html><html><body style="margin:0;background:#f3e2c7"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">${inner}</svg></body></html>`;
+    `<!DOCTYPE html><html><body style="margin:0;background:#efe8dd"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">${inner}</svg></body></html>`;
   try {
     const shot = await renderPage({ html: page(svg), viewport: { width: 240, height: 240, deviceScaleFactor: 1 } });
     const second = await ask({

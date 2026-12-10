@@ -15,9 +15,15 @@ export const DEFAULTS = {
   // "headphones" keeps it open so she can talk over the bear.
   micMode: 'speaker',
   // Things he does on his own. Each can be switched off in settings.
-  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true },
+  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true, bedtime: false, bedtimeAt: '22:30' },
   // Build a fixed version on his own when a skill she uses keeps hitting errors (still needs approval).
   selfRepair: true,
+  // Where she lives, for the real weather in his window: { name, lat, lon } or null. Set it in Settings by
+  // typing a place (it is looked up once); only the coordinates are sent to the weather service.
+  location: null,
+  units: 'F', // 'F' or 'C'
+  // macOS: keep the computer from sleeping while it is plugged in, so he can talk to her (caffeinate -s).
+  keepAwake: true,
   models: {
     live: 'gemini-4-live',
     chat: 'gemini-4-hydrogen',
@@ -61,24 +67,55 @@ export function config() {
 }
 
 // Only these keys can be changed from the app's settings screen.
-const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair']);
+const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'units', 'keepAwake']);
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+// An IANA timezone name this computer knows (e.g. "America/Chicago").
+export function validTimezone(tz) {
+  if (typeof tz !== 'string' || !tz.trim() || tz.length > 60) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A money amount from the settings form: a number, or a non-empty numeric string. An empty field (or "0"
+// typed as text) is ignored rather than read as $0; an explicit numeric 0 is allowed.
+function amount(x) {
+  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+  if (typeof x === 'string' && x.trim() && Number.isFinite(+x) && +x !== 0) return +x;
+  return null;
+}
 
 export function updateConfig(patch) {
   const stored = readJSON(FILE, {});
   for (const [k, v] of Object.entries(patch || {})) {
     if (!EDITABLE.has(k)) continue;
     if (k === 'budget') {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const b = {};
-      if (Number.isFinite(+v?.dailyUsd)) b.dailyUsd = Math.max(0, Math.min(100, +v.dailyUsd));
-      if (Number.isFinite(+v?.perBuildUsd)) b.perBuildUsd = Math.max(0.05, Math.min(20, +v.perBuildUsd));
+      const daily = amount(v.dailyUsd);
+      const perBuild = amount(v.perBuildUsd);
+      if (daily !== null) b.dailyUsd = Math.max(0, Math.min(100, daily));
+      if (perBuild !== null) b.perBuildUsd = Math.max(0.05, Math.min(20, perBuild));
       stored.budget = { ...(stored.budget || {}), ...b };
-    } else if (k === 'proactive' && v && typeof v === 'object') {
+    } else if (k === 'proactive') {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const pr = { ...(stored.proactive || {}) };
-      for (const f of ['morning', 'checkins', 'ideas', 'outfits']) if (typeof v[f] === 'boolean') pr[f] = v[f];
-      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(v.morningAt || '')) pr.morningAt = v.morningAt;
+      for (const f of ['morning', 'checkins', 'ideas', 'outfits', 'bedtime']) if (typeof v[f] === 'boolean') pr[f] = v[f];
+      if (HHMM.test(v.morningAt || '')) pr.morningAt = v.morningAt;
+      if (HHMM.test(v.bedtimeAt || '')) pr.bedtimeAt = v.bedtimeAt;
       stored.proactive = pr;
     } else if (k === 'selfRepair') {
       stored.selfRepair = !!v;
+    } else if (k === 'keepAwake') {
+      if (typeof v === 'boolean') stored.keepAwake = v;
+    } else if (k === 'units') {
+      if (v === 'F' || v === 'C') stored.units = v;
+    } else if (k === 'timezone') {
+      if (validTimezone(v)) stored.timezone = v.trim();
     } else if (typeof v === 'string' && v.trim()) {
       stored[k] = v.trim().slice(0, 60);
     }
@@ -86,6 +123,16 @@ export function updateConfig(patch) {
   writeJSON(FILE, stored);
   cache = null;
   return config();
+}
+
+// Set by the server after it looked a place up (not editable from the app directly). null clears it.
+export function setLocation(loc) {
+  const stored = readJSON(FILE, {});
+  const ok = loc && Number.isFinite(+loc.lat) && Number.isFinite(+loc.lon) && Math.abs(+loc.lat) <= 90 && Math.abs(+loc.lon) <= 180;
+  stored.location = ok ? { name: String(loc.name || '').trim().slice(0, 80), lat: +(+loc.lat).toFixed(4), lon: +(+loc.lon).toFixed(4) } : null;
+  writeJSON(FILE, stored);
+  cache = null;
+  return config().location;
 }
 
 export const VOICES = [

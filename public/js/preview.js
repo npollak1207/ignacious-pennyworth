@@ -8,4 +8,5 @@ window.__dress = (outfit) => {
   bear.setOutfit(outfit);
   return true;
 };
+window.__bear = bear;
 window.__ready = true;

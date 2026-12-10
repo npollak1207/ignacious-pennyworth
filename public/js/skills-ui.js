@@ -1,6 +1,7 @@
 // Skills screens: the shelf, the details sheet (versions, rollback, change requests), and the runner that
 // opens a skill in its sandboxed frame and answers its `window.bear` bridge calls.
 import { $, esc, api, toast, openSheet, closeSheet, ago } from './ui.js';
+import { icon, guessIcon } from './icons.js';
 
 export class Skills {
   constructor(app) {
@@ -44,19 +45,19 @@ export class Skills {
     badge.classList.toggle('hidden', !pending);
     const grid = $('#shelfGrid');
     if (!list.length) {
-      grid.innerHTML = `<p class="empty-shelf">No skills yet. Ask ${esc(this.app.nick)} to make you something, or write it below. 🛠️</p>`;
+      grid.innerHTML = `<p class="empty-shelf">No skills yet. Ask ${esc(this.app.nick)} to make you something, or describe it below.</p>`;
       return;
     }
     grid.innerHTML = list
       .map((s) => {
         const n = s.live || s.pending;
         const shot = n && s.versions.find((v) => v.n === n)?.shot;
-        const tag = s.building && !s.live ? '<span class="tag building">⛑️ building</span>' : s.pending ? '<span class="tag new">New! Try it</span>' : '';
-        const ab = s.kind !== 'app' ? `<span class="tag ability" title="${esc(this.app.nick)} can use this while talking">🧠</span>` : '';
+        const tag = s.building && !s.live ? `<span class="tag building">${icon('pencil')}Building</span>` : s.pending ? '<span class="tag new">New</span>' : '';
+        const ab = s.kind !== 'app' ? `<span class="tag ability" title="${esc(this.app.nick)} can use this while talking">${icon('chat')}</span>` : '';
         return `<button class="skill-card" data-id="${esc(s.id)}" style="--c:${esc(s.color || '#f2b544')}">
-          <div class="art ${shot ? 'shot' : ''}" ${shot ? `style="background-image:url('${esc(shot)}')"` : ''}>${shot ? '' : esc(s.emoji || '🧸')}</div>
+          <div class="art ${shot ? 'shot' : ''}" ${shot ? `style="background-image:url('${esc(shot)}')"` : ''}>${shot ? '' : icon(s.icon || guessIcon(`${s.name} ${s.description || ''}`))}</div>
           ${tag}${ab}
-          <h4>${esc(s.emoji || '')} ${esc(s.name)}</h4>
+          <h4>${esc(s.name)}</h4>
           <p>${esc(s.description || '')}</p>
         </button>`;
       })
@@ -116,7 +117,7 @@ export class Skills {
     this.infoId = id;
     const s = this.map.get(id);
     if (!s) return;
-    $('#infoTitle').textContent = `${s.emoji || ''} ${s.name}`;
+    $('#infoTitle').textContent = s.name;
     const body = $('#infoBody');
     const n = s.live || s.pending || s.versions.at(-1)?.n;
     const v = s.versions.find((x) => x.n === n);
@@ -129,7 +130,7 @@ export class Skills {
     body.innerHTML = `
       ${v?.shot ? `<img class="info-shot" src="${esc(v.shot)}" alt="">` : ''}
       <p class="info-desc">${esc(s.description || '')}</p>
-      ${tools.length ? `<p class="files">🧠 ${esc(this.app.nick)} can use this while talking: ${tools.map((t) => `<b>${esc(t.name.replace(/_/g, ' '))}</b>`).join(', ')}</p>` : ''}
+      ${tools.length ? `<p class="files">${icon('chat')}<span>${esc(this.app.nick)} can use this while talking: ${tools.map((t) => `<b>${esc(t.name.replace(/_/g, ' '))}</b>`).join(', ')}</span></p>` : ''}
       <div class="info-actions">
         ${canOpen ? `<button class="primary" data-act="open">Open</button>` : ''}
         ${s.pending ? `<button class="ghost" data-act="keep">Keep v${s.pending}</button><button class="ghost" data-act="reject">Discard v${s.pending}</button>` : ''}
@@ -176,7 +177,7 @@ export class Skills {
     try {
       const upd = await api(`/api/skills/${s.id}/approve`, { version: n });
       this.update(upd);
-      toast(`${s.emoji || '✨'} ${upd.name} is yours!`);
+      toast(`${upd.name} is yours`);
       this.app.bear.act('celebrate');
       this.app.bear.setMood('proud');
       this.app.note(`App note: she approved ${upd.name} version ${n}; it is live now. React with joy, briefly.`);
@@ -185,9 +186,9 @@ export class Skills {
     }
   }
 
-  async reject(s, n) {
+  async reject(s, n, reason) {
     try {
-      this.update(await api(`/api/skills/${s.id}/reject`, { version: n }));
+      this.update(await api(`/api/skills/${s.id}/reject`, reason ? { version: n, reason } : { version: n }));
       this.app.bear.setMood('sad', 3000);
       this.app.note(`App note: she decided not to keep version ${n} of ${s.name}. Be a good sport, briefly; offer to change it instead.`);
     } catch (e) {
@@ -212,7 +213,7 @@ export class Skills {
     const s = this.map.get(skill.id) || skill;
     const url = s.frames?.[version] || skill.frames?.[version];
     if (!url) return toast('That one has no screen');
-    this.current = { skill: s, version };
+    this.current = { skill: s, version, at: Date.now() };
     this.askBudget = 25;
     this.errorsSent = 0;
     $('#runner').hidden = false;
@@ -229,6 +230,8 @@ export class Skills {
   close({ fromBear, quiet } = {}) {
     if (!this.current) return;
     const s = this.current.skill;
+    const ms = Date.now() - (this.current.at || Date.now());
+    if (ms > 3000) api(`/api/skills/${s.id}/usage`, { ms }).catch(() => {});
     this.current = null;
     $('#runner').hidden = true;
     $('#runnerFrame').src = 'about:blank';
@@ -244,11 +247,27 @@ export class Skills {
     this.approve(skill, version);
   }
 
+  // "Not this one": one optional tap to say why, so he learns what she likes.
   discard() {
     if (!this.current) return;
+    const bar = $('#reviewBar');
+    if (bar.querySelector('.why')) return;
     const { skill, version } = this.current;
-    this.close({ quiet: true });
-    this.reject(skill, version);
+    const why = document.createElement('div');
+    why.className = 'why';
+    const reasons = ['Too busy', 'Not my style', 'Too hard', 'Not useful', 'Something else'];
+    why.innerHTML = `${reasons.map((r) => `<button type="button">${esc(r)}</button>`).join('')}<button type="button" data-skip>Skip</button>`;
+    bar.querySelector('#reviewText').textContent = 'What wasn’t right? (optional)';
+    bar.querySelector('.rb-btns').classList.add('hidden');
+    bar.appendChild(why);
+    for (const b of why.querySelectorAll('button')) {
+      b.onclick = () => {
+        why.remove();
+        bar.querySelector('.rb-btns').classList.remove('hidden');
+        this.close({ quiet: true });
+        this.reject(skill, version, b.dataset.skip !== undefined ? undefined : b.textContent);
+      };
+    }
   }
 
   askChange() {

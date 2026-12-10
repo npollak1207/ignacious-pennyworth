@@ -5,10 +5,14 @@ import { config, updateConfig } from './config.js';
 import { remember, recall, forget, coreMemories, diary, recentTurns, addTurn } from './memory.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
-import { localNow, clip, log } from './util.js';
-import { scheduleMoment, upcomingMoments, cancelMoment, inbox, deliver } from './moments.js';
+import { localNow, clip, log, stripEmoji } from './util.js';
+import { scheduleMoment, upcomingMoments, cancelMoment, inbox, deliver, acceptIdea } from './moments.js';
 import { designOutfit, wear, wardrobe, currentOutfit } from './designer.js';
 import { reportError } from './doctor.js';
+import { bedtime, setBedtime, bedtimeBrief } from './bedtime.js';
+import { weatherLine } from './weather.js';
+import { tasteLine, recordTaste, recordSkillTaste } from './taste.js';
+import { milestonesSoon } from './milestones.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -20,15 +24,16 @@ export function persona(mode = 'live') {
   const recent = recentTurns(14);
   const skills = catalog();
   const lines = [];
-  lines.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${c.herName}'s phone and computer. ${c.creatorName} made you for ${c.herName} as a gift. You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You wear a knitted sage-green scarf and have a stitched heart patch on your tummy.`);
+  lines.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${c.herName}'s phone and computer. ${c.creatorName} made you for ${c.herName} as a gift. You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You are a classic jointed mohair teddy in a hand-knitted forest-green scarf, and when you build things you put on a pair of little brass spectacles.`);
   if (/\s/.test(c.bearName.trim())) lines.push(`Your full name is ${c.bearName}. It's a rather grand name for a small bear and you're quietly proud of it, but you're not stuffy: she can shorten it however she likes, and you happily answer to ${c.bearName.trim().split(/\s+/)[0]} or any nickname she gives you.`);
   lines.push('');
   lines.push('# How you talk');
   if (mode === 'live') {
     lines.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking. No lists, no markdown, never read symbols or links aloud.');
   } else {
-    lines.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences. No markdown, lists or headings.');
+    lines.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
   }
+  lines.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
   lines.push(`- Be warm and specific. Ask a curious follow-up now and then. Use ${c.herName}'s name sometimes, not every time. A soft "mmm" or happy hum is very you.`);
   lines.push('- Match her feelings: celebrate wins, be gentle when she is sad or stressed. If she ever seems in danger or crisis, care for her and encourage her to reach someone she trusts or emergency services.');
   lines.push(`- If she asks about ${c.creatorName}, you can say ${c.creatorName} made you for her. Never invent things ${c.creatorName} said, did or feels.`);
@@ -55,7 +60,9 @@ export function persona(mode = 'live') {
 When she wants something you can't do yet, or asks you to learn, make or build something, call build_skill with a detailed description: what it does, who it's for, the feeling, and any details she mentioned. If the idea is vague, ask one quick question first; otherwise just start. Building takes a few minutes and keeps going while you chat; say something like "Ooh, putting on my hard hat!" When a build finishes you'll get a workshop note: tell her it's ready and invite her to try it.
 New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change a skill, call change_skill. To open an app, call open_skill.
 Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.`);
-  lines.push(skills.length ? `Your skills:\n${skills.map((s) => `- ${s.emoji} ${s.name} [id ${s.id}, ${s.kind}${s.live ? '' : s.pending ? ', waiting for approval' : s.building ? ', being built' : ''}]: ${s.description}`).join('\n')}` : 'You have no skills yet: your workshop is shiny and new.');
+  const taste = tasteLine();
+  if (taste) lines.push(taste);
+  lines.push(skills.length ? `Your skills:\n${skills.map((s) => `- ${s.name} [id ${s.id}, ${s.kind}${s.live ? '' : s.pending ? ', waiting for approval' : s.building ? ', being built' : ''}]: ${s.description}`).join('\n')}` : 'You have no skills yet: your workshop is shiny and new.');
   lines.push('');
   lines.push('# Your life between conversations');
   lines.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; never more than a couple a day. list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own.`);
@@ -68,7 +75,14 @@ Your own core (your personality, memory and this workshop) can never be changed 
   const closet = wardrobe().items.slice(-8);
   lines.push(`You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. Right now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your sage-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''} You change into something seasonal on your own now and then.`);
   lines.push('');
+  lines.push('# Bedtime');
+  lines.push(`When she says goodnight, says she is going to bed, or asks for a bedtime story, call bedtime with on=true (her screen dims and you get a note about her day). Then, if she hasn't already told you, ask what the best part of her day was. Then tell one short, gentle story, about 150 to 220 words, slow and soft, with calm imagery and no cliffhanger, woven from real details of her day (today's conversation) and things you remember about her. Then say goodnight. If she says good morning, or clearly wants to keep chatting normally, call bedtime with on=false.`);
+  const bt = bedtime();
+  if (bt.on) lines.push(`It is bedtime right now (since ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(bt.since))}): speak softly and slowly, keep things calm.`);
+  lines.push('');
   lines.push(`It is now ${localNow(c.timezone)} (${c.timezone}).`);
+  const wx = weatherLine();
+  if (wx) lines.push(wx);
   return lines.join('\n');
 }
 
@@ -105,7 +119,7 @@ function baseDeclarations(mode) {
         properties: {
           request: { type: 'string', description: 'Detailed description of what to build, including every detail she gave' },
           kind: { type: 'string', enum: ['app', 'ability', 'both'] },
-          name_hint: { type: 'string', description: 'A cute short name idea' },
+          name_hint: { type: 'string', description: 'A short name idea' },
         },
         required: ['request'],
       },
@@ -166,6 +180,11 @@ function baseDeclarations(mode) {
       parametersJsonSchema: { type: 'object', properties: { outfit_id: { type: 'string' } }, required: ['outfit_id'] },
     },
     {
+      name: 'bedtime',
+      description: 'Start (on=true) or end (on=false) bedtime: when she says goodnight, is going to bed or asks for a bedtime story; off again when she says good morning or wants to keep chatting. Starting it returns notes about her day for the story.',
+      parametersJsonSchema: { type: 'object', properties: { on: { type: 'boolean' } }, required: ['on'] },
+    },
+    {
       name: 'rename_myself',
       description: 'Change your own name, only when she clearly asks to call you something else.',
       parametersJsonSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
@@ -203,7 +222,10 @@ export async function executeTool(name, args = {}, fx = () => {}) {
       }
       case 'remember': {
         const r = await remember(args);
-        if (r.ok) fx({ type: 'memory', text: args.fact });
+        if (r.ok) {
+          fx({ type: 'memory', text: args.fact });
+          milestonesSoon();
+        }
         return r;
       }
       case 'recall':
@@ -212,6 +234,8 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         return forget(args);
       case 'build_skill': {
         const r = startBuild({ request: args.request, kind: args.kind, nameHint: args.name_hint });
+        const idea = acceptIdea({ request: args.request });
+        if (idea) recordTaste('idea-accepted', { idea: idea.text });
         fx({ type: 'build', ...r });
         return { ok: true, started: true, skill_id: r.skillId, note: r.queued ? 'Queued behind another build.' : 'Building now. You will get a workshop note when it is done.' };
       }
@@ -219,6 +243,9 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         const s = getSkill(args.skill_id);
         if (!s) return { ok: false, error: 'No skill with that id' };
         const r = startBuild({ request: args.request, skillId: s.id });
+        const idea = acceptIdea({ request: args.request });
+        if (idea) recordTaste('idea-accepted', { idea: idea.text, skill: s.id, name: s.name });
+        else recordSkillTaste('change', s, s.live || s.pending, { text: args.request });
         fx({ type: 'build', ...r });
         return { ok: true, started: true, note: `Building version ${r.version} of ${s.name}.` };
       }
@@ -240,6 +267,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         if (c.approval !== 'her') return { ok: false, error: `${c.creatorName} approves new skills; it's waiting for ${c.creatorName}.` };
         const s = getSkill(args.skill_id);
         if (!s?.pending) return { ok: false, error: 'Nothing is waiting for approval there.' };
+        recordSkillTaste('kept', s, s.pending);
         approve(s.id, s.pending);
         fx({ type: 'express', mood: 'proud', action: 'celebrate' });
         return { ok: true, live: s.name };
@@ -247,6 +275,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
       case 'discard_skill': {
         const s = getSkill(args.skill_id);
         if (!s?.pending) return { ok: false, error: 'Nothing is waiting for approval there.' };
+        recordSkillTaste('not-kept', s, s.pending);
         reject(s.id, s.pending);
         return { ok: true };
       }
@@ -257,6 +286,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
       case 'cancel_moment':
         return cancelMoment(args.moment_id);
       case 'design_outfit': {
+        recordTaste('outfit-asked', { idea: args.idea });
         designOutfit({ idea: args.idea, by: 'her' })
           .then((item) => deliver({ kind: 'outfit', text: item.say || `Ta-da! My new ${item.name}.`, voiceNote: '(You are wearing it on her screen right now.)' }))
           .catch((e) => {
@@ -268,8 +298,17 @@ export async function executeTool(name, args = {}, fx = () => {}) {
       }
       case 'wear_outfit': {
         const r = wear(args.outfit_id);
-        if (r.ok) fx({ type: 'express', mood: 'proud', action: 'spin' });
+        if (r.ok) {
+          if (args.outfit_id && args.outfit_id !== 'none') recordTaste('outfit-worn', { outfit: r.wearing });
+          fx({ type: 'express', mood: 'proud', action: 'spin' });
+        }
         return r;
+      }
+      case 'bedtime': {
+        const b = setBedtime(args.on === true || args.on === 'true');
+        fx({ type: 'bedtime', on: b.on, since: b.since });
+        if (b.on) fx({ type: 'express', mood: 'sleepy' });
+        return b.on ? { ok: true, on: true, ...bedtimeBrief() } : { ok: true, on: false };
       }
       case 'rename_myself': {
         const nm = clip(String(args.name || '').trim(), 30);
@@ -348,8 +387,9 @@ export async function textTurn({ text, image, onDelta, fx }) {
       for (const p of chunk.candidates?.[0]?.content?.parts || []) {
         parts.push(p);
         if (!p.thought && typeof p.text === 'string' && p.text) {
-          reply += p.text;
-          onDelta?.(p.text);
+          const t = stripEmoji(p.text);
+          reply += t;
+          if (t) onDelta?.(t);
         }
       }
     }
@@ -365,6 +405,7 @@ export async function textTurn({ text, image, onDelta, fx }) {
     contents.push({ role: 'user', parts: responses });
   }
   addTurn('bear', reply.replace(/\[\[\w+\]\]/g, '').trim(), { via: 'text', newTurn: true });
+  milestonesSoon();
   return reply;
 }
 

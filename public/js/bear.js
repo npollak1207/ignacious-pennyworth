@@ -20,6 +20,7 @@ export const MOODS = {
   sleepy: { smile: 0.2, lidT: 0.68, lidB: 0.1, browY: -0.2, browTilt: 0.3, blush: 0.25, eye: 1, tilt: 12, open: 0, wide: 0.9, ears: 10 },
   proud: { smile: 0.85, lidT: 0.1, lidB: 0.3, browY: 0.3, browTilt: -0.2, blush: 0.35, eye: 1, tilt: -4, open: 0.06, wide: 1.15, nod: -7 },
   silly: { smile: 1, lidT: 0, lidB: 0.2, browY: 0.45, browTilt: 0, browAsym: -0.7, blush: 0.45, eye: 1.05, tilt: 14, open: 0.35, wide: 1.2, wink: 1, tongue: 1 },
+  drowsy: { smile: 0.45, lidT: 0.34, lidB: 0.12, browY: -0.05, browTilt: 0.2, blush: 0.2, eye: 0.97, tilt: 7, open: 0, wide: 0.9, ears: 6 },
   focused: { smile: 0.12, lidT: 0.22, lidB: 0.1, browY: -0.15, browTilt: -0.45, blush: 0.12, eye: 1, tilt: 2, open: 0, wide: 0.85 },
 };
 
@@ -48,181 +49,186 @@ const bell = (t) => Math.sin(Math.PI * clamp(t, 0, 1));
 
 function svgMarkup(uid) {
   const u = (s) => `${s}-${uid}`;
+  // A classic jointed mohair teddy: caramel pile, oat muzzle, felt pads, stitched nose and mouth, glass-bead eyes.
+  const head = 'stop-color="#d2a571"/><stop offset=".58" stop-color="#b07e4b"/><stop offset="1" stop-color="#84552f"';
   return `
 <svg xmlns="${NS}" viewBox="-210 -262 420 510" class="bear-svg" role="img" aria-label="Teddy bear">
  <defs>
-  <radialGradient id="${u('fur')}" gradientUnits="userSpaceOnUse" cx="-40" cy="20" r="240">
-   <stop offset="0" stop-color="#e2a96b"/><stop offset=".55" stop-color="#c88b4f"/><stop offset="1" stop-color="#9c6432"/>
+  <radialGradient id="${u('fur')}" gradientUnits="userSpaceOnUse" cx="-50" cy="40" r="250">
+   <stop offset="0" stop-color="#cf9f6b"/><stop offset=".55" stop-color="#ab7845"/><stop offset="1" stop-color="#7c4f2b"/>
   </radialGradient>
-  <radialGradient id="${u('head')}" gradientUnits="userSpaceOnUse" cx="-38" cy="-128" r="175">
-   <stop offset="0" stop-color="#e6ae71"/><stop offset=".6" stop-color="#cb8e52"/><stop offset="1" stop-color="#a26936"/>
+  <radialGradient id="${u('head')}" gradientUnits="userSpaceOnUse" cx="-40" cy="-130" r="180"><stop offset="0" ${head}/></radialGradient>
+  <radialGradient id="${u('lidL')}" gradientUnits="userSpaceOnUse" cx="4" cy="-38" r="180"><stop offset="0" ${head}/></radialGradient>
+  <radialGradient id="${u('lidR')}" gradientUnits="userSpaceOnUse" cx="-84" cy="-38" r="180"><stop offset="0" ${head}/></radialGradient>
+  <radialGradient id="${u('ear')}" cx=".4" cy=".35" r=".72">
+   <stop offset="0" stop-color="#c3915c"/><stop offset="1" stop-color="#7b4e2b"/>
   </radialGradient>
-  <radialGradient id="${u('lidL')}" gradientUnits="userSpaceOnUse" cx="6" cy="-36" r="175">
-   <stop offset="0" stop-color="#e6ae71"/><stop offset=".6" stop-color="#cb8e52"/><stop offset="1" stop-color="#a26936"/>
+  <radialGradient id="${u('earIn')}" cx=".5" cy=".62" r=".7">
+   <stop offset="0" stop-color="#94673f"/><stop offset="1" stop-color="#6c4426"/>
   </radialGradient>
-  <radialGradient id="${u('lidR')}" gradientUnits="userSpaceOnUse" cx="-82" cy="-36" r="175">
-   <stop offset="0" stop-color="#e6ae71"/><stop offset=".6" stop-color="#cb8e52"/><stop offset="1" stop-color="#a26936"/>
+  <radialGradient id="${u('inner')}" cx=".42" cy=".35" r=".75">
+   <stop offset="0" stop-color="#e6d6b8"/><stop offset="1" stop-color="#c4a882"/>
   </radialGradient>
-  <radialGradient id="${u('ear')}" cx=".4" cy=".35" r=".7">
-   <stop offset="0" stop-color="#d9a066"/><stop offset="1" stop-color="#9f6634"/>
+  <radialGradient id="${u('cream')}" cx=".45" cy=".3" r=".78">
+   <stop offset="0" stop-color="#ead7b6"/><stop offset=".65" stop-color="#d2b48a"/><stop offset="1" stop-color="#b38f64"/>
   </radialGradient>
-  <radialGradient id="${u('inner')}" cx=".45" cy=".4" r=".65">
-   <stop offset="0" stop-color="#f6d3ac"/><stop offset="1" stop-color="#e0a978"/>
+  <radialGradient id="${u('nose')}" cx=".4" cy=".28" r=".85">
+   <stop offset="0" stop-color="#4a3528"/><stop offset="1" stop-color="#1b120d"/>
   </radialGradient>
-  <radialGradient id="${u('cream')}" cx=".42" cy=".32" r=".75">
-   <stop offset="0" stop-color="#fdf0da"/><stop offset=".7" stop-color="#f1d6ad"/><stop offset="1" stop-color="#e3bd8a"/>
-  </radialGradient>
-  <radialGradient id="${u('nose')}" cx=".38" cy=".3" r=".8">
-   <stop offset="0" stop-color="#6b4230"/><stop offset="1" stop-color="#22130c"/>
-  </radialGradient>
-  <radialGradient id="${u('eye')}" cx=".38" cy=".32" r=".8">
-   <stop offset="0" stop-color="#4a2e20"/><stop offset=".6" stop-color="#1c110b"/><stop offset="1" stop-color="#0b0604"/>
+  <radialGradient id="${u('eye')}" cx=".36" cy=".3" r=".85">
+   <stop offset="0" stop-color="#3a2a20"/><stop offset=".55" stop-color="#150d09"/><stop offset="1" stop-color="#060403"/>
   </radialGradient>
   <linearGradient id="${u('scarf')}" x1="0" y1="0" x2="0" y2="1">
-   <stop offset="0" stop-color="#a9d1b9"/><stop offset="1" stop-color="#76a88d"/>
+   <stop offset="0" stop-color="#3f5f4d"/><stop offset="1" stop-color="#2a4335"/>
   </linearGradient>
-  <linearGradient id="${u('heart')}" x1="0" y1="0" x2="0" y2="1">
-   <stop offset="0" stop-color="#f08d99"/><stop offset="1" stop-color="#d4566a"/>
+  <linearGradient id="${u('cap')}" x1="0" y1="0" x2="1" y2="1">
+   <stop offset="0" stop-color="#66748b"/><stop offset="1" stop-color="#454f63"/>
   </linearGradient>
-  <linearGradient id="${u('hat')}" x1="0" y1="0" x2="0" y2="1">
-   <stop offset="0" stop-color="#ffd659"/><stop offset="1" stop-color="#f0a92a"/>
-  </linearGradient>
-  <radialGradient id="${u('blush')}"><stop offset="0" stop-color="#f27a86" stop-opacity=".9"/><stop offset="1" stop-color="#f27a86" stop-opacity="0"/></radialGradient>
+  <radialGradient id="${u('blush')}"><stop offset="0" stop-color="#c47e72" stop-opacity=".8"/><stop offset="1" stop-color="#c47e72" stop-opacity="0"/></radialGradient>
   <filter id="${u('fuzz')}" x="-8%" y="-8%" width="116%" height="116%">
-   <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="4" result="n"/>
-   <feDisplacementMap in="SourceGraphic" in2="n" scale="5.5" xChannelSelector="R" yChannelSelector="G" result="d"/>
-   <feTurbulence type="fractalNoise" baseFrequency=".42" numOctaves="3" seed="9" result="t"/>
-   <feColorMatrix in="t" type="matrix" values="0 0 0 0 .2  0 0 0 0 .1  0 0 0 0 .02  0 0 0 -1.1 .62" result="spk"/>
+   <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4" result="n"/>
+   <feDisplacementMap in="SourceGraphic" in2="n" scale="4.5" xChannelSelector="R" yChannelSelector="G" result="d"/>
+   <feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" seed="9" result="t"/>
+   <feColorMatrix in="t" type="matrix" values="0 0 0 0 .18  0 0 0 0 .1  0 0 0 0 .03  0 0 0 -1.15 .5" result="spk"/>
    <feComposite in="spk" in2="d" operator="in" result="spk2"/>
    <feMerge><feMergeNode in="d"/><feMergeNode in="spk2"/></feMerge>
   </filter>
   <filter id="${u('soft')}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
-  <clipPath id="${u('eyeClipL')}"><ellipse cx="0" cy="0" rx="20" ry="22"/></clipPath>
-  <clipPath id="${u('eyeClipR')}"><ellipse cx="0" cy="0" rx="20" ry="22"/></clipPath>
+  <clipPath id="${u('eyeClipL')}"><ellipse cx="0" cy="0" rx="11.5" ry="12.5"/></clipPath>
+  <clipPath id="${u('eyeClipR')}"><ellipse cx="0" cy="0" rx="11.5" ry="12.5"/></clipPath>
+  <clipPath id="${u('noseClip')}"><path d="M-18 -70 C-11 -75 11 -75 18 -70 C17 -59 7 -51 0 -49 C-7 -51 -17 -59 -18 -70 Z"/></clipPath>
   <clipPath id="${u('mouthClip')}"><path data-p="mouthClipPath" d=""/></clipPath>
  </defs>
 
- <ellipse data-p="shadow" cx="0" cy="236" rx="128" ry="15" fill="#5b3415" opacity=".17" filter="url(#${u('soft')})"/>
+ <ellipse data-p="shadow" cx="0" cy="236" rx="128" ry="15" fill="#3b2614" opacity=".17" filter="url(#${u('soft')})"/>
  <g data-p="root">
   <g data-p="fx-back"></g>
   <g data-p="outfitBack"></g>
   <g class="fur" filter="url(#${u('fuzz')})">
-   <g data-p="footL" transform="translate(-74 204)">
-    <ellipse rx="50" ry="34" fill="url(#${u('fur')})"/>
-   </g>
-   <g data-p="footR" transform="translate(74 204)">
-    <ellipse rx="50" ry="34" fill="url(#${u('fur')})"/>
-   </g>
+   <g data-p="footL" transform="translate(-74 204)"><ellipse rx="48" ry="33" fill="url(#${u('fur')})"/></g>
+   <g data-p="footR" transform="translate(74 204)"><ellipse rx="48" ry="33" fill="url(#${u('fur')})"/></g>
    <g data-p="body">
-    <path d="M-92 44 C-130 96 -128 190 -84 222 C-46 246 46 246 84 222 C128 190 130 96 92 44 C66 -14 -66 -14 -92 44 Z" fill="url(#${u('fur')})"/>
+    <path d="M-90 40 C-128 92 -130 188 -86 222 C-48 247 48 247 86 222 C130 188 128 92 90 40 C64 -16 -64 -16 -90 40 Z" fill="url(#${u('fur')})"/>
    </g>
   </g>
   <g data-p="pads">
    <g transform="translate(-74 210)">
-    <ellipse cx="0" cy="4" rx="27" ry="18" fill="url(#${u('inner')})"/>
-    <circle cx="-17" cy="-17" r="7.5" fill="url(#${u('inner')})"/><circle cx="0" cy="-22" r="8" fill="url(#${u('inner')})"/><circle cx="17" cy="-17" r="7.5" fill="url(#${u('inner')})"/>
+    <ellipse rx="29" ry="21" fill="url(#${u('inner')})"/>
+    <ellipse rx="29" ry="21" fill="none" stroke="#a88a63" stroke-width="1.4" stroke-dasharray="3 3" opacity=".7" transform="scale(.86)"/>
+    <path d="M-12 -26 l2 9 M0 -28 v9 M12 -26 l-2 9" stroke="#5a3a22" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
    </g>
    <g transform="translate(74 210)">
-    <ellipse cx="0" cy="4" rx="27" ry="18" fill="url(#${u('inner')})"/>
-    <circle cx="-17" cy="-17" r="7.5" fill="url(#${u('inner')})"/><circle cx="0" cy="-22" r="8" fill="url(#${u('inner')})"/><circle cx="17" cy="-17" r="7.5" fill="url(#${u('inner')})"/>
+    <ellipse rx="29" ry="21" fill="url(#${u('inner')})"/>
+    <ellipse rx="29" ry="21" fill="none" stroke="#a88a63" stroke-width="1.4" stroke-dasharray="3 3" opacity=".7" transform="scale(.86)"/>
+    <path d="M-12 -26 l2 9 M0 -28 v9 M12 -26 l-2 9" stroke="#5a3a22" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
    </g>
   </g>
   <g data-p="belly">
-   <ellipse cx="0" cy="150" rx="68" ry="64" fill="url(#${u('cream')})"/>
-   <ellipse cx="0" cy="150" rx="61" ry="57" fill="none" stroke="#c99a68" stroke-width="2.2" stroke-dasharray="6 6" stroke-linecap="round" opacity=".75"/>
-   <g transform="translate(36 120) rotate(12)">
-    <path d="M0 10 C-14 -2 -22 -10 -16 -20 C-11 -28 -2 -26 0 -18 C2 -26 11 -28 16 -20 C22 -10 14 -2 0 10 Z" fill="url(#${u('heart')})"/>
-    <path d="M0 6 C-11 -3 -17 -9 -12.5 -16.5 C-9 -22 -2 -20.5 0 -14 C2 -20.5 9 -22 12.5 -16.5 C17 -9 11 -3 0 6 Z" fill="none" stroke="#fff4e8" stroke-width="1.6" stroke-dasharray="3.2 3.2" opacity=".9"/>
-   </g>
+   <ellipse cx="-14" cy="132" rx="62" ry="70" fill="#e2b27c" opacity=".16" filter="url(#${u('soft')})"/>
+   <path d="M0 44 C3 100 3 170 0 236" fill="none" stroke="#6e4526" stroke-width="1.6" stroke-dasharray="4 5" stroke-linecap="round" opacity=".4"/>
   </g>
   <g data-p="outfitBody"></g>
-  <ellipse cx="0" cy="40" rx="82" ry="20" fill="#6b3d17" opacity=".22" filter="url(#${u('soft')})"/>
+  <ellipse cx="0" cy="40" rx="84" ry="20" fill="#4a2a12" opacity=".24" filter="url(#${u('soft')})"/>
   <g data-p="scarf">
    <path d="M-92 2 C-62 30 62 30 92 2 L90 30 C60 62 -60 62 -90 30 Z" fill="url(#${u('scarf')})"/>
-   <path d="M-91 16 C-61 46 61 46 91 16" fill="none" stroke="#6f9e85" stroke-width="2.4" stroke-dasharray="2 7" stroke-linecap="round" opacity=".7"/>
-   <path d="M-90 30 C-60 62 60 62 90 30" fill="none" stroke="#5f8f76" stroke-width="2" opacity=".45"/>
+   <path d="M-91 9 C-61 39 61 39 91 9 M-91 17 C-61 47 61 47 91 17 M-90 24 C-60 55 60 55 90 24" fill="none" stroke="#5a7b67" stroke-width="1.4" stroke-dasharray="1.6 4.4" stroke-linecap="round" opacity=".75"/>
+   <path d="M-90 30 C-60 62 60 62 90 30" fill="none" stroke="#1f3328" stroke-width="2" opacity=".5"/>
   </g>
   <g data-p="scarfTail" transform="translate(44 58)">
-   <path d="M-4 -8 C4 26 10 56 4 82 L32 86 C36 58 30 26 26 -10 Z" fill="url(#${u('scarf')})"/>
-   <rect x="-6" y="-22" width="34" height="24" rx="10" fill="#94c3a8"/>
-   <path d="M3 28 L28 26 M5 52 L31 50" stroke="#6f9e85" stroke-width="3" opacity=".6"/>
-   <path d="M5 82 l-2 12 M11 83 l-1 13 M17 84 l0 12 M23 85 l1 12 M29 86 l2 11" stroke="#8fbea4" stroke-width="3.2" stroke-linecap="round"/>
+   <path d="M-4 -8 C4 26 10 56 5 84 L31 87 C35 58 30 26 26 -10 Z" fill="url(#${u('scarf')})"/>
+   <path d="M3 64 L30 66 M4 72 L30 74" stroke="#d9c7a3" stroke-width="3.2" opacity=".9"/>
+   <path d="M6 10 L7 82 M12 10 L13 83 M18 9 L19 84 M24 8 L25 85" stroke="#5a7b67" stroke-width="1.2" stroke-dasharray="1.6 4" opacity=".7"/>
+   <rect x="-7" y="-20" width="35" height="22" rx="8" fill="#355342"/>
+   <path d="M7 86 l-1 12 M12 87 l0 12 M17 87 l0 12 M22 88 l1 11 M27 88 l1 11" stroke="#3f5f4d" stroke-width="2.4" stroke-linecap="round"/>
   </g>
   <g data-p="outfitNeck"></g>
   <g data-p="head">
    <g data-p="earL" transform="translate(-84 -158)">
-    <g class="fur" filter="url(#${u('fuzz')})"><circle r="38" fill="url(#${u('ear')})"/></g>
-    <circle cx="5" cy="6" r="21" fill="url(#${u('inner')})"/>
+    <g class="fur" filter="url(#${u('fuzz')})"><circle r="37" fill="url(#${u('ear')})"/></g>
+    <path d="M-20 14 C-24 -6 -8 -20 8 -16 C22 -12 26 4 20 16 C10 24 -12 24 -20 14 Z" fill="url(#${u('earIn')})" transform="translate(4 2)"/>
    </g>
    <g data-p="earR" transform="translate(84 -158)">
-    <g class="fur" filter="url(#${u('fuzz')})"><circle r="38" fill="url(#${u('ear')})"/></g>
-    <circle cx="-5" cy="6" r="21" fill="url(#${u('inner')})"/>
+    <g class="fur" filter="url(#${u('fuzz')})"><circle r="37" fill="url(#${u('ear')})"/></g>
+    <path d="M20 14 C24 -6 8 -20 -8 -16 C-22 -12 -26 4 -20 16 C-10 24 12 24 20 14 Z" fill="url(#${u('earIn')})" transform="translate(-4 2)"/>
    </g>
    <g class="fur" filter="url(#${u('fuzz')})">
-    <path d="M0 -190 C70 -190 122 -142 122 -82 C122 -22 72 20 0 20 C-72 20 -122 -22 -122 -82 C-122 -142 -70 -190 0 -190 Z" fill="url(#${u('head')})"/>
+    <path d="M0 -188 C70 -188 120 -142 121 -84 C122 -26 74 18 0 20 C-74 18 -122 -26 -121 -84 C-120 -142 -70 -188 0 -188 Z" fill="url(#${u('head')})"/>
    </g>
-   <path d="M-8 -191 C-6 -200 4 -204 6 -196 C10 -204 18 -200 15 -192" fill="none" stroke="#b77b42" stroke-width="5" stroke-linecap="round"/>
-   <path d="M0 -186 L0 -132" stroke="#9e6633" stroke-width="2.4" stroke-dasharray="6 6" stroke-linecap="round" opacity=".55"/>
+   <path d="M0 -184 C-2 -160 -2 -140 0 -122" fill="none" stroke="#6e4526" stroke-width="1.6" stroke-dasharray="4 5" stroke-linecap="round" opacity=".38"/>
    <g data-p="face">
-    <ellipse data-p="blushL" cx="-74" cy="-50" rx="26" ry="15" fill="url(#${u('blush')})"/>
-    <ellipse data-p="blushR" cx="74" cy="-50" rx="26" ry="15" fill="url(#${u('blush')})"/>
-    <path data-p="browL" d="" fill="none" stroke="#6e431f" stroke-width="6" stroke-linecap="round" opacity=".62"/>
-    <path data-p="browR" d="" fill="none" stroke="#6e431f" stroke-width="6" stroke-linecap="round" opacity=".62"/>
+    <ellipse data-p="blushL" cx="-70" cy="-48" rx="20" ry="11" fill="url(#${u('blush')})"/>
+    <ellipse data-p="blushR" cx="70" cy="-48" rx="20" ry="11" fill="url(#${u('blush')})"/>
+    <path data-p="browL" d="" fill="none" stroke="#6b4323" stroke-width="4.2" stroke-linecap="round" opacity=".34"/>
+    <path data-p="browR" d="" fill="none" stroke="#6b4323" stroke-width="4.2" stroke-linecap="round" opacity=".34"/>
     <g data-p="eyeL" transform="translate(-44 -92)">
+     <ellipse rx="15" ry="14" fill="#5a3a20" opacity=".22" filter="url(#${u('soft')})" transform="scale(.6)"/>
      <g clip-path="url(#${u('eyeClipL')})">
-      <g data-p="ballL"><ellipse rx="15.5" ry="17.5" fill="url(#${u('eye')})"/>
-       <g data-p="glintL"><ellipse cx="-5" cy="-6.5" rx="5.2" ry="5.8" fill="#fff" opacity=".95"/><circle cx="5.5" cy="5" r="2.3" fill="#fff" opacity=".7"/></g></g>
+      <g data-p="ballL"><ellipse rx="10" ry="10.6" fill="url(#${u('eye')})"/>
+       <g data-p="glintL"><ellipse cx="-3.4" cy="-3.8" rx="2.7" ry="2.5" fill="#fff" opacity=".88"/><circle cx="3.2" cy="3.4" r="1" fill="#fff" opacity=".45"/></g></g>
       <path data-p="lidTL" d="" fill="url(#${u('lidL')})"/>
       <path data-p="lidBL" d="" fill="url(#${u('lidL')})"/>
-      <path data-p="lashL" d="" fill="none" stroke="#4b2b16" stroke-width="2.6" stroke-linecap="round"/>
+      <path data-p="lashL" d="" fill="none" stroke="#3a2618" stroke-width="2" stroke-linecap="round"/>
      </g>
     </g>
     <g data-p="eyeR" transform="translate(44 -92)">
+     <ellipse rx="15" ry="14" fill="#5a3a20" opacity=".22" filter="url(#${u('soft')})" transform="scale(.6)"/>
      <g clip-path="url(#${u('eyeClipR')})">
-      <g data-p="ballR"><ellipse rx="15.5" ry="17.5" fill="url(#${u('eye')})"/>
-       <g data-p="glintR"><ellipse cx="-5" cy="-6.5" rx="5.2" ry="5.8" fill="#fff" opacity=".95"/><circle cx="5.5" cy="5" r="2.3" fill="#fff" opacity=".7"/></g></g>
+      <g data-p="ballR"><ellipse rx="10" ry="10.6" fill="url(#${u('eye')})"/>
+       <g data-p="glintR"><ellipse cx="-3.4" cy="-3.8" rx="2.7" ry="2.5" fill="#fff" opacity=".88"/><circle cx="3.2" cy="3.4" r="1" fill="#fff" opacity=".45"/></g></g>
       <path data-p="lidTR" d="" fill="url(#${u('lidR')})"/>
       <path data-p="lidBR" d="" fill="url(#${u('lidR')})"/>
-      <path data-p="lashR" d="" fill="none" stroke="#4b2b16" stroke-width="2.6" stroke-linecap="round"/>
+      <path data-p="lashR" d="" fill="none" stroke="#3a2618" stroke-width="2" stroke-linecap="round"/>
      </g>
     </g>
     <g data-p="muzzle">
-     <ellipse cx="0" cy="-38" rx="56" ry="43" fill="url(#${u('cream')})"/>
-     <path d="M0 -48 L0 -36" stroke="#5b3424" stroke-width="2.6" stroke-linecap="round"/>
-     <g data-p="mouth" transform="translate(0 -34)">
-      <path data-p="mouthFill" d="" fill="#6b2a22"/>
-      <g clip-path="url(#${u('mouthClip')})"><ellipse data-p="tongue" cx="0" cy="14" rx="9" ry="7" fill="#ef7f86"/></g>
-      <path data-p="mouthLine" d="" fill="none" stroke="#4a2219" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+     <g class="fur" filter="url(#${u('fuzz')})">
+      <path d="M0 -80 C31 -80 52 -63 54 -40 C56 -15 31 3 0 3 C-31 3 -56 -15 -54 -40 C-52 -63 -31 -80 0 -80 Z" fill="url(#${u('cream')})"/>
      </g>
-     <path d="M-18 -66 C-12 -72 12 -72 18 -66 C16 -54 6 -48 0 -47 C-6 -48 -16 -54 -18 -66 Z" fill="url(#${u('nose')})"/>
-     <ellipse cx="-6" cy="-64" rx="5.5" ry="3.2" fill="#fff" opacity=".45"/>
+     <path d="M0 -49 L0 -35" stroke="#33231a" stroke-width="2.2" stroke-linecap="round"/>
+     <g data-p="mouth" transform="translate(0 -34)">
+      <path data-p="mouthFill" d="" fill="#3a2119"/>
+      <g clip-path="url(#${u('mouthClip')})"><ellipse data-p="tongue" cx="0" cy="14" rx="9" ry="7" fill="#9c5853"/></g>
+      <path data-p="mouthLine" d="" fill="none" stroke="#33231a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+     </g>
+     <path d="M-18 -70 C-11 -75 11 -75 18 -70 C17 -59 7 -51 0 -49 C-7 -51 -17 -59 -18 -70 Z" fill="url(#${u('nose')})"/>
+     <g clip-path="url(#${u('noseClip')})" stroke="#5b4536" stroke-width="1.1" opacity=".55">
+      <path d="M-14 -76 L-12 -50 M-9 -76 L-8 -48 M-4.5 -76 L-4 -48 M0 -76 L0 -48 M4.5 -76 L4 -48 M9 -76 L8 -48 M14 -76 L12 -50"/>
+     </g>
+     <path d="M-9 -69 C-5 -71.5 3 -71.5 7 -69.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".28"/>
+    </g>
+    <g data-p="hardhat" opacity="0">
+     <circle cx="-44" cy="-92" r="19" fill="#f6f1e7" fill-opacity=".14" stroke="#a7834f" stroke-width="2.8"/>
+     <circle cx="44" cy="-92" r="19" fill="#f6f1e7" fill-opacity=".14" stroke="#a7834f" stroke-width="2.8"/>
+     <path d="M-25 -95 C-14 -102 14 -102 25 -95" fill="none" stroke="#a7834f" stroke-width="2.8"/>
+     <path d="M-63 -96 L-106 -110 M63 -96 L106 -110" fill="none" stroke="#a7834f" stroke-width="2.4" stroke-linecap="round"/>
+     <path d="M-53 -103 C-49 -107 -43 -108 -38 -106 M35 -103 C39 -107 45 -108 50 -106" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".55"/>
     </g>
    </g>
-   <g data-p="hardhat" opacity="0">
-    <path d="M-92 -150 C-90 -214 90 -214 92 -150 Z" fill="url(#${u('hat')})"/>
-    <path d="M-112 -150 C-112 -140 112 -140 112 -150 C112 -160 -112 -160 -112 -150 Z" fill="#e8981d"/>
-    <path d="M-16 -205 C-16 -212 16 -212 16 -205 L14 -152 L-14 -152 Z" fill="#ffe08a" opacity=".85"/>
-    <ellipse cx="-40" cy="-186" rx="14" ry="7" fill="#fff" opacity=".35" transform="rotate(-25 -40 -186)"/>
-   </g>
    <g data-p="nightcap" opacity="0">
-    <path d="M-96 -150 C-80 -230 40 -250 110 -214 C80 -200 70 -180 92 -150 Z" fill="#7d8fd6"/>
-    <path d="M-104 -150 C-104 -138 104 -138 104 -150 C104 -162 -104 -162 -104 -150 Z" fill="#eef1ff"/>
-    <circle cx="114" cy="-214" r="15" fill="#eef1ff"/>
-    <circle cx="-30" cy="-196" r="5" fill="#fff3a8" opacity=".9"/><circle cx="30" cy="-214" r="4" fill="#fff3a8" opacity=".9"/><circle cx="62" cy="-188" r="3.5" fill="#fff3a8" opacity=".9"/>
+    <path d="M-96 -150 C-80 -230 40 -250 110 -214 C80 -200 70 -180 92 -150 Z" fill="url(#${u('cap')})"/>
+    <path d="M-70 -170 C-40 -206 20 -222 70 -212 M-84 -158 C-50 -196 30 -214 96 -206" fill="none" stroke="#7d8aa0" stroke-width="1.4" stroke-dasharray="3 6" opacity=".6"/>
+    <path d="M-104 -150 C-104 -138 104 -138 104 -150 C104 -162 -104 -162 -104 -150 Z" fill="#e7dfcf"/>
+    <path d="M-100 -150 C-60 -146 60 -146 100 -150" fill="none" stroke="#c9bfa9" stroke-width="1.4" stroke-dasharray="1.6 4" opacity=".9"/>
+    <circle cx="113" cy="-212" r="12" fill="#e7dfcf"/>
    </g>
    <g data-p="outfitHead"></g>
   </g>
   <g data-p="armL" transform="translate(-94 66)">
-   <g class="fur" filter="url(#${u('fuzz')})"><path d="M-23 0 C-23 -16 23 -16 23 0 L23 80 C23 110 -23 110 -23 80 Z" fill="url(#${u('fur')})"/></g>
-   <ellipse cx="0" cy="84" rx="14" ry="12" fill="url(#${u('inner')})"/>
-   <g data-p="tool" opacity="0" transform="translate(0 96) rotate(-90)">
-    <rect x="-4" y="-46" width="8" height="52" rx="4" fill="#8a5a33"/>
-    <rect x="-17" y="-62" width="34" height="18" rx="5" fill="#9aa6b2"/><rect x="-17" y="-62" width="34" height="6" rx="3" fill="#c7d0d8"/>
+   <g class="fur" filter="url(#${u('fuzz')})"><path d="M-24 -2 C-22 -18 22 -18 24 -2 C27 30 26 62 21 88 C15 112 -15 112 -21 90 C-26 62 -27 30 -24 -2 Z" fill="url(#${u('fur')})"/></g>
+   <ellipse cx="0" cy="88" rx="14" ry="12.5" fill="url(#${u('inner')})"/>
+   <path d="M-7 76 l1 6 M0 75 v6 M7 76 l-1 6" stroke="#5a3a22" stroke-width="1.8" stroke-linecap="round" opacity=".75"/>
+   <g data-p="tool" opacity="0" transform="translate(2 90) rotate(115)">
+    <rect x="-4.2" y="-58" width="8.4" height="44" rx="4.2" fill="#1f3a2f"/>
+    <rect x="-4.6" y="-34" width="9.2" height="3.6" fill="#b08d57"/>
+    <rect x="2.4" y="-56" width="2" height="18" rx="1" fill="#c9a66b"/>
+    <path d="M-4.2 -14 L4.2 -14 L3 -4 L0 6 L-3 -4 Z" fill="#c9a66b"/>
+    <path d="M0 -10 L0 3" stroke="#6e5530" stroke-width="1"/>
    </g>
   </g>
   <g data-p="armR" transform="translate(94 66)">
-   <g class="fur" filter="url(#${u('fuzz')})"><path d="M-23 0 C-23 -16 23 -16 23 0 L23 80 C23 110 -23 110 -23 80 Z" fill="url(#${u('fur')})"/></g>
-   <ellipse cx="0" cy="84" rx="14" ry="12" fill="url(#${u('inner')})"/>
+   <g class="fur" filter="url(#${u('fuzz')})"><path d="M-24 -2 C-22 -18 22 -18 24 -2 C27 30 26 62 21 88 C15 112 -15 112 -21 90 C-26 62 -27 30 -24 -2 Z" fill="url(#${u('fur')})"/></g>
+   <ellipse cx="0" cy="88" rx="14" ry="12.5" fill="url(#${u('inner')})"/>
+   <path d="M-7 76 l1 6 M0 75 v6 M7 76 l-1 6" stroke="#5a3a22" stroke-width="1.8" stroke-linecap="round" opacity=".75"/>
   </g>
   <g data-p="fx"></g>
  </g>
@@ -321,9 +327,14 @@ export class Bear {
     if (!MOODS[mood]) return;
     this.mood = mood;
     this.moodUntil = holdMs ? performance.now() + holdMs : Infinity;
-    if (mood === 'love') this.burst('heart', 4);
-    if (mood === 'excited') this.burst('sparkle', 6);
+    if (mood === 'love') this.burst('heart', 3);
+    if (mood === 'excited') this.burst('sparkle', 4);
     if (mood === 'surprised') this.act('bounce');
+  }
+
+  // Bedtime story: nightcap on, soft drowsy face, still able to talk.
+  setBedtime(on) {
+    this.bedtime = !!on;
   }
 
   setBaseMood(mood) {
@@ -333,7 +344,6 @@ export class Bear {
   setMode(mode) {
     if (mode === this.mode) return;
     this.mode = mode;
-    if (mode === 'building') this.burst('spark', 4);
   }
 
   act(name) {
@@ -385,42 +395,42 @@ export class Bear {
       if (kind === 'heart') {
         node = document.createElementNS(NS, 'path');
         node.setAttribute('d', 'M0 6 C-9 -1 -14 -6 -10 -12 C-7 -16 -2 -15 0 -10 C2 -15 7 -16 10 -12 C14 -6 9 -1 0 6 Z');
-        node.setAttribute('fill', ['#ef6f82', '#f49aa6', '#e2556b'][i % 3]);
-        Object.assign(p, { x: rnd(-90, 90), y: rnd(-120, -40), vx: rnd(-20, 20), vy: rnd(-80, -50), s: rnd(1.1, 1.9), r: rnd(-20, 20), vr: rnd(-30, 30) });
+        node.setAttribute('fill', ['#b4706c', '#c99088', '#9e5c5a'][i % 3]);
+        Object.assign(p, { x: rnd(-90, 90), y: rnd(-120, -40), vx: rnd(-20, 20), vy: rnd(-70, -45), s: rnd(0.8, 1.3), r: rnd(-20, 20), vr: rnd(-30, 30) });
       } else if (kind === 'sparkle' || kind === 'spark') {
         node = document.createElementNS(NS, 'path');
         node.setAttribute('d', 'M0 -9 L2.5 -2.5 L9 0 L2.5 2.5 L0 9 L-2.5 2.5 L-9 0 L-2.5 -2.5 Z');
-        node.setAttribute('fill', kind === 'spark' ? ['#ffd25e', '#ffb43a', '#fff1b5'][i % 3] : ['#ffe27a', '#fff8d6', '#ffc8d0'][i % 3]);
+        node.setAttribute('fill', ['#d6bb84', '#f1e6cc', '#c3a068'][i % 3]);
         if (kind === 'spark') Object.assign(p, { x: 120 + rnd(-10, 10), y: 130 + rnd(-10, 10), vx: rnd(-90, 60), vy: rnd(-160, -60), g: 260, s: rnd(0.6, 1.2), r: 0, vr: rnd(-200, 200), life: 700 });
         else Object.assign(p, { x: rnd(-150, 150), y: rnd(-210, 60), vx: 0, vy: rnd(-20, -5), s: rnd(0.8, 1.6), r: 0, vr: rnd(-60, 60), twinkle: true });
       } else if (kind === 'note') {
-        node = document.createElementNS(NS, 'text');
-        node.textContent = ['♪', '♫', '♬'][i % 3];
-        node.setAttribute('font-size', '30');
-        node.setAttribute('fill', '#8a6fd1');
+        node = document.createElementNS(NS, 'path');
+        node.setAttribute('d', 'M1 -18 L4 -18 L4 2 C4 7 -6 9 -7 4 C-8 0 -2 -2 1 -1 Z M4 -18 C8 -16 12 -13 11 -7 C10 -10 7 -12 4 -12 Z');
+        node.setAttribute('fill', '#6b5646');
         Object.assign(p, { x: rnd(-140, 140), y: rnd(-120, 0), vx: rnd(-15, 15), vy: rnd(-70, -40), s: 1, r: rnd(-20, 20), vr: rnd(-20, 20), wob: true });
       } else if (kind === 'z') {
         node = document.createElementNS(NS, 'text');
         node.textContent = 'z';
-        node.setAttribute('font-size', '34');
-        node.setAttribute('font-weight', '800');
-        node.setAttribute('fill', '#7d8fd6');
+        node.setAttribute('font-size', '32');
+        node.setAttribute('font-family', 'Georgia, serif');
+        node.setAttribute('font-style', 'italic');
+        node.setAttribute('fill', '#6f7c90');
         Object.assign(p, { x: 95, y: -170, vx: rnd(18, 32), vy: rnd(-40, -28), s: rnd(0.7, 1.2), r: -12, vr: 0, wob: true, life: 2600 });
       } else if (kind === 'dot') {
         node = document.createElementNS(NS, 'circle');
         node.setAttribute('r', '7');
-        node.setAttribute('fill', '#fff');
-        node.setAttribute('stroke', '#d9b38a');
-        node.setAttribute('stroke-width', '2');
+        node.setAttribute('fill', '#f4eee4');
+        node.setAttribute('stroke', '#c7b393');
+        node.setAttribute('stroke-width', '1.6');
         Object.assign(p, { x: 120 + i * 22, y: -190 - i * 22, vx: 0, vy: 0, s: 0.6 + i * 0.25, r: 0, vr: 0, life: 1400, pulse: true });
       } else if (kind === 'confetti') {
         node = document.createElementNS(NS, 'rect');
         node.setAttribute('x', '-5');
         node.setAttribute('y', '-3');
-        node.setAttribute('width', '10');
-        node.setAttribute('height', '6');
-        node.setAttribute('rx', '1.5');
-        node.setAttribute('fill', ['#f2b544', '#e46f7e', '#8db8a0', '#7d8fd6', '#fff3b0'][i % 5]);
+        node.setAttribute('width', '9');
+        node.setAttribute('height', '4.5');
+        node.setAttribute('rx', '1');
+        node.setAttribute('fill', ['#b08d57', '#9b5050', '#6f8a73', '#5f6f86', '#e9dfcb'][i % 5]);
         Object.assign(p, { x: rnd(-40, 40), y: -60, vx: rnd(-260, 260), vy: rnd(-420, -220), g: 520, s: rnd(0.8, 1.4), r: rnd(0, 360), vr: rnd(-500, 500), life: 2200 });
       }
       if (!node) continue;
@@ -449,6 +459,7 @@ export class Bear {
     if (this.mode === 'sleepy') mood = MOODS.sleepy;
     else if (this.mode === 'building' && this.mood === 'neutral') mood = MOODS.focused;
     else if (this.mode === 'thinking' && this.mood === 'neutral') mood = MOODS.thinking;
+    else if (this.bedtime && ['neutral', 'happy'].includes(this.mood)) mood = MOODS.drowsy;
 
     // targets from mood
     const T = {
@@ -460,7 +471,7 @@ export class Bear {
       open: mood.open || 0, wide: mood.wide || 1, smile: mood.smile ?? 0.35, tongue: mood.tongue || 0, blush: mood.blush || 0.15,
       earL: -(mood.ears || 0), earR: mood.ears || 0,
       armL: 18 + Math.sin(t * 1.7) * 1.5, armR: -18 - Math.sin(t * 1.7) * 1.5,
-      hat: this.mode === 'building' ? 1 : 0, cap: this.mode === 'sleepy' ? 1 : 0, tool: 0,
+      hat: this.mode === 'building' ? 1 : 0, cap: this.mode === 'sleepy' || this.bedtime ? 1 : 0, tool: 0,
     };
     if (mood.wink) T.lidTR = 1;
 
@@ -494,14 +505,12 @@ export class Bear {
       T.armR = 128;
     }
     if (this.mode === 'building') {
-      const ph = (t * 2.4) % 1;
+      // spectacles on, writing with his fountain pen: small strokes, a pause now and then to read it back
+      const pause = Math.sin(t * 0.7) > 0.75;
       T.tool = 1;
-      T.armL = -38 + (ph < 0.25 ? -45 * ease(ph / 0.25) : -45 * (1 - ease((ph - 0.25) / 0.75)));
-      if (ph < 0.05 && !this._sparked) {
-        this._sparked = true;
-        this.burst('spark', 3);
-      } else if (ph > 0.3) this._sparked = false;
-      T.nod += ph < 0.25 ? 2 : 0;
+      T.armL = -66 + (pause ? 0 : Math.sin(t * 11) * 2.5 + Math.sin(t * 3.3) * 4);
+      T.nod += 4;
+      if (!this.look) [T.gx, T.gy] = pause ? [0, 0] : [-0.35, 0.7];
     }
     if (this.mode === 'sleepy') {
       if (Math.floor(t / 1.6) !== this._zT) {
@@ -618,7 +627,7 @@ export class Bear {
           break;
         case 'hammer':
           T.tool = 1;
-          T.armL = -38 - 45 * Math.abs(Math.sin(p * Math.PI * 3));
+          T.armL = -66 + Math.sin(e / 70) * 3;
           break;
         case 'yawn':
           T.open = Math.max(T.open, 0.75 * bell(p));
@@ -675,7 +684,7 @@ export class Bear {
     const shadowK = 1 - clamp(-v.y / 80, 0, 0.5);
     E.shadow.setAttribute('rx', f(128 * shadowK));
     E.shadow.setAttribute('opacity', f(0.17 * shadowK));
-    E.head.setAttribute('transform', `translate(${f(v.turn * 5)} ${f(v.nod)}) rotate(${f(v.tilt)} 0 30)`);
+    E.head.setAttribute('transform', `translate(${f(v.turn * 5)} ${f(v.nod)}) rotate(${f(v.tilt)} 0 30) translate(0 18) scale(.91) translate(0 -18)`);
     E.face.setAttribute('transform', `translate(${f(v.turn * 9 + v.gx * 2)} ${f(v.gy * 2)})`);
     E.earL.setAttribute('transform', `translate(${f(-84 - v.turn * 4)} -158) rotate(${f(v.earL)} 20 30)`);
     E.earR.setAttribute('transform', `translate(${f(84 - v.turn * 4)} -158) rotate(${f(v.earR)} -20 30)`);
@@ -683,9 +692,9 @@ export class Bear {
     E.armR.setAttribute('transform', `translate(94 66) rotate(${f(v.armR)})`);
     E.scarfTail.setAttribute('transform', `translate(44 58) rotate(${f(-v.rot * 0.8 + Math.sin(now / 700) * 1.5)} 10 0)`);
     E.hardhat.setAttribute('opacity', f(clamp(v.hat, 0, 1)));
-    E.hardhat.setAttribute('transform', `translate(0 ${f((1 - clamp(v.hat, 0, 1)) * -40)})`);
+    E.hardhat.setAttribute('transform', `translate(0 ${f((1 - clamp(v.hat, 0, 1)) * -10)})`);
     E.nightcap.setAttribute('opacity', f(clamp(v.cap, 0, 1)));
-    if (this.outfit?.head) E.outfitHead.setAttribute('opacity', f(1 - clamp(Math.max(v.hat, v.cap), 0, 1)));
+    if (this.outfit?.head) E.outfitHead.setAttribute('opacity', f(1 - clamp(v.cap, 0, 1)));
     E.nightcap.setAttribute('transform', `translate(0 ${f((1 - clamp(v.cap, 0, 1)) * -40)})`);
     E.tool.setAttribute('opacity', f(clamp(v.tool, 0, 1)));
 
@@ -693,31 +702,29 @@ export class Bear {
     const es = clamp(v.eye, 0.8, 1.3);
     for (const side of ['L', 'R']) {
       const sx = side === 'L' ? -44 : 44;
-      E['eye' + side].setAttribute('transform', `translate(${f(sx + v.gx * 4)} ${f(-92 + v.gy * 3)}) scale(${f(es)})`);
-      E['ball' + side].setAttribute('transform', `translate(${f(v.gx * 3)} ${f(v.gy * 3)})`);
-      E['glint' + side].setAttribute('transform', `translate(${f(-v.gx * 1.5)} ${f(-v.gy * 1.5)})`);
+      E['eye' + side].setAttribute('transform', `translate(${f(sx + v.gx * 3.5)} ${f(-92 + v.gy * 2.5)}) scale(${f(es)})`);
+      E['ball' + side].setAttribute('transform', `translate(${f(v.gx * 1.6)} ${f(v.gy * 1.6)})`);
+      E['glint' + side].setAttribute('transform', `translate(${f(-v.gx * 0.8)} ${f(-v.gy * 0.8)})`);
       const lt = side === 'L' ? v.lidTL : v.lidTR;
-      const top = -24 + lt * 42; // lid edge y
-      E['lidT' + side].setAttribute('d', `M-24 -30 L24 -30 L24 ${f(top)} Q0 ${f(top + 7 * (1 - lt * 0.6))} -24 ${f(top)} Z`);
-      const bot = 24 - clamp(v.lidB, 0, 1) * 30;
-      E['lidB' + side].setAttribute('d', `M-24 30 L24 30 L24 ${f(bot)} Q0 ${f(bot - 16 * clamp(v.lidB, 0, 1) - 2)} -24 ${f(bot)} Z`);
-      E['lash' + side].setAttribute('d', lt > 0.45 ? `M-16 ${f(top + 1)} Q0 ${f(top + 7 * (1 - lt * 0.6) + 1)} 16 ${f(top + 1)}` : '');
+      const top = -13 + lt * 25; // lid edge y
+      E['lidT' + side].setAttribute('d', `M-14 -17 L14 -17 L14 ${f(top)} Q0 ${f(top + 4 * (1 - lt * 0.6))} -14 ${f(top)} Z`);
+      const bot = 13 - clamp(v.lidB, 0, 1) * 15;
+      E['lidB' + side].setAttribute('d', `M-14 17 L14 17 L14 ${f(bot)} Q0 ${f(bot - 8 * clamp(v.lidB, 0, 1) - 1)} -14 ${f(bot)} Z`);
+      E['lash' + side].setAttribute('d', lt > 0.45 ? `M-10 ${f(top + 0.5)} Q0 ${f(top + 4 * (1 - lt * 0.6) + 0.5)} 10 ${f(top + 0.5)}` : '');
     }
     // brows
-    const by = -122 - v.browY * 9;
-    const tl = v.browTilt * 7;
-    const as = v.browAsym * 7;
-    E.browL.setAttribute('d', `M-60 ${f(by - tl + as)} Q-44 ${f(by - 6 - as * 0.4)} -28 ${f(by + tl + as)}`);
-    E.browR.setAttribute('d', `M28 ${f(by + tl - as)} Q44 ${f(by - 6 + as * 0.4)} 60 ${f(by - tl - as)}`);
+    const by = -114 - v.browY * 7;
+    const tl = v.browTilt * 5.5;
+    const as = v.browAsym * 5.5;
+    E.browL.setAttribute('d', `M-56 ${f(by - tl + as)} Q-44 ${f(by - 4 - as * 0.4)} -32 ${f(by + tl + as)}`);
+    E.browR.setAttribute('d', `M32 ${f(by + tl - as)} Q44 ${f(by - 4 + as * 0.4)} 56 ${f(by - tl - as)}`);
     const bl = clamp(v.blush, 0, 1);
-    E.blushL.setAttribute('opacity', f(0.15 + bl * 0.85));
-    E.blushR.setAttribute('opacity', f(0.15 + bl * 0.85));
-    E.blushL.setAttribute('rx', f(22 + bl * 8));
-    E.blushR.setAttribute('rx', f(22 + bl * 8));
+    E.blushL.setAttribute('opacity', f(Math.max(0, bl - 0.2) * 0.45));
+    E.blushR.setAttribute('opacity', f(Math.max(0, bl - 0.2) * 0.45));
 
     // mouth
     const open = clamp(v.open, 0, 1);
-    const w = 15 * clamp(v.wide, 0.55, 1.5);
+    const w = 12.5 * clamp(v.wide, 0.55, 1.5);
     const sm = clamp(v.smile, -1, 1);
     const cy = 2 - sm * 7;
     const mid = 6 + sm * 2.5;
@@ -727,7 +734,7 @@ export class Bear {
       E.mouthClipPath.setAttribute('d', '');
       E.tongue.setAttribute('opacity', '0');
     } else {
-      const depth = 5 + open * 28;
+      const depth = 4 + open * 22;
       const d = `M${f(-w)} ${f(cy)} Q${f(-w * 0.48)} ${f(mid * 0.7)} 0 1 Q${f(w * 0.48)} ${f(mid * 0.7)} ${f(w)} ${f(cy)} C${f(w * 0.9)} ${f(cy + depth * 1.15)} ${f(-w * 0.9)} ${f(cy + depth * 1.15)} ${f(-w)} ${f(cy)} Z`;
       E.mouthFill.setAttribute('d', d);
       E.mouthClipPath.setAttribute('d', d);

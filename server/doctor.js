@@ -10,7 +10,8 @@ import * as skills from './skills.js';
 import { startBuild, onBuildEvent } from './builder.js';
 import { spendToday, quickText } from './gemini.js';
 import { history } from './memory.js';
-import { deliver, routine, setChannel } from './moments.js';
+import { deliver, routine, setChannel, inbox } from './moments.js';
+import { tasteBrief } from './taste.js';
 
 const FILE = dataPath('doctor.json');
 const NOISE = /ResizeObserver loop|Script error\.?$|AbortError|The play\(\) request was interrupted|NotAllowedError|user gesture|NetworkError when attempting|Load failed$/i;
@@ -108,18 +109,25 @@ routine('weekly-ideas', {
   run: async () => {
     const c = config();
     const list = skills.listSkills().filter((s) => s.live || s.pending);
-    const usage = list.map((s) => `- ${s.emoji} ${s.name} [${s.id}]: ${s.description} (used ${s.uses || 0} times${s.lastUsedAt ? `, last ${s.lastUsedAt.slice(0, 10)}` : ', never'})`).join('\n');
+    const usage = list.map((s) => `- ${s.name} [${s.id}]: ${s.description} (used ${s.uses || 0} times${s.lastUsedAt ? `, last ${s.lastUsedAt.slice(0, 10)}` : ', never'})`).join('\n');
     const talk = history()
       .slice(-60)
       .map((t) => `${t.role === 'user' ? c.herName : 'Bear'}: ${clip(t.text, 160)}`)
+      .join('\n');
+    const declined = inbox()
+      .filter((x) => x.kind === 'idea' && x.declined)
+      .slice(-5)
+      .map((x) => `- ${clip(x.text, 200)}`)
       .join('\n');
     const raw = await quickText({
       kind: 'ideas',
       prompt: `You are ${c.bearName}, a teddy bear who can build small apps and abilities for ${c.herName}.
 Your skills and how much she uses them:\n${usage || '- none yet'}
 Recent conversation:\n${talk || '(none)'}
+${tasteBrief('What you have learned about her taste from how she reacted to things you made (follow it)')}
+Ideas she said no to recently:\n${declined || '- none'}
 
-Suggest ONE thing to make for her this week: either an improvement to a skill she uses (skill_id set) or a brand new small skill that fits what she talks about. It must be genuinely useful or delightful, small enough to build in a few minutes, and must not need the internet or accounts.
+Suggest ONE thing to make for her this week: either an improvement to a skill she uses (skill_id set) or a brand new small skill that fits what she talks about. It must be genuinely useful or delightful, small enough to build in a few minutes, and must not need the internet or accounts. Don't offer again something she already said no to. Plain words only, no emoji.
 Answer with JSON only: {"say": "one or two warm spoken sentences offering it, ending with a question", "request": "a detailed build request", "skill_id": "existing id or empty"}`,
       maxOutputTokens: 3000,
       json: true,

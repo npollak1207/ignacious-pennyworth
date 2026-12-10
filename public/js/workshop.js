@@ -1,6 +1,7 @@
 // The workshop view: watch the bear program itself, live. Thoughts, the code appearing file by file,
 // test runs with screenshots, then the "try it / keep it" card.
 import { $, esc, api, toast, openSheet, closeSheet } from './ui.js';
+import { icon, guessIcon } from './icons.js';
 
 const PHASES = ['planning', 'painting', 'writing', 'testing', 'reviewing', 'ready'];
 const PROGRESS = { queued: 3, planning: 10, painting: 22, writing: 35, testing: 70, reviewing: 84, ready: 100, failed: 100 };
@@ -67,7 +68,7 @@ export class Workshop {
     if (done && this.b.dismissed) return p.classList.add('hidden');
     p.classList.remove('hidden');
     p.classList.toggle('done', done);
-    p.querySelector('.hh').textContent = done ? (this.b.status === 'done' ? s?.emoji || '🎁' : '🧯') : '⛑️';
+    p.querySelector('.hh').innerHTML = icon(done ? (this.b.status === 'done' ? s?.icon || guessIcon(`${s?.name || ''} ${s?.description || ''}`) : 'alert') : 'pencil');
     p.querySelector('.bp-text').textContent = done ? (this.b.status === 'done' ? `${s?.name || 'New skill'} is ready!` : 'The build hit a snag') : `${this.b.phaseText || 'Building'}…`;
     p.querySelector('.bp-bar i').style.width = `${this.progress()}%`;
   }
@@ -192,7 +193,7 @@ export class Workshop {
     if (!this.b) return;
     $('#sheetBuild .workshop').classList.toggle('is-done', !!(this.b.done || this.b.result));
     const s = this.app.skills.map.get(this.b.skillId);
-    $('#wsEmoji').textContent = this.b.status === 'done' ? s?.emoji || '🎁' : '⛑️';
+    $('#wsEmoji').innerHTML = icon(this.b.status === 'done' ? s?.icon || guessIcon(`${s?.name || ''} ${s?.description || ''}`) : 'pencil');
     $('#wsTitle').textContent = s ? (s.live ? `${s.name}, version ${this.b.version}` : s.name) : 'Workshop';
     $('#wsRequest').textContent = this.b.request;
     this.renderSteps();
@@ -279,8 +280,8 @@ export class Workshop {
       ...(t.console || []).slice(0, 3).map((c) => ({ ok: false, text: c })),
     ];
     box.innerHTML = `${t.shot ? `<img src="${esc(t.shot)}" alt="Screenshot from the test" id="wsShot">` : ''}
-      <ul><li class="run">${t.pass ? '✅' : '🔧'} Test run ${t.run}: ${t.pass ? 'everything passed' : 'found things to fix'}</li>
-      ${items.map((i) => `<li class="${i.ok ? '' : 'bad'}">${i.ok ? '✓' : '✗'} <span>${esc(i.text)}</span></li>`).join('')}</ul>`;
+      <ul><li class="run">Test run ${t.run}: ${t.pass ? 'everything passed' : 'found things to fix'}</li>
+      ${items.map((i) => `<li class="${i.ok ? '' : 'bad'}">${icon(i.ok ? 'check' : 'close')}<span>${esc(i.text)}</span></li>`).join('')}</ul>`;
     const img = $('#wsShot');
     if (img) img.onclick = () => window.open(img.src, '_blank', 'noopener');
   }
@@ -294,7 +295,7 @@ export class Workshop {
     const ok = b.result?.ok;
     box.classList.remove('hidden');
     box.innerHTML = `${ok && shot ? `<img src="${esc(shot)}" alt="">` : ''}<div class="body">
-      <h3>${ok ? `${esc(s?.emoji || '🎁')} ${esc(s?.name || 'Ready')}` : 'This one did not work out'}</h3>
+      <h3>${ok ? `${icon(s?.icon || guessIcon(`${s?.name || ''} ${s?.description || ''}`))}${esc(s?.name || 'Ready')}` : 'This one did not work out'}</h3>
       <p>${esc(b.result?.summary || '')}</p>
       ${ok && b.result?.howTo ? `<p><b>How:</b> ${esc(b.result.howTo)}</p>` : ''}
       <div class="btns">${

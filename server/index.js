@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON } from './util.js';
-import { config, updateConfig, VOICES } from './config.js';
+import { config, updateConfig, validTimezone, VOICES } from './config.js';
 import { speak, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
 import { textTurn } from './brain.js';
 import { publicFacts, diary, history, forget, setPinned } from './memory.js';
@@ -20,6 +20,12 @@ import { backupNow, listBackups, BACKUP_DIR } from './backup.js';
 import { DATA } from './util.js';
 import { chromePath, closeBrowser } from './harness.js';
 import { runTool } from './sandbox.js';
+import { initWeather, weather, setPlace, refreshWeather } from './weather.js';
+import { initMilestones, reachedMilestones, season } from './milestones.js';
+import { initBedtime, bedtime } from './bedtime.js';
+import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
+import { initRemote, remote, isProxied, isFunnel } from './remote.js';
+import { applyKeepAwake, stopKeepAwake } from './awake.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -39,8 +45,18 @@ function isLoopback(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
+// Requests relayed by `tailscale serve` also arrive from 127.0.0.1, but they come from another device, so
+// only a loopback request without forwarding headers counts as "this computer".
+function isLocal(req) {
+  return isLoopback(req) && !isProxied(req);
+}
+// HTTPS directly (home Wi-Fi), or HTTPS ended by the Tailscale proxy on this computer.
+function isSecure(req) {
+  return !!req.socket.encrypted || (isLoopback(req) && req.headers['x-forwarded-proto'] === 'https');
+}
 function isAuthed(req) {
-  if (!PASS) return isLoopback(req);
+  if (isFunnel(req)) return false; // never from the public internet
+  if (!PASS) return isLocal(req);
   const c = parseCookies(req.headers.cookie)[COOKIE];
   return !!c && safeEqual(c, sign(`ok:${PASS}`));
 }
@@ -89,7 +105,9 @@ function serveStatic(req, res, pathname) {
     headers['referrer-policy'] = 'no-referrer';
   }
   res.writeHead(200, headers);
-  fs.createReadStream(file).pipe(res);
+  fs.createReadStream(file)
+    .on('error', () => res.destroy())
+    .pipe(res);
   return true;
 }
 
@@ -104,6 +122,11 @@ onUsage((s) => broadcast('spend', s));
 moments.initMoments({ apps: () => appStreams.size, live: liveSessions, broadcast, note: noteToSessions });
 initDoctor();
 initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
+initWeather({ broadcast });
+initMilestones({ broadcast });
+initBedtime({ broadcast });
+initTaste();
+initRemote({ port: PORT });
 
 function state() {
   const c = config();
@@ -131,7 +154,29 @@ function state() {
     unseen: moments.unseen().length,
     backups: { dir: BACKUP_DIR, last: listBackups()[0]?.at || null, count: listBackups().length },
     lan: LAN && tlsReady() ? { urls: lanUrls() } : null,
+    weather: weather(),
+    units: c.units === 'C' ? 'C' : 'F',
+    location: c.location ? { name: c.location.name } : null,
+    bedtime: bedtime(),
+    remote: remote(),
+    keepAwake: c.keepAwake !== false,
   };
+}
+
+// Streams a file, or answers 404 if it isn't a regular file (a folder would crash the stream).
+function sendFile(res, file, headers) {
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {}
+  if (!st?.isFile()) return sendJSON(res, 404, { error: 'not found' });
+  res.writeHead(200, headers);
+  fs.createReadStream(file)
+    .on('error', (e) => {
+      log('file stream failed', path.basename(file), e.code || e.message);
+      res.destroy();
+    })
+    .pipe(res);
 }
 
 // ---------- routes ----------
@@ -159,17 +204,22 @@ async function route(req, res) {
       });
       return res.end(html);
     }
+    if (kind === 'asset' && !file) return sendJSON(res, 404, { error: 'not found' });
     const f = kind === 'shot' ? path.join(skills.versionDir(sid, +n), 'shot.png') : path.join(skills.versionDir(sid, +n), 'assets', path.basename(file || ''));
-    if (!fs.existsSync(f)) return sendJSON(res, 404, { error: 'not found' });
-    res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    return fs.createReadStream(f).pipe(res);
+    return sendFile(res, f, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   }
 
   if (p === '/api/login' && m === 'POST') {
     const { passphrase } = await readBody(req);
     if (!PASS) return sendJSON(res, 200, { ok: true });
-    if (!safeEqual(String(passphrase || ''), PASS)) return sendJSON(res, 401, { ok: false });
-    const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    const wait = loginWait();
+    if (wait) return sendJSON(res, 429, { ok: false, error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
+    if (!safeEqual(String(passphrase || ''), PASS)) {
+      loginFailed();
+      return sendJSON(res, 401, { ok: false });
+    }
+    loginFails.length = 0;
+    const secure = isSecure(req) ? '; Secure' : '';
     return sendJSON(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}` });
   }
 
@@ -180,6 +230,24 @@ async function route(req, res) {
 
   if (m === 'GET' && serveStatic(req, res, p)) return;
   sendJSON(res, 404, { error: 'not found' });
+}
+
+// Wrong passphrases are rate limited for everyone together (through Tailscale every request comes from
+// 127.0.0.1, so a per-address limit would not help): 10 wrong tries in 10 minutes locks login for 10 minutes.
+const loginFails = [];
+let loginLockedUntil = 0;
+function loginWait() {
+  return Math.max(0, loginLockedUntil - Date.now());
+}
+function loginFailed() {
+  const now = Date.now();
+  loginFails.push(now);
+  while (loginFails.length && loginFails[0] < now - 10 * 60_000) loginFails.shift();
+  if (loginFails.length >= 10) {
+    loginLockedUntil = now + 10 * 60_000;
+    loginFails.length = 0;
+    log('login locked for 10 minutes after 10 wrong passphrases');
+  }
 }
 
 async function api(req, res, url, p, m) {
@@ -223,7 +291,9 @@ async function api(req, res, url, p, m) {
   if (p === '/api/build' && m === 'POST') {
     const body = await readBody(req);
     try {
-      return sendJSON(res, 200, startBuild({ request: body.request, kind: body.kind, nameHint: body.name_hint, skillId: body.skill_id }));
+      const r = startBuild({ request: body.request, kind: body.kind, nameHint: body.name_hint, skillId: body.skill_id });
+      ideaAccepted(body);
+      return sendJSON(res, 200, r);
     } catch (e) {
       return sendJSON(res, 400, { error: e.message });
     }
@@ -241,16 +311,34 @@ async function api(req, res, url, p, m) {
     const body = await readBody(req);
     try {
       switch (action) {
-        case 'approve':
-          return sendJSON(res, 200, skills.publicSkill(skills.approve(sid, body.version ?? s.pending)));
-        case 'reject':
-          return sendJSON(res, 200, skills.publicSkill(skills.reject(sid, body.version ?? s.pending)));
+        case 'approve': {
+          const n = body.version ?? s.pending;
+          const out = skills.approve(sid, n);
+          recordSkillTaste('kept', s, n);
+          return sendJSON(res, 200, skills.publicSkill(out));
+        }
+        case 'reject': {
+          const n = body.version ?? s.pending;
+          const out = skills.reject(sid, n);
+          recordSkillTaste('not-kept', s, n, { reason: typeof body.reason === 'string' ? body.reason : undefined });
+          return sendJSON(res, 200, skills.publicSkill(out));
+        }
         case 'rollback':
           return sendJSON(res, 200, skills.publicSkill(skills.rollback(sid, body.version)));
         case 'remove':
           return sendJSON(res, 200, { ok: skills.removeSkill(sid) });
-        case 'revise':
-          return sendJSON(res, 200, startBuild({ request: body.request, skillId: sid }));
+        case 'revise': {
+          const r = startBuild({ request: body.request, skillId: sid });
+          if (!ideaAccepted(body, s)) recordSkillTaste('change', s, s.live || s.pending, { text: body.request });
+          return sendJSON(res, 200, r);
+        }
+        case 'usage': {
+          // Time she spent in an app, sent by the app when she closes it.
+          const ms = +body.ms;
+          if (!Number.isFinite(ms) || ms < 0) return sendJSON(res, 400, { error: 'ms must be a number of milliseconds' });
+          recordTaste('usage', { skill: s.id, name: s.name, kind: s.kind, ms });
+          return sendJSON(res, 200, { ok: true });
+        }
         case 'used':
           skills.markUsed(sid);
           return sendJSON(res, 200, { ok: true });
@@ -307,7 +395,24 @@ async function api(req, res, url, p, m) {
   }
 
   if (p === '/api/config' && m === 'POST') {
-    updateConfig(await readBody(req));
+    const body = (await readBody(req)) || {};
+    const before = config();
+    if (typeof body.timezone === 'string' && body.timezone.trim() && !validTimezone(body.timezone)) {
+      return sendJSON(res, 400, { error: "I don't know that timezone. Try one like America/Chicago." });
+    }
+    // A typed place is looked up first; if it can't be found nothing else is changed either.
+    if (typeof body.locationQuery === 'string') {
+      const r = await setPlace(body.locationQuery);
+      if (!r.ok) return sendJSON(res, r.status, { error: r.error });
+    }
+    try {
+      updateConfig(body);
+    } catch (e) {
+      return sendJSON(res, 400, { error: e.message });
+    }
+    const after = config();
+    if (after.units !== before.units) await Promise.race([refreshWeather(), new Promise((r) => setTimeout(r, 4000))]);
+    if (after.keepAwake !== before.keepAwake) applyKeepAwake();
     return sendJSON(res, 200, state());
   }
   if (p === '/api/usage' && m === 'GET') return sendJSON(res, 200, { today: spendToday(), days: usageHistory() });
@@ -315,10 +420,20 @@ async function api(req, res, url, p, m) {
   // things he says on his own
   if (p === '/api/inbox' && m === 'GET') return sendJSON(res, 200, { items: moments.inbox().slice(-30), upcoming: moments.upcomingMoments().slice(0, 30) });
   if (p === '/api/inbox/seen' && m === 'POST') return sendJSON(res, 200, moments.markSeen((await readBody(req)).ids || 'all'));
+  if ((mm = p.match(/^\/api\/inbox\/(n[a-z0-9]+)\/decline$/)) && m === 'POST') {
+    const it = moments.declineNotice(mm[1]);
+    if (!it) return sendJSON(res, 404, { error: 'no such notice' });
+    if (it.action?.type === 'suggest') recordTaste('idea-declined', { idea: it.text, skill: it.action.skillId || undefined });
+    return sendJSON(res, 200, { ok: true });
+  }
   if ((mm = p.match(/^\/api\/moments\/(t[a-z0-9]+)$/)) && m === 'DELETE') return sendJSON(res, 200, moments.cancelMoment(mm[1]));
   if (p === '/api/push/subscribe' && m === 'POST') {
     const body = await readBody(req);
-    return sendJSON(res, 200, moments.addPushSubscription(body.subscription, body.label));
+    try {
+      return sendJSON(res, 200, moments.addPushSubscription(body.subscription, body.label));
+    } catch (e) {
+      return sendJSON(res, 400, { error: e.message });
+    }
   }
   if (p === '/api/push/unsubscribe' && m === 'POST') return sendJSON(res, 200, moments.removePushSubscription((await readBody(req)).endpoint));
   if (p === '/api/push/test' && m === 'POST') {
@@ -328,10 +443,16 @@ async function api(req, res, url, p, m) {
 
   // wardrobe and room
   if (p === '/api/wardrobe' && m === 'GET') return sendJSON(res, 200, publicWardrobe());
-  if (p === '/api/wardrobe/wear' && m === 'POST') return sendJSON(res, 200, wear((await readBody(req)).id));
+  if (p === '/api/wardrobe/wear' && m === 'POST') {
+    const { id } = await readBody(req);
+    const r = wear(id);
+    if (r.ok && id && id !== 'none') recordTaste('outfit-worn', { outfit: r.wearing });
+    return sendJSON(res, 200, r);
+  }
   if (p === '/api/wardrobe/design' && m === 'POST') {
     const { idea } = await readBody(req);
     if (!String(idea || '').trim()) return sendJSON(res, 400, { error: 'What should I make?' });
+    recordTaste('outfit-asked', { idea });
     designOutfit({ idea, by: 'her' })
       .then((item) => moments.deliver({ kind: 'outfit', text: item.say || `Ta-da! My new ${item.name}.` }))
       .catch((e) => log('outfit design failed', e.message));
@@ -339,16 +460,33 @@ async function api(req, res, url, p, m) {
   }
   if ((mm = p.match(/^\/api\/wardrobe\/(w[a-z0-9]+|none)\.png$/)) && m === 'GET') {
     const f = thumbPath(mm[1]);
-    if (!f || !fs.existsSync(f)) return sendJSON(res, 404, { error: 'not found' });
-    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' });
-    return fs.createReadStream(f).pipe(res);
+    if (!f) return sendJSON(res, 404, { error: 'not found' });
+    return sendFile(res, f, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' });
   }
-  if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, room());
+  if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, { ...room(), season: season(), milestones: reachedMilestones() });
+
+  // what he has learned about her taste
+  if (p === '/api/taste' && m === 'GET') return sendJSON(res, 200, { notes: tasteNotes() });
+  if (p === '/api/taste' && m === 'POST') {
+    const r = addTasteNote((await readBody(req)).text);
+    return r.ok ? sendJSON(res, 200, { note: r.note, notes: tasteNotes() }) : sendJSON(res, r.status, { error: r.error });
+  }
+  if ((mm = p.match(/^\/api\/taste\/(k[a-z0-9]+)$/)) && m === 'DELETE') {
+    const r = deleteTasteNote(mm[1]);
+    return r.ok ? sendJSON(res, 200, { notes: tasteNotes() }) : sendJSON(res, r.status, { error: r.error });
+  }
 
   if (p === '/api/doctor' && m === 'GET') return sendJSON(res, 200, doctorStatus());
   if (p === '/api/backup' && m === 'POST') return sendJSON(res, 200, await backupNow());
 
   return sendJSON(res, 404, { error: 'not found' });
+}
+
+// A build she started from one of his idea notices (by the notice id the app sends, or the same request text).
+function ideaAccepted(body, s) {
+  const it = moments.acceptIdea({ noticeId: typeof body.notice === 'string' ? body.notice : null, request: String(body.request || '').trim() });
+  if (it) recordTaste('idea-accepted', { idea: it.text, skill: s?.id, name: s?.name });
+  return !!it;
 }
 
 function handler(req, res) {
@@ -388,16 +526,13 @@ if (LAN) {
       },
     );
     secure.requestTimeout = 0;
-    secure.listen(LAN_PORT, '0.0.0.0', () => log(`📱 On the home Wi-Fi: ${lanUrls().join('  or  ')}`));
+    secure.listen(LAN_PORT, '0.0.0.0', () => log(`On the home Wi-Fi: ${lanUrls().join('  or  ')}`));
     servers.push(secure);
 
     // Plain HTTP, setup only: the certificate (public, nothing secret) and how to install it.
     const setup = http.createServer((req, res) => {
       const u = new URL(req.url, 'http://x');
-      if (u.pathname === '/ca.crt') {
-        res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': 'attachment; filename="Ignacious-home.crt"' });
-        return fs.createReadStream(path.join(TLS_DIR, 'ca.crt')).pipe(res);
-      }
+      if (u.pathname === '/ca.crt') return sendFile(res, path.join(TLS_DIR, 'ca.crt'), { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': 'attachment; filename="Ignacious-home.crt"' });
       if (u.pathname === '/setup' || u.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(setupPage());
@@ -405,7 +540,7 @@ if (LAN) {
       res.writeHead(404);
       res.end();
     });
-    setup.listen(SETUP_PORT, '0.0.0.0', () => log(`📱 Phone setup page: ${lanIPs().map((ip) => `http://${ip}:${SETUP_PORT}/setup`).join('  or  ')}`));
+    setup.listen(SETUP_PORT, '0.0.0.0', () => log(`Phone setup page: ${lanIPs().map((ip) => `http://${ip}:${SETUP_PORT}/setup`).join('  or  ')}`));
   }
 }
 
@@ -415,7 +550,7 @@ function setupPage() {
   const e = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up ${e(c.bearName)}</title>
 <style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;background:#fbf1e3;color:#3a2418;margin:0;padding:22px;max-width:640px}h1{font-size:26px;margin:.2em 0}h2{font-size:18px;margin:1.4em 0 .3em}ol{padding-left:1.2em}li{margin:.35em 0}a.btn{display:inline-block;background:#f2b544;color:#3a2418;font-weight:700;padding:12px 18px;border-radius:14px;text-decoration:none;margin:6px 0}code{background:#f3e2c7;padding:2px 6px;border-radius:6px;word-break:break-all}.note{background:#fff8ec;border-radius:14px;padding:12px 14px;font-size:15px}</style></head><body>
-<h1>🧸 Let's bring ${e(c.bearName.split(/\s+/)[0])} to your phone</h1>
+<h1>Let's bring ${e(c.bearName.split(/\s+/)[0])} to your phone</h1>
 <p>Two minutes, once. Your phone needs to trust the little home certificate so the microphone works.</p>
 <p><a class="btn" href="/ca.crt">1. Download the home certificate</a></p>
 <h2>Android (Pixel)</h2>
@@ -433,14 +568,16 @@ attachLive(servers, { isAuthed });
 
 server.listen(PORT, HOST, () => {
   const c = config();
-  log(`🧸 ${c.bearName} is awake at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  log(`${c.bearName} is awake at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
   if (!chromePath()) log('Chrome not found: skills cannot be tested until CHROME_PATH is set.');
+  applyKeepAwake();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
     log('shutting down');
+    stopKeepAwake();
     await closeBrowser();
     process.exit(0);
   });

@@ -28,6 +28,24 @@ const lc = (...a) => {
   }
 };
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// Is the bear's caffeinate (keepAwake in Settings) holding a sleep assertion right now?
+function sleepGuard(bearPid) {
+  let a;
+  try {
+    a = execFileSync('/usr/bin/pmset', ['-g', 'assertions'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  } catch {
+    return 'unknown (pmset failed)';
+  }
+  for (const [, pid] of a.matchAll(/pid (\d+)\(caffeinate\):[^\n]*PreventSystemSleep/g)) {
+    let args = '';
+    try {
+      args = execFileSync('/bin/ps', ['-o', 'args=', '-p', pid], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    } catch {}
+    if (bearPid ? args.includes(`-w ${bearPid}`) : / -s\b/.test(args)) return `on: the Mac stays awake while plugged in (caffeinate pid ${pid}); on battery it sleeps as usual`;
+  }
+  return bearPid ? 'off (keep awake is switched off in Settings, or the running bear is older than that setting: npm run autostart -- restart)' : 'off';
+}
 const cmd = process.argv[2] || 'on';
 
 if (cmd === 'off') {
@@ -39,6 +57,7 @@ if (cmd === 'off') {
 } else if (cmd === 'status') {
   const out = lc('print', `${domain}/${LABEL}`);
   console.log(/state = (\w+)/.exec(out)?.[0] || 'not installed');
+  console.log(`sleep guard: ${sleepGuard(/\bpid = (\d+)/.exec(out)?.[1])}`);
   console.log(`log: ${LOG}`);
 } else {
   fs.mkdirSync(path.dirname(LOG), { recursive: true });
