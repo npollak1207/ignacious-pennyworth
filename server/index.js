@@ -1,8 +1,10 @@
 // The bear's server: the app, the API, the live-voice WebSocket, and the locked-down skill frames.
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip } from './util.js';
+import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON } from './util.js';
 import { config, updateConfig, VOICES } from './config.js';
 import { speak, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
 import { textTurn } from './brain.js';
@@ -10,13 +12,24 @@ import { publicFacts, diary, history, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
 import { buildFrameHtml, FRAME_CSP } from './frame.js';
 import { startBuild, buildSnapshot, onBuildEvent, activeBuilds, recentBuilds, setBaseUrl } from './builder.js';
-import { attachLive, liveSessions } from './live.js';
+import { attachLive, liveSessions, noteToSessions } from './live.js';
+import * as moments from './moments.js';
+import { initDoctor, reportError, doctorStatus } from './doctor.js';
+import { initDesigner, publicWardrobe, wear, thumbPath, room, currentOutfit, designOutfit } from './designer.js';
+import { backupNow, listBackups, BACKUP_DIR } from './backup.js';
+import { DATA } from './util.js';
 import { chromePath, closeBrowser } from './harness.js';
 import { runTool } from './sandbox.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
 const PASS = process.env.BEAR_PASSPHRASE || '';
+// Home Wi-Fi mode (her phone): HTTPS on LAN_PORT with the certificate from `npm run phone-setup`, plus a
+// tiny plain-HTTP page on SETUP_PORT that only hands out the certificate and instructions.
+const LAN = process.env.BEAR_LAN === '1';
+const LAN_PORT = +process.env.LAN_PORT || 8788;
+const SETUP_PORT = +process.env.SETUP_PORT || 8786;
+const TLS_DIR = path.join(DATA, 'tls');
 setBaseUrl(`http://127.0.0.1:${PORT}`);
 
 // ---------- auth ----------
@@ -88,6 +101,9 @@ function broadcast(event, data) {
 onBuildEvent((ev) => broadcast('build', ev));
 skills.onSkillsChanged((s) => broadcast('skill', skills.publicSkill(s)));
 onUsage((s) => broadcast('spend', s));
+moments.initMoments({ apps: () => appStreams.size, live: liveSessions, broadcast, note: noteToSessions });
+initDoctor();
+initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
 
 function state() {
   const c = config();
@@ -107,6 +123,14 @@ function state() {
     memories: publicFacts().length,
     chrome: !!chromePath(),
     liveSessions: liveSessions(),
+    outfit: currentOutfit(),
+    proactive: c.proactive,
+    selfRepair: c.selfRepair !== false,
+    pushKey: moments.pushKey(),
+    pushDevices: moments.pushDevices(),
+    unseen: moments.unseen().length,
+    backups: { dir: BACKUP_DIR, last: listBackups()[0]?.at || null, count: listBackups().length },
+    lan: LAN && tlsReady() ? { urls: lanUrls() } : null,
   };
 }
 
@@ -145,7 +169,7 @@ async function route(req, res) {
     const { passphrase } = await readBody(req);
     if (!PASS) return sendJSON(res, 200, { ok: true });
     if (!safeEqual(String(passphrase || ''), PASS)) return sendJSON(res, 401, { ok: false });
-    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     return sendJSON(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}` });
   }
 
@@ -230,6 +254,8 @@ async function api(req, res, url, p, m) {
         case 'used':
           skills.markUsed(sid);
           return sendJSON(res, 200, { ok: true });
+        case 'report':
+          return sendJSON(res, 200, reportError(sid, body.version, body.message, 'app'));
         case 'storage': {
           const store = skills.getStorage(sid);
           const key = String(body.key ?? '');
@@ -286,18 +312,124 @@ async function api(req, res, url, p, m) {
   }
   if (p === '/api/usage' && m === 'GET') return sendJSON(res, 200, { today: spendToday(), days: usageHistory() });
 
+  // things he says on his own
+  if (p === '/api/inbox' && m === 'GET') return sendJSON(res, 200, { items: moments.inbox().slice(-30), upcoming: moments.upcomingMoments().slice(0, 30) });
+  if (p === '/api/inbox/seen' && m === 'POST') return sendJSON(res, 200, moments.markSeen((await readBody(req)).ids || 'all'));
+  if ((mm = p.match(/^\/api\/moments\/(t[a-z0-9]+)$/)) && m === 'DELETE') return sendJSON(res, 200, moments.cancelMoment(mm[1]));
+  if (p === '/api/push/subscribe' && m === 'POST') {
+    const body = await readBody(req);
+    return sendJSON(res, 200, moments.addPushSubscription(body.subscription, body.label));
+  }
+  if (p === '/api/push/unsubscribe' && m === 'POST') return sendJSON(res, 200, moments.removePushSubscription((await readBody(req)).endpoint));
+  if (p === '/api/push/test' && m === 'POST') {
+    await moments.deliver({ kind: 'test', text: `Hi ${config().herName}! This is how I'll tap you on the shoulder when I have something to tell you.` });
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // wardrobe and room
+  if (p === '/api/wardrobe' && m === 'GET') return sendJSON(res, 200, publicWardrobe());
+  if (p === '/api/wardrobe/wear' && m === 'POST') return sendJSON(res, 200, wear((await readBody(req)).id));
+  if (p === '/api/wardrobe/design' && m === 'POST') {
+    const { idea } = await readBody(req);
+    if (!String(idea || '').trim()) return sendJSON(res, 400, { error: 'What should I make?' });
+    designOutfit({ idea, by: 'her' })
+      .then((item) => moments.deliver({ kind: 'outfit', text: item.say || `Ta-da! My new ${item.name}.` }))
+      .catch((e) => log('outfit design failed', e.message));
+    return sendJSON(res, 200, { ok: true, started: true });
+  }
+  if ((mm = p.match(/^\/api\/wardrobe\/(w[a-z0-9]+|none)\.png$/)) && m === 'GET') {
+    const f = thumbPath(mm[1]);
+    if (!f || !fs.existsSync(f)) return sendJSON(res, 404, { error: 'not found' });
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' });
+    return fs.createReadStream(f).pipe(res);
+  }
+  if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, room());
+
+  if (p === '/api/doctor' && m === 'GET') return sendJSON(res, 200, doctorStatus());
+  if (p === '/api/backup' && m === 'POST') return sendJSON(res, 200, await backupNow());
+
   return sendJSON(res, 404, { error: 'not found' });
 }
 
-const server = http.createServer((req, res) => {
+function handler(req, res) {
   route(req, res).catch((e) => {
     log('request failed', req.method, req.url, e.message);
     if (!res.headersSent) sendJSON(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong' });
     else res.end();
   });
-});
+}
+const server = http.createServer(handler);
 server.requestTimeout = 0; // chat and event streams stay open
-attachLive(server, { isAuthed });
+// ---------- her phone on the home Wi-Fi ----------
+function tlsReady() {
+  return fs.existsSync(path.join(TLS_DIR, 'server.key')) && fs.existsSync(path.join(TLS_DIR, 'server.crt')) && fs.existsSync(path.join(TLS_DIR, 'ca.crt'));
+}
+function lanIPs() {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((i) => i && i.family === 'IPv4' && !i.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address))
+    .map((i) => i.address);
+}
+function lanUrls() {
+  const host = readJSON(path.join(TLS_DIR, 'names.json'), {}).mdns;
+  return [...(host ? [`https://${host}:${LAN_PORT}`] : []), ...lanIPs().map((ip) => `https://${ip}:${LAN_PORT}`)];
+}
+
+const servers = [server];
+if (LAN) {
+  if (!PASS) log('BEAR_LAN is on but BEAR_PASSPHRASE is not set, so nothing but this computer could log in. Phone access is off.');
+  else if (!tlsReady()) log('BEAR_LAN is on but there is no certificate yet. Run: npm run phone-setup');
+  else {
+    const secure = https.createServer(
+      { key: fs.readFileSync(path.join(TLS_DIR, 'server.key')), cert: fs.readFileSync(path.join(TLS_DIR, 'server.crt')) },
+      (req, res) => {
+        res.setHeader('strict-transport-security', 'max-age=31536000');
+        handler(req, res);
+      },
+    );
+    secure.requestTimeout = 0;
+    secure.listen(LAN_PORT, '0.0.0.0', () => log(`📱 On the home Wi-Fi: ${lanUrls().join('  or  ')}`));
+    servers.push(secure);
+
+    // Plain HTTP, setup only: the certificate (public, nothing secret) and how to install it.
+    const setup = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://x');
+      if (u.pathname === '/ca.crt') {
+        res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': 'attachment; filename="Ignacious-home.crt"' });
+        return fs.createReadStream(path.join(TLS_DIR, 'ca.crt')).pipe(res);
+      }
+      if (u.pathname === '/setup' || u.pathname === '/') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(setupPage());
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    setup.listen(SETUP_PORT, '0.0.0.0', () => log(`📱 Phone setup page: ${lanIPs().map((ip) => `http://${ip}:${SETUP_PORT}/setup`).join('  or  ')}`));
+  }
+}
+
+function setupPage() {
+  const c = config();
+  const urls = lanUrls();
+  const e = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up ${e(c.bearName)}</title>
+<style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;background:#fbf1e3;color:#3a2418;margin:0;padding:22px;max-width:640px}h1{font-size:26px;margin:.2em 0}h2{font-size:18px;margin:1.4em 0 .3em}ol{padding-left:1.2em}li{margin:.35em 0}a.btn{display:inline-block;background:#f2b544;color:#3a2418;font-weight:700;padding:12px 18px;border-radius:14px;text-decoration:none;margin:6px 0}code{background:#f3e2c7;padding:2px 6px;border-radius:6px;word-break:break-all}.note{background:#fff8ec;border-radius:14px;padding:12px 14px;font-size:15px}</style></head><body>
+<h1>🧸 Let's bring ${e(c.bearName.split(/\s+/)[0])} to your phone</h1>
+<p>Two minutes, once. Your phone needs to trust the little home certificate so the microphone works.</p>
+<p><a class="btn" href="/ca.crt">1. Download the home certificate</a></p>
+<h2>Android (Pixel)</h2>
+<ol><li>Open <b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b>.</li><li>Tap <b>Install anyway</b> and pick <b>Ignacious-home.crt</b> from Downloads.</li></ol>
+<h2>iPhone</h2>
+<ol><li>After downloading, open <b>Settings</b> and tap <b>Profile Downloaded</b>, then <b>Install</b>.</li><li>Then <b>Settings → General → About → Certificate Trust Settings</b> and switch on <b>Ignacious home</b>.</li></ol>
+<h2>2. Open the bear</h2>
+${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
+<p>Then use <b>Add to Home screen</b> (Chrome menu ⋮, or Safari's Share button) so it opens like an app and can send you notifications.</p>
+<p class="note">This certificate only works for this computer on your home network (it is limited to .local names and home network addresses), so it can't be used to look at any other website.</p>
+</body></html>`;
+}
+
+attachLive(servers, { isAuthed });
 
 server.listen(PORT, HOST, () => {
   const c = config();

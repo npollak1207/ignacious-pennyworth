@@ -14,6 +14,10 @@ export const DEFAULTS = {
   // Mic behaviour on speakers: "speaker" mutes the mic while the bear talks (no self-interruptions),
   // "headphones" keeps it open so she can talk over the bear.
   micMode: 'speaker',
+  // Things he does on his own. Each can be switched off in settings.
+  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true },
+  // Build a fixed version on his own when a skill she uses keeps hitting errors (still needs approval).
+  selfRepair: true,
   models: {
     live: 'gemini-4-live',
     chat: 'gemini-4-hydrogen',
@@ -57,7 +61,7 @@ export function config() {
 }
 
 // Only these keys can be changed from the app's settings screen.
-const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget']);
+const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair']);
 
 export function updateConfig(patch) {
   const stored = readJSON(FILE, {});
@@ -68,6 +72,13 @@ export function updateConfig(patch) {
       if (Number.isFinite(+v?.dailyUsd)) b.dailyUsd = Math.max(0, Math.min(100, +v.dailyUsd));
       if (Number.isFinite(+v?.perBuildUsd)) b.perBuildUsd = Math.max(0.05, Math.min(20, +v.perBuildUsd));
       stored.budget = { ...(stored.budget || {}), ...b };
+    } else if (k === 'proactive' && v && typeof v === 'object') {
+      const pr = { ...(stored.proactive || {}) };
+      for (const f of ['morning', 'checkins', 'ideas', 'outfits']) if (typeof v[f] === 'boolean') pr[f] = v[f];
+      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(v.morningAt || '')) pr.morningAt = v.morningAt;
+      stored.proactive = pr;
+    } else if (k === 'selfRepair') {
+      stored.selfRepair = !!v;
     } else if (typeof v === 'string' && v.trim()) {
       stored[k] = v.trim().slice(0, 60);
     }

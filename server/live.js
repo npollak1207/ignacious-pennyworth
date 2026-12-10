@@ -25,20 +25,24 @@ export function noteToSessions(text) {
   for (const s of sessions) s.note(text);
 }
 
-export function attachLive(server, { isAuthed }) {
+// Accepts one server or several (plain HTTP on this computer, HTTPS for her phone on the home Wi-Fi).
+export function attachLive(servers, { isAuthed }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 6 * 1024 * 1024 });
-  server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://x');
-    if (url.pathname !== '/live') return socket.destroy();
-    if (!isAuthed(req)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      return socket.destroy();
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => new LiveSession(ws, url.searchParams));
-  });
+  for (const server of [servers].flat()) {
+    server.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname !== '/live') return socket.destroy();
+      if (!isAuthed(req)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        return socket.destroy();
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => new LiveSession(ws, url.searchParams));
+    });
+  }
 
   onBuildEvent((ev) => {
-    if (ev.type !== 'done') return;
+    // Self-repair builds are announced by the doctor instead.
+    if (ev.type !== 'done' || ev.origin === 'repair') return;
     const c = config();
     if (ev.ok) {
       noteToSessions(

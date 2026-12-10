@@ -1,8 +1,11 @@
 // The bear's body: a hand-built SVG teddy bear animated in code. No images; every part is a shape moved by
 // springs each frame. Moods set face targets, actions are short choreographies layered on top, the mouth
-// follows the real voice audio, and the eyes follow her finger or cursor.
+// follows the real voice audio, and the eyes follow her finger or cursor. Outfits the bear designs for
+// himself slot into four layers (back, body, neck, head) after passing the SVG allowlist.
+import { sanitizeSvg } from './svgsafe.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+export const OUTFIT_SLOTS = ['back', 'body', 'neck', 'head'];
 
 export const MOODS = {
   neutral: { smile: 0.35, lidT: 0, lidB: 0.05, browY: 0, browTilt: 0, blush: 0.18, eye: 1, tilt: 0, open: 0, wide: 1 },
@@ -102,6 +105,7 @@ function svgMarkup(uid) {
  <ellipse data-p="shadow" cx="0" cy="236" rx="128" ry="15" fill="#5b3415" opacity=".17" filter="url(#${u('soft')})"/>
  <g data-p="root">
   <g data-p="fx-back"></g>
+  <g data-p="outfitBack"></g>
   <g class="fur" filter="url(#${u('fuzz')})">
    <g data-p="footL" transform="translate(-74 204)">
     <ellipse rx="50" ry="34" fill="url(#${u('fur')})"/>
@@ -131,6 +135,7 @@ function svgMarkup(uid) {
     <path d="M0 6 C-11 -3 -17 -9 -12.5 -16.5 C-9 -22 -2 -20.5 0 -14 C2 -20.5 9 -22 12.5 -16.5 C17 -9 11 -3 0 6 Z" fill="none" stroke="#fff4e8" stroke-width="1.6" stroke-dasharray="3.2 3.2" opacity=".9"/>
    </g>
   </g>
+  <g data-p="outfitBody"></g>
   <ellipse cx="0" cy="40" rx="82" ry="20" fill="#6b3d17" opacity=".22" filter="url(#${u('soft')})"/>
   <g data-p="scarf">
    <path d="M-92 2 C-62 30 62 30 92 2 L90 30 C60 62 -60 62 -90 30 Z" fill="url(#${u('scarf')})"/>
@@ -143,6 +148,7 @@ function svgMarkup(uid) {
    <path d="M3 28 L28 26 M5 52 L31 50" stroke="#6f9e85" stroke-width="3" opacity=".6"/>
    <path d="M5 82 l-2 12 M11 83 l-1 13 M17 84 l0 12 M23 85 l1 12 M29 86 l2 11" stroke="#8fbea4" stroke-width="3.2" stroke-linecap="round"/>
   </g>
+  <g data-p="outfitNeck"></g>
   <g data-p="head">
    <g data-p="earL" transform="translate(-84 -158)">
     <g class="fur" filter="url(#${u('fuzz')})"><circle r="38" fill="url(#${u('ear')})"/></g>
@@ -204,6 +210,7 @@ function svgMarkup(uid) {
     <circle cx="114" cy="-214" r="15" fill="#eef1ff"/>
     <circle cx="-30" cy="-196" r="5" fill="#fff3a8" opacity=".9"/><circle cx="30" cy="-214" r="4" fill="#fff3a8" opacity=".9"/><circle cx="62" cy="-188" r="3.5" fill="#fff3a8" opacity=".9"/>
    </g>
+   <g data-p="outfitHead"></g>
   </g>
   <g data-p="armL" transform="translate(-94 66)">
    <g class="fur" filter="url(#${u('fuzz')})"><path d="M-23 0 C-23 -16 23 -16 23 0 L23 80 C23 110 -23 110 -23 80 Z" fill="url(#${u('fur')})"/></g>
@@ -276,6 +283,25 @@ export class Bear {
       if (on) g.setAttribute('filter', `url(#fuzz-${this.uid})`);
       else g.removeAttribute('filter');
     }
+  }
+
+  // Dress the bear: { head, neck, body, back } SVG fragments in the bear's own coordinates. A neck piece
+  // replaces the knitted scarf. null takes everything off.
+  setOutfit(outfit) {
+    this.outfit = outfit && typeof outfit === 'object' ? outfit : null;
+    const doc = this.svg.ownerDocument;
+    for (const slot of OUTFIT_SLOTS) {
+      const g = this.el[`outfit${slot[0].toUpperCase()}${slot.slice(1)}`];
+      g.replaceChildren();
+      const { svg } = sanitizeSvg(this.outfit?.[slot] || '', { prefix: `${this.uid}-${slot}-` });
+      if (!svg) continue;
+      const parsed = new DOMParser().parseFromString(`<svg xmlns="${NS}">${svg}</svg>`, 'image/svg+xml');
+      if (parsed.querySelector('parsererror')) continue;
+      for (const n of [...parsed.documentElement.childNodes]) g.appendChild(doc.importNode(n, true));
+    }
+    const scarfOn = !this.outfit?.neck;
+    this.el.scarf.style.display = scarfOn ? '' : 'none';
+    this.el.scarfTail.style.display = scarfOn ? '' : 'none';
   }
 
   // Move the animation loop to another window (used by the floating picture-in-picture bear).
@@ -659,6 +685,7 @@ export class Bear {
     E.hardhat.setAttribute('opacity', f(clamp(v.hat, 0, 1)));
     E.hardhat.setAttribute('transform', `translate(0 ${f((1 - clamp(v.hat, 0, 1)) * -40)})`);
     E.nightcap.setAttribute('opacity', f(clamp(v.cap, 0, 1)));
+    if (this.outfit?.head) E.outfitHead.setAttribute('opacity', f(1 - clamp(Math.max(v.hat, v.cap), 0, 1)));
     E.nightcap.setAttribute('transform', `translate(0 ${f((1 - clamp(v.cap, 0, 1)) * -40)})`);
     E.tool.setAttribute('opacity', f(clamp(v.tool, 0, 1)));
 

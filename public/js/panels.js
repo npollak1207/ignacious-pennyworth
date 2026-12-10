@@ -17,6 +17,23 @@ export class Panels {
       this.save();
     };
     $('#voicePreview').onclick = () => this.preview();
+    $('#pushOn').onclick = async () => {
+      try {
+        await app.notices.enablePush();
+        toast('🔔 Notifications are on for this device');
+        this.renderPush();
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+    $('#pushTest').onclick = async () => {
+      try {
+        await api('/api/push/test', {});
+        toast('Sent! It shows here, or as a notification if the app is closed.');
+      } catch (e) {
+        toast(e.message);
+      }
+    };
     $('#furToggle').onchange = (e) => {
       localStorage.setItem('brumm-fur', e.target.checked ? '1' : '0');
       app.bear.setFur(e.target.checked);
@@ -28,7 +45,8 @@ export class Panels {
     openSheet('sheetJournal');
     $('#journalBody').innerHTML = '<p class="muted">Opening the journal…</p>';
     try {
-      this.mem = await api('/api/memory');
+      const [mem, inbox] = await Promise.all([api('/api/memory'), api('/api/inbox').catch(() => ({ items: [], upcoming: [] }))]);
+      this.mem = { ...mem, inbox: inbox.items, upcoming: inbox.upcoming };
     } catch {
       $('#journalBody').innerHTML = '<p class="muted">The journal would not open.</p>';
       return;
@@ -74,6 +92,27 @@ export class Panels {
           this.app.bear.setMood('thinking', 1500);
         };
       }
+    } else if (this.tab === 'plans') {
+      const up = m.upcoming || [];
+      const said = [...(m.inbox || [])].reverse().slice(0, 12);
+      body.innerHTML =
+        `<h3 class="j-h">Coming up</h3>` +
+        (up.length
+          ? up.map((x) => `<div class="mem plan" data-id="${esc(x.id)}"><p>${esc(x.text)}<small>${esc(x.when)}${x.repeat ? ` · every ${esc(x.repeat.replace('ly', '').replace('dai', 'day'))}` : ''}</small></p><button class="del" aria-label="Cancel" title="Cancel">✕</button></div>`).join('')
+          : `<p class="muted">Nothing planned. Ask ${name} to remind you of something!</p>`) +
+        `<h3 class="j-h">Said on ${name}'s own</h3>` +
+        (said.length ? said.map((x) => `<div class="chat-line bear" title="${esc(ago(x.at))}">${esc(x.text)}<small> · ${esc(ago(x.at))}</small></div>`).join('') : `<p class="muted">Nothing yet.</p>`);
+      for (const row of $$('.plan', body)) {
+        row.querySelector('.del').onclick = async () => {
+          if (row.dataset.confirm !== '1') {
+            row.dataset.confirm = '1';
+            return toast('Tap ✕ again to cancel it');
+          }
+          await api(`/api/moments/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
+          m.upcoming = up.filter((x) => x.id !== row.dataset.id);
+          this.renderJournal();
+        };
+      }
     } else if (this.tab === 'diary') {
       const d = [...m.diary].reverse();
       body.innerHTML = d.length
@@ -101,12 +140,35 @@ export class Panels {
     $('#voiceSelect').innerHTML = (st.voices || []).map(([n, style]) => `<option value="${esc(n)}">${esc(n)} (${esc(style.toLowerCase())})</option>`).join('');
     $('#voiceSelect').value = st.voice;
     $('#furToggle').checked = localStorage.getItem('brumm-fur') !== '0';
+    const pr = st.proactive || {};
+    f.pMorning.checked = pr.morning !== false;
+    f.pMorningAt.value = pr.morningAt || '08:30';
+    f.pCheckins.checked = pr.checkins !== false;
+    f.pIdeas.checked = pr.ideas !== false;
+    f.pOutfits.checked = pr.outfits !== false;
+    f.selfRepair.checked = st.selfRepair !== false;
+    this.renderPush();
     openSheet('sheetSettings');
     try {
       const u = await api('/api/usage');
       this.renderSpend(u);
     } catch {}
-    $('#sysInfo').textContent = `Skills: ${this.app.skills.visible().length} · Memories: ${st.memories} · Self-testing browser: ${st.chrome ? 'ready' : 'missing (builds cannot run their tests)'}`;
+    const bk = st.backups?.last ? `last ${ago(st.backups.last)}` : 'none yet';
+    $('#sysInfo').textContent = `Skills: ${this.app.skills.visible().length} · Memories: ${st.memories} · Self-testing browser: ${st.chrome ? 'ready' : 'missing (builds cannot run their tests)'} · Backups: ${bk}`;
+  }
+
+  async renderPush() {
+    const st = await this.app.notices.pushState().catch(() => 'unsupported');
+    const devices = this.app.state.pushDevices || 0;
+    const text = {
+      on: 'On for this device.',
+      off: `Off here. Turn it on so ${this.app.nick} can tap you on the shoulder when the app is closed.`,
+      denied: 'Blocked in this browser\'s site settings.',
+      unsupported: /iPhone|iPad/.test(navigator.userAgent) ? 'Add the bear to your Home Screen first, then turn it on from there.' : 'Not available here (needs the secure home address).',
+    }[st];
+    $('#pushInfo').textContent = `${text} ${devices ? `${devices} device${devices > 1 ? 's' : ''} signed up.` : ''}`;
+    $('#pushOn').hidden = st !== 'off';
+    $('#pushTest').hidden = !devices;
   }
 
   renderSpend(u) {
@@ -143,6 +205,8 @@ export class Panels {
       micMode: f.micMode.value,
       approval: f.approval.value,
       budget: { dailyUsd: +f.dailyUsd.value, perBuildUsd: +f.perBuildUsd.value },
+      proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked },
+      selfRepair: f.selfRepair.checked,
     };
     try {
       const st = await api('/api/config', patch);

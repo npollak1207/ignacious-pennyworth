@@ -1,0 +1,119 @@
+// Things the bear says on his own (good mornings, reminders, ideas, "I fixed your app"), shown as a card
+// above the dock. He reads each one aloud when the app is open and sound is allowed; anything unseen
+// waits for her in his inbox. Also: this device's push notifications.
+import { $, esc, api, toast } from './ui.js';
+
+const ICON = { morning: '☀️', reminder: '⏰', checkin: '💛', idea: '💡', outfit: '🎀', repair: '🔧', skill: '🧸', test: '🔔', note: '💌' };
+const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy' };
+
+export class Notices {
+  constructor(app) {
+    this.app = app;
+    this.queue = [];
+    this.cur = null;
+    $('#noticeClose').onclick = () => this.done();
+    // A push that arrives while the app is on screen comes here instead of the notification tray.
+    navigator.serviceWorker?.addEventListener('message', (e) => {
+      if (e.data?.type === 'moment') this.add(e.data.item);
+    });
+  }
+
+  async load() {
+    try {
+      const r = await api('/api/inbox');
+      for (const x of r.items.filter((i) => !i.seen).slice(-5)) this.add(x, { quiet: true });
+    } catch {}
+  }
+
+  add(item, { quiet = false } = {}) {
+    if (!item?.id || item.spoken || this.cur?.id === item.id || this.queue.some((q) => q.id === item.id)) return;
+    this.queue.push({ ...item, quiet });
+    if (!this.cur) this.next();
+  }
+
+  next() {
+    this.cur = this.queue.shift() || null;
+    const el = $('#notice');
+    if (!this.cur) return el.classList.add('hidden');
+    const it = this.cur;
+    $('#noticeIcon').textContent = ICON[it.kind] || '💌';
+    $('#noticeText').textContent = it.text;
+    const btns = [];
+    const a = it.action || {};
+    if (a.type === 'open_skill' && this.app.skills.map.get(a.skillId)) btns.push(['open', 'Open it', 'primary']);
+    if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
+    // With other choices on the card, "hear it" shrinks to a speaker icon so everything fits on one row.
+    btns.push(['hear', btns.length ? '🔊' : '🔊 Hear it', 'ghost n-hear']);
+    $('#noticeBtns').innerHTML = btns.map(([k, label, cls]) => `<button type="button" class="${cls}" data-k="${k}" ${k === 'hear' ? 'aria-label="Hear it"' : ''}>${esc(label)}</button>`).join('') + (this.queue.length ? `<span class="n-more">+${this.queue.length} more</span>` : '');
+    for (const b of $('#noticeBtns').querySelectorAll('button')) b.onclick = () => this.act(b.dataset.k);
+    el.classList.remove('hidden');
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+    this.app.bear.setMood(MOOD[it.kind] || 'happy', 5000);
+    this.app.bear.act('wave');
+    // Speak right away only if sound is already unlocked (she has tapped something this visit).
+    if (!it.quiet && !document.hidden && !this.app.session.on && this.app.audio.ctx?.state === 'running') this.app.speak(it.text);
+  }
+
+  async act(k) {
+    const it = this.cur;
+    if (!it) return;
+    const a = it.action || {};
+    try {
+      if (k === 'hear') {
+        await this.app.audio.ensure?.();
+        return this.app.speak(it.text);
+      }
+      if (k === 'open') {
+        const s = this.app.skills.map.get(a.skillId);
+        const n = a.version && s.frames?.[a.version] ? a.version : s.live || s.pending;
+        if (['app', 'both'].includes(s.kind) && s.frames?.[n]) this.app.skills.open(s, n);
+        else this.app.skills.showInfo(s.id);
+      }
+      if (k === 'yes') {
+        const r = a.skillId ? await api(`/api/skills/${a.skillId}/revise`, { request: a.request }) : await api('/api/build', { request: a.request });
+        this.app.workshop.watch(r.buildId, { open: false });
+        this.app.bear.setMood('excited', 4000);
+        this.app.bear.act('celebrate');
+        toast('⛑️ Off to the workshop!');
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+    this.done();
+  }
+
+  done() {
+    if (this.cur) api('/api/inbox/seen', { ids: [this.cur.id] }).catch(() => {});
+    this.next();
+  }
+
+  // ---------- push notifications on this device ----------
+  pushSupport() {
+    if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+    if (Notification.permission === 'denied') return 'denied';
+    return 'ok';
+  }
+
+  async pushState() {
+    const sup = this.pushSupport();
+    if (sup !== 'ok') return sup;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    return sub ? 'on' : 'off';
+  }
+
+  async enablePush() {
+    const sup = this.pushSupport();
+    if (sup === 'unsupported') throw new Error(/iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone, add the bear to your Home Screen first, then turn this on from there.' : 'This browser cannot get notifications here.');
+    if (sup === 'denied') throw new Error('Notifications are blocked for this site in the browser settings.');
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications were not allowed.');
+    const reg = await navigator.serviceWorker.ready;
+    const key = this.app.state.pushKey;
+    const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4));
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) }));
+    const label = /Android/.test(navigator.userAgent) ? 'Android phone' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'Computer';
+    await api('/api/push/subscribe', { subscription: sub.toJSON(), label });
+  }
+}

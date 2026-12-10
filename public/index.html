@@ -14,6 +14,7 @@
 <body>
 <div id="app" class="sky-day">
   <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="wall" aria-hidden="true"></div>
 
   <header class="top">
     <div class="who">
@@ -41,13 +42,27 @@
     <span class="hh">⛑️</span><span class="bp-text">Building…</span><span class="bp-bar"><i></i></span>
   </button>
 
+  <div class="room-shelf hidden" id="roomShelf" aria-label="Skills on the shelf"></div>
+
   <main id="stage" class="stage">
-    <div id="bearBox" class="bear-box" aria-label="Ignacious the teddy bear"></div>
+    <div class="nook">
+      <div class="window" aria-hidden="true"><div class="glass"><i class="orb"></i><i class="cloud c1"></i><i class="cloud c2"></i><b></b><b></b><b></b><b></b><b></b><b></b></div><span class="sill"></span></div>
+      <div class="floor" aria-hidden="true"></div>
+      <div class="rug" aria-hidden="true"></div>
+      <button class="hook" id="btnWardrobe" type="button" aria-label="Wardrobe" title="Wardrobe"><svg viewBox="0 0 48 48"><path d="M24 9a4 4 0 1 1 4 4c-2 0-4 1.6-4 4v2"/><path d="M24 19L6 32c-1.6 1.2-.8 3 1 3h34c1.8 0 2.6-1.8 1-3z"/></svg></button>
+      <div id="bearBox" class="bear-box" aria-label="Ignacious the teddy bear"></div>
+    </div>
     <div id="bubble" class="bubble" aria-live="polite">
       <p id="herLine" class="her"></p>
       <p id="bearLine" class="said"></p>
     </div>
   </main>
+
+  <div class="notice hidden" id="notice" role="status" aria-live="polite">
+    <span class="n-icon" id="noticeIcon">💌</span>
+    <div class="n-body"><p id="noticeText"></p><div class="n-btns" id="noticeBtns"></div></div>
+    <button class="n-x" id="noticeClose" aria-label="Dismiss">×</button>
+  </div>
 
   <div class="cam-preview hidden" id="camWrap"><video id="camVideo" playsinline muted></video><button id="camSnap" class="snap" data-bn-aria="Show this to {n}" aria-label="Show this to Ignacious">✨</button></div>
 
@@ -140,7 +155,7 @@
   <div class="sheet-card">
     <div class="grab"></div>
     <header class="sheet-head"><h2><span data-bn>Ignacious</span>'s journal</h2><button class="x" data-close aria-label="Close">×</button></header>
-    <div class="seg" role="tablist"><button data-tab="mem" class="on">Remembers</button><button data-tab="diary">Diary</button><button data-tab="chat">Chats</button></div>
+    <div class="seg" role="tablist"><button data-tab="mem" class="on">Remembers</button><button data-tab="diary">Diary</button><button data-tab="chat">Chats</button><button data-tab="plans">Planned</button></div>
     <div id="journalBody" class="journal"></div>
   </div>
 </section>
@@ -167,9 +182,35 @@
         <label>Per build ($)<input name="perBuildUsd" type="number" min="0.05" max="20" step="0.05"></label>
       </div>
       <label class="check"><input type="checkbox" id="furToggle"> Fuzzy fur (turn off on slow phones)</label>
+      <fieldset class="group">
+        <legend>On <span data-bn>Ignacious</span>'s own</legend>
+        <label class="check"><input type="checkbox" name="pMorning"> A good-morning hello at <input name="pMorningAt" type="time" class="inline-time"></label>
+        <label class="check"><input type="checkbox" name="pCheckins"> A gentle hi after a few quiet days</label>
+        <label class="check"><input type="checkbox" name="pIdeas"> A weekly idea for something to build</label>
+        <label class="check"><input type="checkbox" name="pOutfits"> Dress up for the seasons</label>
+        <label class="check"><input type="checkbox" name="selfRepair"> Fix his own apps when they break (you still approve)</label>
+      </fieldset>
+      <fieldset class="group">
+        <legend>Notifications on this device</legend>
+        <p class="fine" id="pushInfo"></p>
+        <span class="row"><button type="button" class="ghost" id="pushOn">Turn on</button><button type="button" class="ghost" id="pushTest">Send a test</button></span>
+      </fieldset>
       <div class="spend" id="spendBox"></div>
       <button class="primary" type="submit">Save</button>
       <p class="fine" id="sysInfo"></p>
+    </form>
+  </div>
+</section>
+
+<!-- Wardrobe -->
+<section class="sheet" id="sheetWardrobe" aria-label="Wardrobe" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <header class="sheet-head"><h2><span data-bn>Ignacious</span>'s wardrobe</h2><button class="x" data-close aria-label="Close">×</button></header>
+    <div class="wardrobe" id="wardrobeGrid"></div>
+    <form id="outfitForm" class="teach">
+      <textarea id="outfitIdea" rows="2" maxlength="400" data-bn-tpl="Make {n} something to wear: a pirate hat, a red bow tie…" placeholder="Make Ignacious something to wear: a pirate hat, a red bow tie…"></textarea>
+      <button class="primary" type="submit">Design it</button>
     </form>
   </div>
 </section>

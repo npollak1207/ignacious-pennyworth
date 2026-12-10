@@ -311,3 +311,23 @@ export async function screenshotUrl(url, viewport = PHONE, waitMs = 600) {
     await ctx.close().catch(() => {});
   }
 }
+
+// Renders a page and returns a PNG. `setup(page)` can drive the page first (e.g. dress the bear).
+export async function renderPage({ url, html, viewport = { width: 420, height: 510, deviceScaleFactor: 1 }, setup, waitMs = 300, transparent = false }) {
+  const b = await browser();
+  const ctx = await b.createBrowserContext();
+  try {
+    const page = await ctx.newPage();
+    await page.setViewport(viewport);
+    // Design previews never need the network beyond the bear's own server.
+    await page.setRequestInterception(true);
+    page.on('request', (r) => (/^(data:|about:|http:\/\/127\.0\.0\.1[:/])/.test(r.url()) ? r.continue() : r.abort()));
+    if (url) await page.goto(url, { waitUntil: 'load', timeout: 15000 });
+    else await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
+    if (setup) await setup(page);
+    await sleep(waitMs);
+    return await page.screenshot({ type: 'png', omitBackground: transparent });
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}

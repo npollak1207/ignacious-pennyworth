@@ -214,6 +214,7 @@ export class Skills {
     if (!url) return toast('That one has no screen');
     this.current = { skill: s, version };
     this.askBudget = 25;
+    this.errorsSent = 0;
     $('#runner').hidden = false;
     $('#runnerFrame').src = url;
     document.body.classList.add('app-open');
@@ -339,6 +340,8 @@ export class Skills {
         return await api(`/api/skills/${sid}/tool`, { name: args[0], input: args[1] });
       case 'error':
         console.warn(`[${sid}]`, args[0]);
+        // The bear's doctor collects these; a live app that keeps failing gets a fixed version built.
+        if ((this.errorsSent = (this.errorsSent || 0) + 1) <= 6) api(`/api/skills/${sid}/report`, { message: String(args[0] || ''), version: this.current?.version }).catch(() => {});
         return;
       default:
         throw new Error(`Unknown bridge call ${method}`);

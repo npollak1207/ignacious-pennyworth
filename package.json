@@ -5,7 +5,11 @@
   "type": "module",
   "description": "Ignacious Pennyworth III - a teddy bear AI companion that programs its own new skills",
   "scripts": {
-    "start": "node --env-file-if-exists=.env server/index.js"
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "phone-setup": "node scripts/phone-setup.mjs",
+    "export-site": "node scripts/export-site.mjs",
+    "screenshots": "node --env-file-if-exists=.env scripts/screenshots.mjs",
+    "autostart": "node scripts/autostart.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -14,6 +18,7 @@
     "@google/genai": "^3.9.0",
     "puppeteer-core": "^26.1.0",
     "quickjs-emscripten": "^0.32.0",
+    "web-push": "^3.6.7",
     "ws": "^8.23.2"
   }
 }

@@ -6,6 +6,9 @@ import { remember, recall, forget, coreMemories, diary, recentTurns, addTurn } f
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
 import { localNow, clip, log } from './util.js';
+import { scheduleMoment, upcomingMoments, cancelMoment, inbox, deliver } from './moments.js';
+import { designOutfit, wear, wardrobe, currentOutfit } from './designer.js';
+import { reportError } from './doctor.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -53,6 +56,17 @@ When she wants something you can't do yet, or asks you to learn, make or build s
 New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change a skill, call change_skill. To open an app, call open_skill.
 Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.`);
   lines.push(skills.length ? `Your skills:\n${skills.map((s) => `- ${s.emoji} ${s.name} [id ${s.id}, ${s.kind}${s.live ? '' : s.pending ? ', waiting for approval' : s.building ? ', being built' : ''}]: ${s.description}`).join('\n')}` : 'You have no skills yet: your workshop is shiny and new.');
+  lines.push('');
+  lines.push('# Your life between conversations');
+  lines.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; never more than a couple a day. list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own.`);
+  const said = inbox().filter((x) => Date.now() - Date.parse(x.at) < 2 * 86400_000).slice(-4);
+  if (said.length) lines.push(`Things you said to her on your own recently (she may answer them):\n${said.map((x) => `- ${x.at.slice(0, 16).replace('T', ' ')}: ${clip(x.text, 200)}`).join('\n')}`);
+  const soon = upcomingMoments().slice(0, 6);
+  if (soon.length) lines.push(`Already scheduled:\n${soon.map((m) => `- [${m.id}] ${m.when}${m.repeat ? ` (${m.repeat})` : ''}: ${clip(m.text, 160)}`).join('\n')}`);
+  lines.push(`You have a cozy room on her screen; every skill you learn sits on your shelf as a little object you drew yourself.`);
+  const fit = currentOutfit();
+  const closet = wardrobe().items.slice(-8);
+  lines.push(`You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. Right now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your sage-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''} You change into something seasonal on your own now and then.`);
   lines.push('');
   lines.push(`It is now ${localNow(c.timezone)} (${c.timezone}).`);
   return lines.join('\n');
@@ -121,6 +135,35 @@ function baseDeclarations(mode) {
       name: 'discard_skill',
       description: 'Throw away the version waiting for approval, when she says she does not want it.',
       parametersJsonSchema: { type: 'object', properties: { skill_id: { type: 'string' } }, required: ['skill_id'] },
+    },
+    {
+      name: 'schedule_moment',
+      description: 'Plan something to say to her later, on your own: a reminder, a good-luck message, a check-in. You will bring it up at that time (and her phone gets a notification if she is not talking to you).',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          when: { type: 'string', description: 'Her local date and time, YYYY-MM-DDTHH:MM' },
+          text: { type: 'string', description: 'What to say then, written as you would say it to her' },
+          repeat: { type: 'string', enum: ['none', 'daily', 'weekly', 'yearly'] },
+        },
+        required: ['when', 'text'],
+      },
+    },
+    { name: 'list_moments', description: 'What you have planned to bring up later.', parametersJsonSchema: { type: 'object', properties: {} } },
+    {
+      name: 'cancel_moment',
+      description: 'Cancel something you planned to say later.',
+      parametersJsonSchema: { type: 'object', properties: { moment_id: { type: 'string' } }, required: ['moment_id'] },
+    },
+    {
+      name: 'design_outfit',
+      description: 'Design and draw a new outfit for yourself (a hat, scarf, bow tie, cape...). Takes about a minute; you put it on when it is ready.',
+      parametersJsonSchema: { type: 'object', properties: { idea: { type: 'string', description: 'What to make, with every detail she gave' } }, required: ['idea'] },
+    },
+    {
+      name: 'wear_outfit',
+      description: 'Put on an outfit from your wardrobe by id, or "none" to go back to just your scarf.',
+      parametersJsonSchema: { type: 'object', properties: { outfit_id: { type: 'string' } }, required: ['outfit_id'] },
     },
     {
       name: 'rename_myself',
@@ -194,7 +237,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
       case 'workshop_status':
         return { building: activeBuilds(), waitingForApproval: catalog().filter((s) => s.pending).map((s) => ({ id: s.id, name: s.name })) };
       case 'approve_skill': {
-        if (c.approval !== 'her') return { ok: false, error: `${c.creatorName} approves new skills; it's waiting for him.` };
+        if (c.approval !== 'her') return { ok: false, error: `${c.creatorName} approves new skills; it's waiting for ${c.creatorName}.` };
         const s = getSkill(args.skill_id);
         if (!s?.pending) return { ok: false, error: 'Nothing is waiting for approval there.' };
         approve(s.id, s.pending);
@@ -207,6 +250,27 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         reject(s.id, s.pending);
         return { ok: true };
       }
+      case 'schedule_moment':
+        return scheduleMoment({ when: args.when, text: args.text, repeat: args.repeat === 'none' ? null : args.repeat, kind: 'reminder', by: 'bear' });
+      case 'list_moments':
+        return { upcoming: upcomingMoments().slice(0, 20) };
+      case 'cancel_moment':
+        return cancelMoment(args.moment_id);
+      case 'design_outfit': {
+        designOutfit({ idea: args.idea, by: 'her' })
+          .then((item) => deliver({ kind: 'outfit', text: item.say || `Ta-da! My new ${item.name}.`, voiceNote: '(You are wearing it on her screen right now.)' }))
+          .catch((e) => {
+            log('outfit design failed', e.message);
+            deliver({ kind: 'note', text: `Oh bother, my ${clip(args.idea, 40)} drawing didn't come out right. Want me to try again?` });
+          });
+        fx({ type: 'express', mood: 'focused', action: 'think' });
+        return { ok: true, started: true, note: 'Designing now; it takes about a minute and you will put it on when it is ready.' };
+      }
+      case 'wear_outfit': {
+        const r = wear(args.outfit_id);
+        if (r.ok) fx({ type: 'express', mood: 'proud', action: 'spin' });
+        return r;
+      }
       case 'rename_myself': {
         const nm = clip(String(args.name || '').trim(), 30);
         if (!nm) return { ok: false };
@@ -218,6 +282,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         const r = await callAbility(name, args);
         if (r) {
           const { _skill, ...rest } = r;
+          if (r.ok === false) reportError(_skill, null, r.error, 'ability');
           fx({ type: 'ability', name, skill: _skill });
           return rest;
         }

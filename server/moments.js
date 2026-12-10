@@ -1,0 +1,339 @@
+// Proactive life: the bear starts conversations instead of only answering.
+// - moments: things he scheduled himself ("remind me Thursday at 9", "say good luck before my exam")
+// - routines: daily rhythms (a morning hello, gentle check-ins, skills' own daily checks, backups)
+// - delivery: by voice if they are talking right now, as a bubble (and his voice) if the app is open,
+//   and as a phone/desktop notification either way; anything unseen waits in his inbox.
+import webpush from 'web-push';
+import { dataPath, readJSON, writeJSON, id as newId, clip, log } from './util.js';
+import { config } from './config.js';
+import { parts, zonedToDate, addLocalDays, human, minutesOf, daysBetween } from './clock.js';
+import { quickText, spendToday } from './gemini.js';
+import { coreMemories, diary, history } from './memory.js';
+import * as skills from './skills.js';
+import { runTool } from './sandbox.js';
+
+const F = {
+  moments: dataPath('moments.json'),
+  inbox: dataPath('inbox.json'),
+  push: dataPath('push.json'),
+  vapid: dataPath('vapid.json'),
+  state: dataPath('proactive.json'),
+};
+
+let ch = { apps: () => 0, live: () => 0, broadcast: () => {}, note: () => {}, reportError: () => {} };
+const routines = [];
+let timer = null;
+let skillTimer = null;
+let busy = false;
+
+export function setChannel(name, fn) {
+  ch[name] = fn;
+}
+
+export function initMoments(channels) {
+  ch = { ...ch, ...channels };
+  setupPush();
+  clearInterval(timer);
+  timer = setInterval(tick, 20_000);
+  setTimeout(tick, 5_000);
+  // Each skill's daily check has its own time, so these are checked every minute.
+  clearInterval(skillTimer);
+  skillTimer = setInterval(runSkillSchedules, 60_000);
+  setTimeout(runSkillSchedules, 15_000);
+}
+
+// ---------- scheduled moments ----------
+export function scheduleMoment({ when, text, repeat, kind = 'reminder', by = 'bear', action } = {}) {
+  const tz = config().timezone;
+  const at = zonedToDate(when, tz);
+  if (!at || Number.isNaN(at.getTime())) return { ok: false, error: 'Give the time as YYYY-MM-DDTHH:MM in her local time.' };
+  if (at.getTime() < Date.now() - 60_000) return { ok: false, error: 'That time has already passed.' };
+  text = clip(String(text || '').trim(), 400);
+  if (!text) return { ok: false, error: 'What should you say at that moment?' };
+  const list = readJSON(F.moments, []);
+  if (list.filter((x) => x.status === 'scheduled').length >= 200) return { ok: false, error: 'Too many things scheduled already.' };
+  const m = {
+    id: newId('t'),
+    kind,
+    text,
+    at: at.toISOString(),
+    repeat: ['daily', 'weekly', 'yearly'].includes(repeat) ? repeat : null,
+    by,
+    status: 'scheduled',
+    createdAt: new Date().toISOString(),
+    ...(action ? { action } : {}),
+  };
+  list.push(m);
+  writeJSON(F.moments, list);
+  return { ok: true, id: m.id, when: human(at, tz), repeat: m.repeat };
+}
+
+export function upcomingMoments() {
+  const tz = config().timezone;
+  return readJSON(F.moments, [])
+    .filter((m) => m.status === 'scheduled')
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, when: human(new Date(m.at), tz), at: m.at, repeat: m.repeat, by: m.by }));
+}
+
+export function cancelMoment(momentId) {
+  const list = readJSON(F.moments, []);
+  const m = list.find((x) => x.id === momentId && x.status === 'scheduled');
+  if (!m) return { ok: false, error: 'No scheduled moment with that id.' };
+  m.status = 'cancelled';
+  writeJSON(F.moments, list);
+  return { ok: true };
+}
+
+function nextAt(m) {
+  const tz = config().timezone;
+  const days = { daily: 1, weekly: 7 }[m.repeat];
+  let at = new Date(m.at);
+  for (let i = 0; i < 4000 && at.getTime() <= Date.now(); i++) {
+    if (days) at = addLocalDays(at, days, tz);
+    else {
+      const p = parts(at, tz);
+      const pad = (n) => String(n).padStart(2, '0');
+      at = zonedToDate(`${p.y + 1}-${pad(p.m)}-${pad(p.d)}T${pad(p.hh)}:${pad(p.mm)}`, tz);
+    }
+  }
+  return at.toISOString();
+}
+
+// ---------- inbox ----------
+export function inbox() {
+  return readJSON(F.inbox, []);
+}
+
+export function unseen() {
+  return inbox().filter((x) => !x.seen);
+}
+
+export function markSeen(ids) {
+  const box = inbox();
+  const all = !ids || ids === 'all';
+  for (const x of box) if (all || ids.includes(x.id)) x.seen = true;
+  writeJSON(F.inbox, box);
+  return { ok: true };
+}
+
+// ---------- delivery ----------
+// text: what he says, in his own voice. voiceNote: optional extra instructions for a live conversation.
+export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
+  const c = config();
+  const item = { id: newId('n'), kind, text: clip(text, 600), at: new Date().toISOString(), seen: false, ...(action ? { action } : {}) };
+  const box = inbox();
+  box.push(item);
+  writeJSON(F.inbox, box.slice(-60));
+  log('moment', kind, clip(item.text, 80));
+  if (ch.live() > 0) {
+    // They're talking right now: he just says it.
+    ch.note(
+      `Proactive moment (not words from ${c.herName}; this is something you planned or noticed). Bring it up now, warmly and briefly, in your own words: "${item.text}"${voiceNote ? ` ${voiceNote}` : ''}`,
+    );
+    item.seen = true;
+    markSeen([item.id]);
+    ch.broadcast('moment', { ...item, spoken: true });
+    return 'voice';
+  }
+  ch.broadcast('moment', item);
+  await sendPush(item);
+  return ch.apps() > 0 ? 'app' : 'push';
+}
+
+// ---------- push notifications ----------
+let vapid = null;
+function setupPush() {
+  vapid = readJSON(F.vapid, null);
+  if (!vapid?.publicKey) {
+    vapid = webpush.generateVAPIDKeys();
+    writeJSON(F.vapid, vapid);
+  }
+  // A placeholder contact is fine for the push services this uses; no personal address leaves the machine.
+  webpush.setVapidDetails('mailto:ignacious-bear@example.com', vapid.publicKey, vapid.privateKey);
+}
+
+export function pushKey() {
+  return vapid?.publicKey;
+}
+
+export function addPushSubscription(sub, label) {
+  if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) throw new Error('Not a push subscription');
+  const list = readJSON(F.push, []).filter((s) => s.endpoint !== sub.endpoint);
+  list.push({ endpoint: sub.endpoint, keys: sub.keys, label: clip(label, 60), addedAt: new Date().toISOString() });
+  writeJSON(F.push, list.slice(-10));
+  return { ok: true, devices: list.length };
+}
+
+export function removePushSubscription(endpoint) {
+  writeJSON(F.push, readJSON(F.push, []).filter((s) => s.endpoint !== endpoint));
+  return { ok: true };
+}
+
+export function pushDevices() {
+  return readJSON(F.push, []).length;
+}
+
+async function sendPush(item) {
+  const subs = readJSON(F.push, []);
+  if (!subs.length) return;
+  const payload = JSON.stringify({ title: config().bearName, body: item.text, tag: item.id, url: '/?inbox=1' });
+  const dead = [];
+  await Promise.all(
+    subs.map((s) =>
+      webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, payload, { TTL: 6 * 3600, urgency: 'normal' }).catch((e) => {
+        if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint);
+        else log('push failed', e.statusCode || '', clip(e.body || e.message, 120));
+      }),
+    ),
+  );
+  if (dead.length) writeJSON(F.push, subs.filter((s) => !dead.includes(s.endpoint)));
+}
+
+// ---------- routines ----------
+// Runs fn once on each matching local day, the first time the clock is within [at, at + windowMin].
+// If the computer was asleep through the whole window, the routine is skipped that day.
+export function routine(name, { at, windowMin = 120, everyDays = 1, days = null, enabled = () => true, run }) {
+  routines.push({ name, at, windowMin, everyDays, days, enabled, run });
+}
+
+async function tick() {
+  if (busy) return;
+  busy = true;
+  try {
+    const c = config();
+    const now = new Date();
+    const p = parts(now, c.timezone);
+
+    // 1. moments that are due
+    const list = readJSON(F.moments, []);
+    let changed = false;
+    for (const m of list) {
+      if (m.status !== 'scheduled' || Date.parse(m.at) > now.getTime()) continue;
+      const late = now.getTime() - Date.parse(m.at) > 3 * 3600_000;
+      m.lastDelivered = now.toISOString();
+      if (m.repeat) m.at = nextAt(m);
+      else m.status = 'delivered';
+      changed = true;
+      writeJSON(F.moments, list);
+      // A one-off reminder missed by hours (the computer was asleep) still matters; a repeating one doesn't.
+      if (!(late && m.repeat)) await deliver({ kind: m.kind, text: late ? `Earlier I meant to tell you: ${m.text}` : m.text, action: m.action });
+    }
+    if (changed) writeJSON(F.moments, list);
+
+    // 2. routines
+    const st = readJSON(F.state, {});
+    st.routines ||= {};
+    for (const r of routines) {
+      const last = st.routines[r.name];
+      if (last === p.date || daysBetween(last, p.date) < r.everyDays) continue;
+      if (r.days && !r.days.includes(p.dow)) continue;
+      const start = minutesOf(typeof r.at === 'function' ? r.at() : r.at);
+      if (p.min < start || p.min > start + r.windowMin) continue;
+      if (!r.enabled()) continue;
+      st.routines[r.name] = p.date;
+      writeJSON(F.state, st);
+      try {
+        await r.run(p);
+      } catch (e) {
+        log('routine failed', r.name, e.message);
+      }
+    }
+  } catch (e) {
+    log('scheduler error', e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+// ---------- built-in routines ----------
+const pro = () => config().proactive || {};
+const awake = () => !spendToday().sleepy;
+
+// One short spoken line from the fast model. Thinking counts against the output limit, so the limit is
+// generous; anything cut off, empty or odd is thrown away rather than sent.
+async function line(prompt) {
+  for (let i = 0; i < 2; i++) {
+    let t = await quickText({ kind: 'proactive', prompt, maxOutputTokens: 2048 });
+    t = String(t || '')
+      .replace(/[*_#`]+/g, '')
+      .replace(/^["'“”\s]+|["'“”\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (t.length >= 12 && t.length <= 400 && /[.!?…)]$/.test(t)) return t;
+  }
+  return null;
+}
+
+function context() {
+  const c = config();
+  const mems = coreMemories(25)
+    .map((f) => `- ${f.text}`)
+    .join('\n');
+  const lastDiary = diary().slice(-2).map((d) => `- ${d.text}`).join('\n');
+  const today = upcomingMoments().filter((m) => Date.parse(m.at) - Date.now() < 36 * 3600_000);
+  return `You are ${c.bearName}, a cuddly, warm, playful teddy bear who lives on ${c.herName}'s phone; ${c.creatorName} made you for her.
+What you know about her:\n${mems || '- (nothing yet)'}
+Your latest diary entries:\n${lastDiary || '- (none yet)'}
+Coming up soon (already scheduled; don't repeat these word for word):\n${today.map((m) => `- ${m.when}: ${m.text}`).join('\n') || '- nothing'}
+It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date())}.`;
+}
+
+routine('morning-hello', {
+  at: () => pro().morningAt || '08:30',
+  windowMin: 150,
+  enabled: () => pro().morning !== false && awake(),
+  run: async () => {
+    const text = await line(`${context()}\n\nWrite your good-morning message to her: one or two short sentences, warm and specific (mention something real you know or something coming up today if there is one). Spoken aloud, so no emojis, lists, quotes or stage directions. Reply with just the message.`);
+    if (text) await deliver({ kind: 'morning', text });
+  },
+});
+
+routine('check-in', {
+  at: '18:30',
+  windowMin: 120,
+  enabled: () => {
+    if (pro().checkins === false || !awake()) return false;
+    // Only after they've actually met, and then a few quiet days.
+    const last = history().at(-1)?.at;
+    return !!last && Date.now() - Date.parse(last) > 3 * 86400_000;
+  },
+  everyDays: 3,
+  run: async () => {
+    const text = await line(`${context()}\n\nYou haven't talked with her for a few days. Write one short, gentle, playful line inviting her to come say hi. Never guilt-trip her and never sound needy. Spoken aloud, so no emojis or stage directions. Reply with just the line.`);
+    if (text) await deliver({ kind: 'checkin', text });
+  },
+});
+
+// Skills can ask for a daily check: manifest "schedules": [{ "tool": "daily_check", "at": "09:00" }].
+// If the ability returns { notify: "..." }, he tells her.
+async function runSkillSchedules() {
+  const c = config();
+  const p = parts(new Date(), c.timezone);
+  const st = readJSON(F.state, {});
+  st.skillRuns ||= {};
+  for (const s of skills.listSkills()) {
+    if (!s.live) continue;
+    const m = skills.manifestOf(s.id, s.live);
+    for (const sch of (Array.isArray(m?.schedules) ? m.schedules : []).slice(0, 3)) {
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,40}$/.test(sch?.tool || '')) continue;
+      const key = `${s.id}:${sch.tool}`;
+      const start = minutesOf(sch.at || '09:00');
+      if (st.skillRuns[key] === p.date || p.min < start || p.min > start + 6 * 60) continue;
+      st.skillRuns[key] = p.date;
+      writeJSON(F.state, st);
+      const code = skills.readFiles(s.id, s.live)['tools.js'];
+      if (!code) continue;
+      const ctx = { now: new Date().toISOString(), timezone: c.timezone, localTime: new Date().toLocaleString('en-US', { timeZone: c.timezone }), user: { name: c.herName }, storage: skills.getStorage(s.id) };
+      const r = await runTool(code, sch.tool, sch.input || {}, ctx);
+      if (!r.ok) {
+        log('skill schedule failed', key, r.error);
+        ch.reportError(s.id, s.live, r.error, 'schedule');
+        continue;
+      }
+      if (r.storage && JSON.stringify(r.storage) !== JSON.stringify(ctx.storage)) skills.setStorage(s.id, r.storage);
+      const notify = typeof r.result?.notify === 'string' ? r.result.notify.trim() : '';
+      if (notify) await deliver({ kind: 'skill', text: notify, action: { type: 'open_skill', skillId: s.id, version: s.live } });
+    }
+  }
+}

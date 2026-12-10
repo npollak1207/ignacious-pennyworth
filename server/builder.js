@@ -73,6 +73,7 @@ export function buildSnapshot(buildId) {
     skillId: b.skillId,
     version: b.version,
     request: b.request,
+    origin: b.origin || 'her',
     status: b.status,
     phase: b.phase,
     phaseText: b.phaseText,
@@ -109,7 +110,7 @@ export function recentBuilds(n = 30) {
 }
 
 // ---------- public entry ----------
-export function startBuild({ request, kind, nameHint, skillId }) {
+export function startBuild({ request, kind, nameHint, skillId, origin = 'her' }) {
   request = String(request || '').trim();
   if (request.length < 3) throw new Error('Tell me what to build');
   let skill = skillId ? getSkill(skillId) : null;
@@ -123,6 +124,7 @@ export function startBuild({ request, kind, nameHint, skillId }) {
     request: clip(request, 2000),
     kind: kind || skill.kind,
     nameHint,
+    origin,
     status: 'queued',
     phase: 'queued',
     phaseText: 'Waiting for the workbench',
@@ -135,7 +137,7 @@ export function startBuild({ request, kind, nameHint, skillId }) {
   b.version = startVersion(skill.id, b.id, request);
   builds.set(b.id, b);
   queue.push(b);
-  emit(b, 'queued', { request: b.request, revision: b.revision });
+  emit(b, 'queued', { request: b.request, revision: b.revision, origin });
   pump();
   return { buildId: b.id, skillId: skill.id, version: b.version, queued: !!running };
 }
@@ -635,7 +637,7 @@ async function runBuild(b) {
   b.result = outcome;
   const updated = finishVersion(skill.id, b.version, { ok: outcome.ok, summary: outcome.summary, report: lastReport && { ...lastReport, shots: undefined } });
   setPhase(b, outcome.ok ? 'ready' : 'failed', outcome.ok ? 'Ready for you to try' : 'Did not work out');
-  emit(b, 'done', { ok: outcome.ok, summary: outcome.summary, howTo: outcome.howTo, skill: updated.id, name: updated.name, emoji: updated.emoji, version: b.version, usd: +b.usd.toFixed(4), gaveUp: !!outcome.gaveUp });
+  emit(b, 'done', { ok: outcome.ok, summary: outcome.summary, howTo: outcome.howTo, skill: updated.id, name: updated.name, emoji: updated.emoji, version: b.version, usd: +b.usd.toFixed(4), gaveUp: !!outcome.gaveUp, origin: b.origin || 'her', revision: b.revision });
 }
 
 function fs_write(file, buf) {

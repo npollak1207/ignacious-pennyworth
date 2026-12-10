@@ -7,6 +7,8 @@ import { Skills } from './skills-ui.js';
 import { Workshop } from './workshop.js';
 import { Panels } from './panels.js';
 import { setupPip } from './pip.js';
+import { Room } from './room.js';
+import { Notices } from './notices.js';
 
 const app = {
   state: null,
@@ -38,7 +40,11 @@ app.applyName = (full) => {
   $('#typeInput').placeholder = `Say something to ${first}…`;
   $('#bearBox').setAttribute('aria-label', `${full}, the teddy bear`);
   for (const el of $$('[data-bn]')) el.textContent = first;
-  for (const el of $$('[data-bn-tpl]')) el.textContent = el.dataset.bnTpl.replace('{n}', first);
+  for (const el of $$('[data-bn-tpl]')) {
+    const t = el.dataset.bnTpl.replace('{n}', first);
+    if ('placeholder' in el) el.placeholder = t;
+    else el.textContent = t;
+  }
   for (const el of $$('[data-bn-aria]')) el.setAttribute('aria-label', el.dataset.bnAria.replace('{n}', first));
   micUi();
 };
@@ -431,7 +437,8 @@ function tick() {
 
 function timeOfDay() {
   const h = new Date().getHours();
-  const cls = h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
+  const forced = new URLSearchParams(location.search).get('sky'); // ?sky=night etc., for screenshots
+  const cls = ['dawn', 'day', 'dusk', 'night'].includes(forced) ? `sky-${forced}` : h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
   $('#app').className = cls;
   document.querySelector('meta[name=theme-color]').content = cls === 'sky-night' ? '#26264d' : '#f7e4c8';
 }
@@ -454,16 +461,35 @@ async function boot() {
   app.state = st;
   app.skills = new Skills(app);
   app.workshop = new Workshop(app);
+  app.notices = new Notices(app);
   app.panels = new Panels(app);
+  app.room = new Room(app);
   app.applyName(st.bearName);
   app.skills.render(st.skills);
+  app.room.load();
+  if (st.outfit) app.bear.setOutfit(st.outfit.slots);
+  setTimeout(() => app.notices.load(), 900);
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
   if (st.spend?.sleepy) goSleepy();
   app.pip = setupPip(app);
 
   const events = new EventSource('/api/events');
   events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
-  events.addEventListener('skill', (e) => app.skills.update(JSON.parse(e.data)));
+  events.addEventListener('skill', (e) => {
+    app.skills.update(JSON.parse(e.data));
+    app.room.render();
+  });
+  events.addEventListener('moment', (e) => app.notices.add(JSON.parse(e.data)));
+  events.addEventListener('outfit', (e) => {
+    const o = JSON.parse(e.data);
+    app.bear.setOutfit(o?.slots || null);
+    app.bear.act('spin');
+    app.bear.setMood('proud', 4000);
+  });
+  events.addEventListener('room', (e) => {
+    const r = JSON.parse(e.data);
+    app.room.setObject(r.skill, r.object);
+  });
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
     app.state.spend = s;
@@ -525,7 +551,7 @@ async function boot() {
 
   requestAnimationFrame(tick);
   setTimeout(() => app.bear.act('wave'), 600);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // Deep links used by screenshots and by notifications: ?mood=happy&act=wave&open=skill-id
   const q = new URLSearchParams(location.search);
