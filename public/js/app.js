@@ -1,0 +1,551 @@
+// The app: wires the bear's body to its voice, the live conversation, typed chat, the camera, and the
+// workshop/skills/journal screens.
+import { Bear } from './bear.js';
+import { Audio } from './audio.js';
+import { $, $$, esc, api, streamPost, toast, wireSheets, openSheet, sleep, firstName } from './ui.js';
+import { Skills } from './skills-ui.js';
+import { Workshop } from './workshop.js';
+import { Panels } from './panels.js';
+import { setupPip } from './pip.js';
+
+const app = {
+  state: null,
+  bear: null,
+  audio: new Audio(),
+  ws: null,
+  session: { on: false, ready: false, connecting: false },
+  rate: 24000,
+  muteUntil: 0,
+  discardAudio: false,
+  awaiting: false,
+  bearTurnOpen: false,
+  herTurnOpen: false,
+  sleepy: false,
+  building: 0,
+  photo: null,
+  cam: null,
+};
+window.__brumm = app;
+Object.defineProperty(app, 'nick', { get: () => firstName(app.state?.bearName) });
+
+// Puts the bear's name everywhere it shows: full name in the header (first name big, the rest under it),
+// first name in buttons and sentences.
+app.applyName = (full) => {
+  app.state.bearName = full;
+  const [first, ...rest] = full.trim().split(/\s+/);
+  $('#bearName').innerHTML = `${esc(first)}${rest.length ? `<small>${esc(rest.join(' '))}</small>` : ''}`;
+  document.title = full;
+  $('#typeInput').placeholder = `Say something to ${first}…`;
+  $('#bearBox').setAttribute('aria-label', `${full}, the teddy bear`);
+  for (const el of $$('[data-bn]')) el.textContent = first;
+  for (const el of $$('[data-bn-tpl]')) el.textContent = el.dataset.bnTpl.replace('{n}', first);
+  for (const el of $$('[data-bn-aria]')) el.setAttribute('aria-label', el.dataset.bnAria.replace('{n}', first));
+  micUi();
+};
+
+// ---------- status & captions ----------
+let statusLock = 0;
+app.setStatus = (text, holdMs = 0) => {
+  if (Date.now() < statusLock && !holdMs) return;
+  $('#status').textContent = text;
+  if (holdMs) statusLock = Date.now() + holdMs;
+};
+let bubbleTimer;
+app.caption = (who, text, { append = false } = {}) => {
+  const el = who === 'her' ? $('#herLine') : $('#bearLine');
+  el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
+  if (document.body.classList.contains('app-open') && who === 'bear') {
+    $('#bubble').classList.add('show');
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => $('#bubble').classList.remove('show'), 6000);
+  }
+  app.pip?.caption(who === 'bear' ? el.textContent : '');
+};
+
+// ---------- the bear's effects (from tools, skills, and cue tags) ----------
+app.fx = (e) => {
+  switch (e.type) {
+    case 'express':
+      if (e.mood) app.bear.setMood(e.mood);
+      if (e.action) app.bear.act(e.action);
+      break;
+    case 'memory':
+      toast(`💭 ${app.nick} will remember that`);
+      app.bear.act('nod');
+      break;
+    case 'build':
+      app.workshop.watch(e.buildId, { open: false });
+      app.bear.setMood('excited', 4000);
+      break;
+    case 'open_skill':
+      app.skills.open(e.skill, e.version, { fromBear: true });
+      break;
+    case 'close_skill':
+      app.skills.close({ fromBear: true });
+      break;
+    case 'renamed':
+      app.applyName(e.name);
+      break;
+    case 'ability':
+      app.bear.act('think');
+      // She asked out loud to change something in an app that is open right now: refresh it.
+      if (e.skill && app.skills.current?.skill.id === e.skill) app.skills.pushStorage();
+      break;
+  }
+};
+
+// ---------- talking out loud outside a live session (skills' bear.say, typed chat) ----------
+let sayChain = Promise.resolve();
+app.speak = (text, mood) => {
+  if (!text) return Promise.resolve();
+  if (mood) app.bear.setMood(mood);
+  const clip = api('/api/tts', { text }).catch(() => null);
+  sayChain = sayChain.then(async () => {
+    const audio = await clip;
+    if (!audio?.data) return;
+    if (app.session.on) app.muteUntil = Date.now() + 400;
+    const dur = await app.audio.playEncoded(audio.data).catch(() => 0);
+    if (app.session.on) app.muteUntil = Date.now() + dur * 1000 + 400;
+    await sleep(dur * 1000 * 0.85);
+  });
+  return sayChain;
+};
+app.say = (text, mood) => {
+  app.caption('bear', text);
+  return app.speak(text, mood);
+};
+
+// Tell the live conversation what just happened on screen.
+app.note = (text) => {
+  if (app.ws?.readyState === 1) app.ws.send(JSON.stringify({ type: 'note', text }));
+};
+
+// ---------- live voice ----------
+function micUi() {
+  const b = $('#btnMic');
+  b.classList.toggle('live', app.session.on && app.session.ready);
+  $('#runnerMic').classList.toggle('live', app.session.on);
+  $('#runnerMic').setAttribute('aria-label', app.session.on ? 'Stop talking' : `Talk to ${app.nick}`);
+  b.classList.toggle('connecting', app.session.connecting);
+  b.setAttribute('aria-label', app.session.on ? 'Stop talking' : `Talk to ${app.nick}`);
+  $('#btnCam').classList.toggle('on', !!app.cam);
+}
+
+async function startVoice() {
+  if (app.session.on || app.sleepy) return;
+  app.session = { on: true, ready: false, connecting: true };
+  micUi();
+  app.setStatus('Waking up…');
+  try {
+    await app.audio.ensure();
+  } catch {}
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
+  ws.binaryType = 'arraybuffer';
+  app.ws = ws;
+  ws.onmessage = (e) => (typeof e.data === 'string' ? onLive(JSON.parse(e.data)) : onLiveAudio(e.data));
+  ws.onclose = () => endVoice(true);
+  ws.onerror = () => toast('Could not connect to the voice service');
+  ws.onopen = async () => {
+    try {
+      await app.audio.startMic((pcm) => {
+        if (shouldSendMic()) ws.readyState === 1 && ws.send(pcm);
+      });
+    } catch (e) {
+      toast(e?.name === 'NotAllowedError' ? 'I need microphone permission to hear you' : 'The microphone did not start');
+      endVoice();
+    }
+  };
+}
+
+function shouldSendMic() {
+  if (!app.session.ready) return false;
+  if ((app.state.micMode || 'speaker') === 'speaker' && (app.audio.playing || Date.now() < app.muteUntil)) return false;
+  return true;
+}
+
+function endVoice(fromSocket) {
+  if (!app.session.on) return;
+  app.session = { on: false, ready: false, connecting: false };
+  app.audio.stopMic();
+  if (!fromSocket) {
+    try {
+      app.ws?.close();
+    } catch {}
+  }
+  app.ws = null;
+  stopCamera();
+  micUi();
+  if (!app.sleepy) app.setStatus('Tap the paw to talk');
+}
+
+function onLiveAudio(buf) {
+  if (app.discardAudio) return;
+  if (!app.bearTurnOpen) {
+    app.bearTurnOpen = true;
+    app.herTurnOpen = false;
+    app.awaiting = false;
+  }
+  app.audio.playPCM(buf, app.rate);
+  app.muteUntil = Date.now() + app.audio.remaining * 1000 + 350;
+}
+
+const TOOL_STATUS = {
+  remember: 'Writing that down…',
+  recall: 'Remembering…',
+  forget: 'Forgetting…',
+  build_skill: 'Putting on the hard hat…',
+  change_skill: 'Back to the workbench…',
+  open_skill: 'Opening…',
+  workshop_status: 'Checking the workshop…',
+  approve_skill: 'Making it official…',
+  google_search: 'Looking it up…',
+};
+
+function onLive(m) {
+  switch (m.type) {
+    case 'ready':
+      app.session.ready = true;
+      app.session.connecting = false;
+      micUi();
+      app.setStatus(m.resumed ? 'Listening' : 'Listening…');
+      break;
+    case 'reconnecting':
+      app.session.ready = false;
+      app.session.connecting = true;
+      micUi();
+      app.setStatus('Reconnecting…');
+      break;
+    case 'audioFormat':
+      app.rate = m.rate || 24000;
+      break;
+    case 'inTx':
+      if (!app.herTurnOpen) {
+        app.herTurnOpen = true;
+        app.caption('her', '');
+      }
+      app.caption('her', m.text, { append: true });
+      app.awaiting = true;
+      break;
+    case 'outTx':
+      if (!app.bearCaptionOpen) {
+        app.bearCaptionOpen = true;
+        app.caption('bear', '');
+      }
+      app.caption('bear', m.text, { append: true });
+      moodFromWords(m.text);
+      break;
+    case 'interrupted':
+      app.audio.stopPlayback();
+      app.discardAudio = false;
+      app.bearTurnOpen = false;
+      app.bearCaptionOpen = false;
+      break;
+    case 'turnComplete':
+      app.setStatus('Listening');
+      app.discardAudio = false;
+      app.bearTurnOpen = false;
+      app.bearCaptionOpen = false;
+      app.awaiting = false;
+      app.herTurnOpen = false;
+      break;
+    case 'tool':
+      app.setStatus(TOOL_STATUS[m.name] || 'Using a skill…', 2500);
+      break;
+    case 'fx':
+      if (m.fx) app.fx(m.fx);
+      break;
+    case 'sleepy':
+      goSleepy();
+      break;
+    case 'error':
+      toast(m.message || 'Something went wrong');
+      break;
+  }
+}
+
+// When the bear's words show a feeling but it didn't call express, nudge the face anyway.
+function moodFromWords(t) {
+  if (/!\s*$/.test(t) && Math.random() < 0.3) app.bear.setMood('happy', 3000);
+  if (/\b(aww+|love you|sweet|adorable)\b/i.test(t)) app.bear.setMood('love', 4000);
+  if (/\b(hmm+|let me think|wonder)\b/i.test(t)) app.bear.setMood('thinking', 2500);
+  if (/\b(sorry|sad|oh no)\b/i.test(t)) app.bear.setMood('sad', 3000);
+  if (/\b(wow|whoa|really\?)\b/i.test(t)) app.bear.setMood('surprised', 2000);
+  if (/\b(yay|hooray|amazing)\b/i.test(t)) app.bear.act('bounce');
+}
+
+function goSleepy() {
+  app.sleepy = true;
+  endVoice();
+  app.bear.setMode('sleepy');
+  app.setStatus(`${app.nick} is sleepy: today's budget is used up. Back tomorrow!`, 600000);
+}
+
+// ---------- typed chat ----------
+app.send = async (text) => {
+  text = (text || '').trim();
+  const photo = app.photo;
+  if (!text && !photo) return;
+  setPhoto(null);
+  if (app.session.ready && app.ws?.readyState === 1) {
+    app.caption('her', text || '📷');
+    app.herTurnOpen = true;
+    if (photo) app.ws.send(JSON.stringify({ type: 'photo', data: photo.data, mime: 'image/jpeg', text }));
+    else app.ws.send(JSON.stringify({ type: 'text', text }));
+    app.awaiting = true;
+    return;
+  }
+  if (app.sleepy) return toast(`${app.nick} is asleep until tomorrow`);
+  app.caption('her', text || '📷');
+  app.caption('bear', '');
+  app.awaiting = true;
+  app.setStatus('Thinking…');
+  let shown = '';
+  let pending = '';
+  let sentence = '';
+  const flushSentence = (force) => {
+    const m = force ? [sentence, sentence] : /^([\s\S]*?[.!?…]["')\]]?)(\s+[\s\S]*)?$/.exec(sentence);
+    if (m && m[1].trim()) {
+      app.speak(m[1].trim());
+      sentence = force ? '' : (m[2] || '').trimStart();
+    }
+  };
+  try {
+    await streamPost('/api/chat', { text, image: photo }, (ev, d) => {
+      if (ev === 'delta') {
+        pending += d.text;
+        // pull out [[cue]] tags; hold back a half-written one
+        let out = '';
+        let i;
+        while ((i = pending.indexOf('[[')) >= 0) {
+          out += pending.slice(0, i);
+          const j = pending.indexOf(']]', i);
+          if (j < 0) {
+            pending = pending.slice(i);
+            break;
+          }
+          const cue = pending.slice(i + 2, j).trim().toLowerCase();
+          app.fx({ type: 'express', mood: cue, action: cue });
+          pending = pending.slice(j + 2);
+        }
+        if (pending.indexOf('[[') < 0) {
+          const hold = pending.endsWith('[') ? 1 : 0;
+          out += pending.slice(0, pending.length - hold);
+          pending = pending.slice(pending.length - hold);
+        }
+        if (out) {
+          app.awaiting = false;
+          shown += out;
+          sentence += out;
+          app.caption('bear', shown.replace(/\s+/g, ' ').trim());
+          if (/[.!?…]["')\]]?\s/.test(sentence)) flushSentence(false);
+        }
+      } else if (ev === 'fx') app.fx(d);
+      else if (ev === 'error') {
+        if (d.kind === 'budget') goSleepy();
+        else toast(d.kind === 'busy' ? 'I\'m a little busy, try again in a moment' : 'Something went wrong');
+      }
+    });
+    if (sentence.trim()) flushSentence(true);
+  } catch {
+    toast('Could not reach the server');
+  } finally {
+    app.awaiting = false;
+    if (!app.sleepy) app.setStatus(app.session.on ? 'Listening' : 'Tap the paw to talk');
+  }
+};
+
+function setPhoto(p) {
+  app.photo = p;
+  const chip = $('#photoChip');
+  chip.classList.toggle('hidden', !p);
+  if (p) chip.style.backgroundImage = `url(data:image/jpeg;base64,${p.data})`;
+}
+
+// ---------- camera ----------
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: app.camFacing || 'user', width: { ideal: 960 }, height: { ideal: 960 } } });
+    const v = $('#camVideo');
+    v.srcObject = stream;
+    await v.play();
+    $('#camWrap').classList.remove('hidden');
+    $('#camWrap').classList.toggle('back', app.camFacing === 'environment');
+    app.cam = { stream, timer: null };
+    if (app.session.on) {
+      app.cam.timer = setInterval(() => {
+        if (!app.session.ready || app.ws?.readyState !== 1) return;
+        const data = grabFrame(512, 0.6);
+        if (data) app.ws.send(JSON.stringify({ type: 'video', data }));
+      }, 1000);
+      app.note('App note: she turned her camera on, so you can see what she shows you. Don\'t describe the picture unless she asks or something is clearly meant for you.');
+    }
+    micUi();
+  } catch {
+    toast('Camera permission is needed');
+  }
+}
+function stopCamera() {
+  if (!app.cam) return;
+  clearInterval(app.cam.timer);
+  for (const t of app.cam.stream.getTracks()) t.stop();
+  app.cam = null;
+  $('#camWrap').classList.add('hidden');
+  micUi();
+}
+function grabFrame(max = 768, q = 0.75) {
+  const v = $('#camVideo');
+  if (!v.videoWidth) return null;
+  const s = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * s);
+  c.height = Math.round(v.videoHeight * s);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q).split(',')[1];
+}
+
+// ---------- the bear's moment-to-moment state ----------
+function tick() {
+  requestAnimationFrame(tick);
+  const [lv, br] = app.audio.outputLevels();
+  app.bear.voice(lv, br);
+  let mode = 'idle';
+  if (app.sleepy) mode = 'sleepy';
+  else if (app.audio.playing) mode = app.building ? 'building' : 'idle';
+  else if (app.awaiting) mode = 'thinking';
+  else if (app.session.ready && app.audio.micLevel > 0.025) mode = 'listening';
+  else if (app.building) mode = 'building';
+  else if (app.session.ready) mode = 'listening';
+  if (mode === 'building' && app.audio.playing) mode = 'idle';
+  app.bear.setMode(mode);
+  // The status line follows what is happening during a voice chat.
+  if (app.session.ready && !app.sleepy) {
+    const st = app.audio.playing ? 'Tap the bear to interrupt' : app.awaiting ? 'Thinking…' : 'Listening';
+    if (st !== app._st) app.setStatus((app._st = st));
+  } else app._st = null;
+  // In an app, the corner bear pops up while the two of you are talking.
+  const up = app.session.on || app.audio.playing || $('#bubble').classList.contains('show');
+  if (up !== app._up) document.body.classList.toggle('bear-up', (app._up = up));
+  const ring = $('#btnMic .mic-ring');
+  ring.style.setProperty('--lv', (1 + Math.min(0.35, app.audio.micLevel * 3)).toFixed(3));
+}
+
+function timeOfDay() {
+  const h = new Date().getHours();
+  const cls = h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
+  $('#app').className = cls;
+  document.querySelector('meta[name=theme-color]').content = cls === 'sky-night' ? '#26264d' : '#f7e4c8';
+}
+
+// ---------- start ----------
+async function boot() {
+  wireSheets();
+  timeOfDay();
+  setInterval(timeOfDay, 60000);
+  app.bear = new Bear($('#bearBox'), { fur: localStorage.getItem('brumm-fur') !== '0' });
+
+  let st;
+  try {
+    st = await api('/api/state');
+  } catch (e) {
+    if (e.status === 401) return showLock();
+    toast('The bear is not awake (server unreachable)');
+    return;
+  }
+  app.state = st;
+  app.skills = new Skills(app);
+  app.workshop = new Workshop(app);
+  app.panels = new Panels(app);
+  app.applyName(st.bearName);
+  app.skills.render(st.skills);
+  for (const b of st.builds) app.workshop.watch(b.id, { open: false });
+  if (st.spend?.sleepy) goSleepy();
+  app.pip = setupPip(app);
+
+  const events = new EventSource('/api/events');
+  events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
+  events.addEventListener('skill', (e) => app.skills.update(JSON.parse(e.data)));
+  events.addEventListener('spend', (e) => {
+    const s = JSON.parse(e.data);
+    app.state.spend = s;
+    if (s.sleepy && !app.sleepy) goSleepy();
+  });
+
+  // controls
+  $('#btnMic').onclick = $('#runnerMic').onclick = () => (app.session.on ? endVoice() : startVoice());
+  $('#btnType').onclick = () => {
+    const bar = $('#typeBar');
+    bar.classList.toggle('hidden');
+    if (!bar.classList.contains('hidden')) $('#typeInput').focus();
+  };
+  $('#typeBar').onsubmit = (e) => {
+    e.preventDefault();
+    const v = $('#typeInput').value;
+    $('#typeInput').value = '';
+    app.send(v);
+  };
+  $('#photoChip').onclick = () => setPhoto(null);
+  $('#btnCam').onclick = () => (app.cam ? stopCamera() : startCamera());
+  $('#camVideo').ondblclick = () => {
+    app.camFacing = app.camFacing === 'environment' ? 'user' : 'environment';
+    stopCamera();
+    startCamera();
+  };
+  $('#camSnap').onclick = () => {
+    const data = grabFrame(1024, 0.8);
+    if (!data) return;
+    if (app.session.ready && app.ws?.readyState === 1) {
+      app.ws.send(JSON.stringify({ type: 'photo', data, mime: 'image/jpeg' }));
+      app.awaiting = true;
+      toast('📷 Shown to ' + app.nick);
+    } else {
+      setPhoto({ data });
+      $('#typeBar').classList.remove('hidden');
+      $('#typeInput').focus();
+      stopCamera();
+    }
+  };
+  $('#bearBox').onclick = () => {
+    if (app.audio.playing) {
+      // Tap to interrupt: stop the voice and let her speak right away.
+      app.audio.stopPlayback();
+      app.discardAudio = true;
+      app.muteUntil = 0;
+      app.bear.setMood('surprised', 1200);
+      return;
+    }
+    const pokes = ['giggle', 'wave', 'hug', 'bounce', 'giggle', 'shrug'];
+    app.bear.act(pokes[Math.floor(Math.random() * pokes.length)]);
+  };
+  addEventListener('pointermove', (e) => app.bear.lookAtPoint(e.clientX, e.clientY), { passive: true });
+  addEventListener('pointerdown', (e) => app.bear.lookAtPoint(e.clientX, e.clientY), { passive: true });
+  $('#btnShelf').onclick = () => app.skills.showShelf();
+  $('#btnJournal').onclick = () => app.panels.showJournal();
+  $('#btnSettings').onclick = () => app.panels.showSettings();
+  $('#buildPill').onclick = () => app.workshop.show();
+
+  requestAnimationFrame(tick);
+  setTimeout(() => app.bear.act('wave'), 600);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+  // Deep links used by screenshots and by notifications: ?mood=happy&act=wave&open=skill-id
+  const q = new URLSearchParams(location.search);
+  if (q.get('mood')) app.bear.setMood(q.get('mood'), 0);
+  if (q.get('act')) setTimeout(() => app.bear.act(q.get('act')), 300);
+  if (q.get('mode')) app.forceMode = q.get('mode');
+}
+
+function showLock() {
+  $('#lock').hidden = false;
+  new Bear($('#lockBear')).setMood('curious', 0);
+  $('#lockForm').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/login', { passphrase: $('#lockPass').value });
+      location.reload();
+    } catch {
+      toast('That is not the secret word');
+    }
+  };
+}
+
+boot();

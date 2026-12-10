@@ -1,0 +1,204 @@
+// Gemini client, spend tracking, and the small one-shot helpers (speech, embeddings, images, quick text).
+import { GoogleGenAI, Modality } from '@google/genai';
+import { config } from './config.js';
+import { dataPath, readJSON, writeJSON, today, log } from './util.js';
+
+if (!process.env.GEMINI_API_KEY) {
+  console.error('\nGEMINI_API_KEY is not set. Put it in .env (GEMINI_API_KEY=...) and restart.\n');
+}
+
+// The Live API and speech config only exist on v1beta, so pin it for every call.
+export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { apiVersion: 'v1beta' } });
+export { Modality };
+
+// ---------- spend tracking ----------
+const USAGE = dataPath('usage.json');
+const listeners = new Set();
+
+export function onUsage(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function priceOf(model) {
+  const p = config().prices;
+  return p[model] || p.default;
+}
+
+export function costOf(model, usage = {}) {
+  const p = priceOf(model);
+  const input = (usage.promptTokenCount || 0) + (usage.toolUsePromptTokenCount || 0);
+  const output = (usage.candidatesTokenCount || usage.responseTokenCount || 0) + (usage.thoughtsTokenCount || 0);
+  return (input * p.in + output * p.out) / 1e6;
+}
+
+export function record(kind, model, usage) {
+  if (!usage) return 0;
+  const usd = costOf(model, usage);
+  const u = readJSON(USAGE, { days: {} });
+  const d = today(config().timezone);
+  const day = (u.days[d] ||= { usd: 0, calls: 0, byKind: {} });
+  day.usd += usd;
+  day.calls += 1;
+  day.byKind[kind] = (day.byKind[kind] || 0) + usd;
+  // keep ~60 days
+  const keys = Object.keys(u.days).sort();
+  while (keys.length > 60) delete u.days[keys.shift()];
+  writeJSON(USAGE, u);
+  for (const fn of listeners) fn(spendToday());
+  return usd;
+}
+
+export function spendToday() {
+  const u = readJSON(USAGE, { days: {} });
+  const d = u.days[today(config().timezone)] || { usd: 0, calls: 0, byKind: {} };
+  const cap = config().budget.dailyUsd;
+  return { ...d, cap, left: Math.max(0, cap - d.usd), sleepy: d.usd >= cap };
+}
+
+export function usageHistory() {
+  return readJSON(USAGE, { days: {} }).days;
+}
+
+export class BudgetError extends Error {
+  constructor(msg = 'The daily budget is used up') {
+    super(msg);
+    this.code = 'BUDGET';
+  }
+}
+
+export function assertBudget(extra = 0) {
+  const s = spendToday();
+  if (s.usd + extra >= s.cap) throw new BudgetError();
+}
+
+// ---------- one-shot helpers ----------
+
+export function textOf(resp) {
+  const parts = resp?.candidates?.[0]?.content?.parts || [];
+  return parts
+    .filter((p) => typeof p.text === 'string' && !p.thought)
+    .map((p) => p.text)
+    .join('');
+}
+
+export async function quickText({ prompt, system, model, maxOutputTokens = 800, kind = 'quick', json = false }) {
+  assertBudget();
+  model ||= config().models.fast;
+  const resp = await ai.models.generateContent({
+    model,
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    config: {
+      systemInstruction: system,
+      maxOutputTokens,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+      ...(json ? { responseMimeType: 'application/json' } : {}),
+    },
+  });
+  record(kind, model, resp.usageMetadata);
+  return textOf(resp);
+}
+
+// Returns { mime, data(base64), sampleRate } of 16-bit PCM wrapped in a WAV.
+const ttsCache = new Map();
+export async function speak(text, { voice } = {}) {
+  assertBudget();
+  const cfg = config();
+  voice ||= cfg.voice;
+  const key = `${voice}|${text}`;
+  if (ttsCache.has(key)) return ttsCache.get(key);
+  const model = cfg.models.tts;
+  // Only the words: this TTS model reads any style instruction out loud and refuses system instructions,
+  // so the voice itself carries the personality.
+  const prompt = text;
+  const resp = await ai.models.generateContent({
+    model,
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    config: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+    },
+  });
+  record('tts', model, resp.usageMetadata);
+  const part = resp.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+  if (!part) throw new Error('No audio came back');
+  let { mimeType, data } = part.inlineData;
+  // Some models return raw PCM ("audio/L16;rate=24000" or "audio/pcm"); wrap it so browsers can decode it.
+  if (!/wav/i.test(mimeType)) {
+    const rate = +(/rate=(\d+)/.exec(mimeType)?.[1] || 24000);
+    data = pcmToWav(Buffer.from(data, 'base64'), rate).toString('base64');
+    mimeType = 'audio/wav';
+  }
+  const out = { mime: mimeType, data };
+  ttsCache.set(key, out);
+  if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
+  return out;
+}
+
+export function pcmToWav(pcm, rate = 24000, channels = 1) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write('WAVE', 8);
+  h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(channels, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * channels * 2, 28);
+  h.writeUInt16LE(channels * 2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+export async function embed(texts, taskType = 'RETRIEVAL_DOCUMENT') {
+  const model = config().models.embed;
+  const list = Array.isArray(texts) ? texts : [texts];
+  const resp = await ai.models.embedContent({
+    model,
+    contents: list,
+    config: { taskType, outputDimensionality: 768 },
+  });
+  // Embedding calls carry no usage metadata; count them as a rough token estimate.
+  const approxTokens = list.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
+  record('embed', model, { promptTokenCount: approxTokens });
+  return resp.embeddings.map((e) => normalize(e.values));
+}
+
+function normalize(v) {
+  let n = 0;
+  for (const x of v) n += x * x;
+  n = Math.sqrt(n) || 1;
+  return v.map((x) => +(x / n).toFixed(6));
+}
+
+export function cosine(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length && i < b.length; i++) s += a[i] * b[i];
+  return s;
+}
+
+// Generates one picture. Returns { mime, data(base64) }.
+export async function makeImage(prompt) {
+  assertBudget();
+  const model = config().models.image;
+  const resp = await ai.models.generateContent({
+    model,
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    config: { responseModalities: ['IMAGE', 'TEXT'] },
+  });
+  record('image', model, resp.usageMetadata);
+  const part = resp.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.mimeType?.startsWith('image/'));
+  if (!part) throw new Error('The image model returned no picture');
+  return { mime: part.inlineData.mimeType, data: part.inlineData.data };
+}
+
+export function describeError(e) {
+  if (e?.code === 'BUDGET') return 'budget';
+  const status = e?.status || e?.code;
+  log('gemini error', status, String(e?.message || e).slice(0, 300));
+  if (status === 429) return 'busy';
+  return 'error';
+}
