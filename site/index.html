@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ignacious Pennyworth III: a teddy bear who programs himself</title>
+<meta name="description" content="A teddy-bear AI companion who talks out loud, remembers what matters, and writes, tests and fixes his own new apps. Watch a real build, then try the app he made.">
+<meta property="og:title" content="Ignacious Pennyworth III">
+<meta property="og:description" content="A teddy-bear AI companion who programs his own new skills.">
+<meta name="theme-color" content="#fff7ec">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%A7%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#build">Skip to the build replay</a>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top"><span class="brand-dot">🧸</span>Ignacious Pennyworth III</a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#build">Watch him build</a><a href="#try">Try it</a><a href="#how">How it works</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <p class="eyebrow">A teddy-bear AI companion</p>
+      <h1>Ignacious<br><span>Pennyworth III</span></h1>
+      <p class="tagline">He talks out loud, remembers what matters, and programs his own new skills, then waits for her to tap “Keep it.”</p>
+      <div class="play" role="group" aria-label="Play with the bear">
+        <button class="chip" data-bear="act:wave">👋 Wave</button>
+        <button class="chip" data-bear="act:dance">💃 Dance</button>
+        <button class="chip" data-bear="act:celebrate">🎉 Celebrate</button>
+        <button class="chip" data-bear="act:hug">🤗 Hug</button>
+        <button class="chip" data-bear="mood:love">💕 Love</button>
+        <button class="chip" data-bear="mood:silly">😜 Silly</button>
+        <button class="chip" data-bear="mood:surprised">😮 Surprise</button>
+        <button class="chip" data-bear="mode:sleepy">😴 Sleepy</button>
+        <button class="chip" data-bear="mode:building">⛑️ Hard hat</button>
+        <button class="chip hidden" data-bear="outfit">🎩 Outfit</button>
+      </div>
+      <p class="hint">His eyes follow your cursor or finger. Tap him, too.</p>
+      <div class="hero-cta">
+        <a class="btn primary" href="#build">Watch him build an app</a>
+        <a class="btn ghost" href="#try">Try what he built</a>
+      </div>
+    </div>
+    <div class="hero-bear">
+      <div class="bubble" id="heroBubble" aria-live="polite"></div>
+      <div class="bear-box" id="heroBear" role="img" aria-label="Ignacious, an animated teddy bear"></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec build" id="build">
+  <div class="wrap">
+    <p class="eyebrow">Watch him build</p>
+    <h2>From a wish to a working app in 2 min 37 s</h2>
+    <p class="lede">This is the real record of one build. She asked for a countdown keeper. He planned it, painted a picture for it, wrote 3 files, tested them on a virtual phone in headless Chrome, studied the screenshots, fixed what he didn't like, and handed it over for her approval.</p>
+
+    <div class="player" id="player" tabindex="-1">
+      <div class="pl-bar">
+        <button class="pl-play" id="plPlay" aria-label="Play the build replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.5v13l11-6.5z"/><path class="i-pause" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/><path class="i-again" d="M12 5a7 7 0 1 1-6.6 4.7l1.9.6A5 5 0 1 0 12 7v3L7.5 6 12 2z"/></svg></button>
+        <div class="pl-speed" role="group" aria-label="Replay speed">
+          <button data-speed="1">1×</button><button data-speed="2" class="on">2×</button><button data-speed="4">4×</button><button data-speed="8">8×</button>
+        </div>
+        <div class="pl-track" id="plTrack" role="slider" tabindex="0" aria-label="Build timeline" aria-valuemin="0" aria-valuemax="157" aria-valuenow="0">
+          <div class="pl-segs" id="plSegs"></div><div class="pl-ticks" id="plTicks"></div><div class="pl-fill" id="plFill"></div><div class="pl-thumb" id="plThumb"></div>
+        </div>
+        <div class="pl-meta"><div class="pl-clock"><b id="plTime">0:00</b><span> / 2:37</span></div>
+        <div class="pl-cost" title="Estimated from token counts"><b id="plCost">$0.00</b><span>est. cost</span></div></div>
+      </div>
+      <div class="pl-req"><span>She asked</span><p>“A countdown keeper for special dates. Sam can add events (name, date, an emoji) like trips, birthdays and our anniversary, and see them as cute cards counting down the days, soonest first, with a little celebration when a day arrives. Ignacious should also be able to answer how many days until any saved event, and add new ones when she tells him.”</p></div>
+      <div class="pl-body">
+        <div class="ws-left">
+          <div class="ws-bear-row">
+            <div class="ws-bear" id="wsBear" aria-hidden="true"></div>
+            <div class="ws-bubble" id="wsBubble" aria-live="polite">Ready when you are.</div>
+          </div>
+          <ol class="steps" id="wsSteps">
+            <li data-ph="planning">Plan</li><li data-ph="painting">Paint</li><li data-ph="writing">Write</li><li data-ph="testing">Test</li><li data-ph="reviewing">Polish</li><li data-ph="ready">Ready</li>
+          </ol>
+          <div class="feed-head"><span>His thoughts, as they happened</span><span id="feedCount"></span></div>
+          <ol class="feed" id="feed" aria-live="off"></ol>
+        </div>
+        <div class="ws-right">
+          <div class="pane" id="pane">
+            <div class="pane-tabs" id="paneTabs" role="tablist"></div>
+            <div class="pane-body">
+              <div class="view v-empty" data-view="empty"><span class="em-ico" aria-hidden="true">⛑️</span><div class="dots"><i></i><i></i><i></i></div><h4 id="emptyTitle">The workbench</h4><p id="emptyText">Waiting for the workbench…</p></div>
+              <div class="view v-picture" data-view="picture">
+                <figure class="painting" id="painting">
+                  <div class="canvas"><div class="wash"></div><img alt="The watercolor he painted for the app: a teddy bear with a honey jar" data-src="assets/painted-honey-countdown-bear.webp"></div>
+                  <figcaption><code>make_image</code> → <b>honey-countdown-bear.webp</b><q>cute cozy watercolor illustration sticker of a little teddy bear holding a golden honey jar and a tiny heart calendar page, warm cream back…</q><span class="paint-state" id="paintState"></span></figcaption>
+                </figure>
+              </div>
+              <div class="view v-code" data-view="code"><div class="code" id="code"><div class="lines" id="codeLines"></div></div><div class="code-meta"><span id="codeMetaL"></span><span id="codeMetaR"></span></div></div>
+              <div class="view v-bench" data-view="bench">
+                <div class="bench-shots">
+                  <figure><button class="mini-phone" data-zoom="start"><img alt="The app right after loading" data-src="shots/test-start.webp"></button><figcaption>After loading</figcaption></figure>
+                  <figure><button class="mini-phone" data-zoom="end"><img alt="The app after the last test: a celebration for today's date" data-src="shots/test-end.webp"></button><figcaption>After the last test</figcaption></figure>
+                </div>
+                <div class="bench-results" id="benchResults"></div>
+              </div>
+              <div class="done-card hidden" id="doneCard" role="status">
+                <button class="done-x" id="doneX" aria-label="Close">×</button>
+                <img src="shots/sample.webp" alt="Honey Countdown with a few sample dates">
+                <div class="done-body">
+                  <p class="eyebrow">Ready for her to try</p>
+                  <h3>🍯 Honey Countdown</h3>
+                  <p class="said">“I made Honey Countdown for you, Sam! You can save birthdays, trips, and anniversaries with cute emojis, see them sorted soonest-first with confetti when the big day arrives, and ask me in chat how many days are left or to add new ones anytime.”</p>
+                  <p class="how"><b>How:</b> Tap &quot;+ Add Special Date&quot; (or a starter chip) to save your special days, or ask Ignacious anytime to add one or check how many days are left!</p>
+                  <div class="btns"><a class="btn primary" href="#try">Try it yourself</a><button class="btn ghost" id="doneAgain">Watch again</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="fine">Replayed from the build log (December 2026): phases, thought summaries, tool calls, test results and costs are as recorded, on the real clock. The log keeps timings and sizes but not the streamed text, so the code is typed from the finished files at the pace it was written, and the test-bench screenshots are fresh renders of the finished app. Her name is shown as Sam.</p>
+
+    <div class="stats">
+      <div class="stat"><b>2m 37s</b><span>from her request to a finished, tested app</span></div>
+      <div class="stat"><b>$1.08</b><span>estimated model cost for the whole build</span></div>
+      <div class="stat"><b>2,120</b><span>lines (59.5 KB) of HTML, JS and JSON, written in 63 s</span></div>
+      <div class="stat"><b>12/12</b><span>UI and ability checks passed across 2 test runs</span></div>
+      <div class="stat"><b>24</b><span>thought summaries along the way</span></div>
+      <div class="stat"><b>4</b><span>edits after studying his own screenshots</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec try" id="try">
+  <div class="wrap try-in">
+    <div class="try-head">
+      <p class="eyebrow">Try what he built</p>
+      <h2>Honey Countdown, running for real</h2>
+      <p class="lede">The exact app from that build, in a sandboxed frame like the one on her phone. Its line to the bear, <code>window.bear</code>, is the workshop's in-memory test bridge, so nothing leaves this page and everything resets when you reload.</p>
+      <div class="seg" role="group" aria-label="Start the app with">
+        <button data-app="sample" class="on">With sample dates</button><button data-app="empty">Start empty</button>
+      </div>
+    </div>
+    <div class="try-more">
+      <div class="mirror">
+        <div class="mirror-bear" id="mirrorBear" aria-hidden="true"></div>
+        <div class="mirror-side">
+          <div class="mirror-bubble" id="mirrorBubble" aria-live="polite">Add a date and I'll react. Pick <b>Today</b> for a surprise.</div>
+          <p class="mirror-note">Every call the app makes to <code>window.bear</code> shows up here. On her phone these make the real bear speak, react and celebrate.</p>
+          <ol class="bridge-log" id="bridgeLog"></ol>
+        </div>
+      </div>
+      <details class="abilities" open>
+        <summary>He also gave himself 4 abilities he can use mid-conversation</summary>
+        <ul><li><code>add_countdown</code><span>Save a new special date countdown for Sam (birthday, trip, anniversary, etc.). Use when she asks to remember or count down to an event.</span></li><li><code>days_until</code><span>Check how many days until a saved special event (by name) or a specific YYYY-MM-DD date. Use when Sam asks how long until an event or date.</span></li><li><code>list_countdowns</code><span>List Sam's saved special date countdowns, ordered soonest first.</span></li><li><code>remove_countdown</code><span>Remove a saved countdown event by its name.</span></li></ul>
+        <p class="fine">From his ability tests in the QuickJS sandbox:</p><ul class="tt"><li><code>add_countdown()</code><span>Saved ✈️ Paris Trip for Mon, May 20, 2030 — that's 1258 days away!</span></li><li><code>days_until()</code><span>Tue, Jan 1, 2030 is 1119 days away.</span></li><li><code>list_countdowns()</code><span>There are no upcoming countdowns saved right now.</span></li></ul>
+      </details>
+    </div>
+    <div class="try-phone">
+      <div class="phone" id="phone">
+        <div class="phone-screen">
+          <div class="status" aria-hidden="true"><span>9:41</span><span class="island"></span><span class="sig"><i></i><i></i><i></i><i></i><b></b></span></div>
+          <iframe id="appFrame" title="Honey Countdown, the app he built" sandbox="allow-scripts" referrerpolicy="no-referrer" loading="eager"></iframe>
+          <img class="phone-poster" id="phonePoster" src="shots/sample.webp" alt="">
+        </div>
+      </div>
+      <p class="phone-cap">Sandboxed: no network, no cookies, no storage of its own.</p>
+    </div>
+  </div>
+</section>
+
+<section class="sec how" id="how">
+  <div class="wrap">
+    <p class="eyebrow">How it works</p>
+    <h2>A companion with a workshop inside</h2>
+    <p class="lede">Plain Node on the server, a browser app on her phone, and Google Gemini models for voice, chat, building, painting, speech and memory. The interesting part is the loop in the middle.</p>
+
+    <div class="flow">
+      <div class="node" style="--c:#e46f7e">
+        <span class="ico">🎙️</span><h3>She talks</h3>
+        <p>Her mic streams to the server as 16 kHz audio, which relays it to Gemini Live and streams his voice back.</p>
+        <div class="node-sub"><span>✋ Barge-in and tap to interrupt</span><span>📷 Camera frames and photos</span><span>⌨️ Typed chat, same brain</span></div>
+        <code class="model">gemini-4-live</code>
+      </div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="node" style="--c:#c88b4f">
+        <span class="ico">🧸</span><h3>His brain</h3>
+        <p>A persona plus tools: remember, recall, build, change, open, approve… Google Search, and every skill's abilities.</p>
+        <div class="node-sub"><span>🧠 Memory: facts with embeddings, a diary</span><span>🧰 Abilities run in QuickJS</span></div>
+      </div>
+      <div class="arrow" aria-hidden="true"><em>“make me…”</em></div>
+      <div class="node node-loop" style="--c:#f2b544">
+        <span class="ico">🛠️</span><h3>The workshop</h3>
+        <p class="pre">Plan → paint → then loop:</p>
+        <svg class="loop" viewBox="0 0 300 230" role="img" aria-label="Write, test in Chrome, look at the screenshots, fix, and test again">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#e39a1f"/></marker></defs>
+          <ellipse cx="150" cy="115" rx="104" ry="80" fill="none" stroke="#f2b544" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round" opacity=".7"/>
+          <path d="M200 40 A104 80 0 0 1 250 90" fill="none" stroke="#e39a1f" stroke-width="3" marker-end="url(#ah)"/>
+          <path d="M250 140 A104 80 0 0 1 208 186" fill="none" stroke="#e39a1f" stroke-width="3" marker-end="url(#ah)"/>
+          <path d="M92 190 A104 80 0 0 1 50 142" fill="none" stroke="#e39a1f" stroke-width="3" marker-end="url(#ah)"/>
+          <path d="M50 90 A104 80 0 0 1 98 42" fill="none" stroke="#e39a1f" stroke-width="3" marker-end="url(#ah)"/>
+          <g class="st"><rect x="104" y="18" width="92" height="34" rx="17"/><text x="150" y="40">✍️ Write</text></g>
+          <g class="st"><rect x="210" y="98" width="88" height="34" rx="17"/><text x="254" y="120">🧪 Test</text></g>
+          <g class="st"><rect x="96" y="178" width="108" height="34" rx="17"/><text x="150" y="200">👀 Look</text></g>
+          <g class="st"><rect x="2" y="98" width="88" height="34" rx="17"/><text x="46" y="120">🔧 Fix</text></g>
+          <text class="mid" x="150" y="111">until it passes</text><text class="mid" x="150" y="128">and looks right</text>
+        </svg>
+        <p class="small">Tests run in headless Chrome at 412×915 with real taps; abilities run in QuickJS. He reads the screenshots himself.</p>
+        <code class="model">gemini-4-hydrogen · gemini-3.1-flash-image</code>
+      </div>
+      <div class="arrow" aria-hidden="true"><em>finish</em></div>
+      <div class="node" style="--c:#8db8a0">
+        <span class="ico">🔒</span><h3>A sandboxed skill</h3>
+        <p>A locked iframe with no network, cookies or storage of its own. It talks to the app only through <code>window.bear</code>.</p>
+        <div class="node-sub"><span>📄 manifest.json</span><span>🖼️ ui.html: the screen</span><span>🧰 tools.js: abilities</span></div>
+      </div>
+      <div class="arrow" aria-hidden="true"></div>
+      <div class="node" style="--c:#e46f7e">
+        <span class="ico">💛</span><h3>Her approval</h3>
+        <p>She tries it, then taps <b>Keep it</b>, asks for changes (back to the workshop) or says no.</p>
+        <div class="node-sub"><span>✅ Keep it: goes live</span><span>✏️ Change…: a new version</span><span>↩️ Older versions can be restored</span></div>
+      </div>
+    </div>
+
+    <div class="cols">
+      <div>
+        <h3 class="h3">Safety rails</h3>
+        <div class="safety">
+          <div class="card"><h4>💛 Her approval first</h4><p>New skills and new versions wait in review. Nothing he builds goes live until she taps “Keep it.”</p></div>
+          <div class="card"><h4>🔒 Sandboxed screens</h4><p>Skill pages run in an opaque-origin iframe under a strict Content-Security-Policy (<code>connect-src 'none'</code>): no network, cookies or storage of their own.</p></div>
+          <div class="card"><h4>📦 QuickJS abilities</h4><p>The abilities he writes run in a separate JavaScript engine compiled to WebAssembly, with no imports, network, files or timers. Each call gets 1.5 s and 32 MB of memory.</p></div>
+          <div class="card"><h4>💰 Budget caps</h4><p>$5.00 a day and $2.50 per build by default, editable in Settings. Each build is also capped at 16 rounds, 9 test runs, 4 pictures and 14 minutes. When the day's budget runs out he gets sleepy until tomorrow. Costs are estimates from token counts.</p></div>
+          <div class="card"><h4>🧱 Protected core</h4><p>A build can only write that one skill's files, never his own code, his memory, other skills or the workshop.</p></div>
+          <div class="card"><h4>🧼 Memory hygiene</h4><p>He refuses to store passwords, card numbers or keys, and the API key stays on the server.</p></div>
+        </div>
+      </div>
+      <div>
+        <h3 class="h3">The stack</h3>
+        <ul class="stack" style="--rows: 6">
+          <li><span class="si">🎙️</span><div><b>Gemini Live</b><code>gemini-4-live</code><p>Real-time speech to speech through a server proxy, so the key never reaches her phone.</p></div></li>
+          <li><span class="si">💬</span><div><b>Gemini text model</b><code>gemini-4-hydrogen</code><p>Typed chat, and the builder that writes, tests and fixes skills.</p></div></li>
+          <li><span class="si">⚡</span><div><b>Fast model</b><code>gemini-3.8-flash</code><p>Quick jobs: the diary he writes after a chat, and answers for skills that ask.</p></div></li>
+          <li><span class="si">🎨</span><div><b>Image model</b><code>gemini-3.1-flash-image</code><p>Paints the pictures a skill needs, then shrinks them to small WebP files.</p></div></li>
+          <li><span class="si">🔊</span><div><b>Text-to-speech</b><code>gemini-3.8-flash-tts</code><p>His voice for typed chat and for voice previews in Settings.</p></div></li>
+          <li class="colend"><span class="si">🧭</span><div><b>Embeddings</b><code>gemini-embedding-2</code><p>Meaning-based memory: facts become 768-number vectors for recall and de-duplication.</p></div></li>
+          <li><span class="si">📦</span><div><b>QuickJS</b><code>quickjs-emscripten</code><p>A separate JavaScript engine in WebAssembly that runs the abilities he writes.</p></div></li>
+          <li><span class="si">🧪</span><div><b>Puppeteer + Chrome</b><code>puppeteer-core</code><p>His test bench: headless Chrome at 412×915, real taps, real screenshots.</p></div></li>
+          <li><span class="si">🖥️</span><div><b>Node</b><code>plain Node, no build step</code><p>The server, the WebSocket voice proxy (ws), the workshop and the skill registry.</p></div></li>
+          <li><span class="si">🎧</span><div><b>Web Audio</b><code>AudioWorklet</code><p>16 kHz mic capture, gapless 24 kHz playback, and the levels that move his mouth.</p></div></li>
+          <li><span class="si">🧸</span><div><b>SVG</b><code>hand-built, spring-animated</code><p>13 moods, 15 actions, blinks and glances. No images: every part is a shape.</p></div></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-bear" id="footBear" aria-hidden="true"></div>
+    <div>
+      <p class="foot-title">Ignacious Pennyworth III</p>
+      <p class="foot-by">Built by Nick for his girlfriend.</p>
+      <p class="fine">A static page: no trackers, no fonts or scripts from elsewhere, no network calls. Model names and limits come from the project's code; the replay comes from its build log. Her name appears as Sam.</p>
+    </div>
+  </div>
+</footer>
+
+<div class="zoom hidden" id="zoom" role="dialog" aria-modal="true" aria-label="Screenshot"><img alt=""><button class="zoom-x" aria-label="Close">×</button></div>
+
+<script src="assets/bear.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>
