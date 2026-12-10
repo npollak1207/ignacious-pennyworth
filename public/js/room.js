@@ -5,6 +5,8 @@
 import { $, esc, api, openSheet, closeSheet, toast } from './ui.js';
 import { sanitizeSvg } from './svgsafe.js';
 import { icon, guessIcon } from './icons.js';
+import { DecorUI } from './decor-ui.js';
+import { LOOKS } from './world/room/looks.js';
 
 const SHADOW = '<ellipse cx="60" cy="112" rx="30" ry="4.5" fill="#3b2614" opacity=".14"/>';
 const DECOR = {
@@ -82,6 +84,7 @@ export class Room {
     this.season = null;
     this.milestones = [];
     this.el = $('#roomShelf');
+    this.three = app.world?.room || null;
     this.el.classList.remove('hidden');
     let t;
     addEventListener('resize', () => {
@@ -93,6 +96,31 @@ export class Room {
       e.preventDefault();
       this.designOutfit();
     };
+    // decorating his room: from the wardrobe, or from Settings
+    this.decorUI = new DecorUI(app, this);
+    const decorate = (from) => () => {
+      closeSheet(from);
+      this.decorUI.open();
+    };
+    if ($('#btnDecorate')) $('#btnDecorate').onclick = decorate('sheetWardrobe');
+    if ($('#btnDecorSettings')) $('#btnDecorSettings').onclick = decorate('sheetSettings');
+  }
+
+  // How she has decorated his room: the 3D room, and the wall colour of the flat one. Takes the saved choice
+  // (also from the `decor` event) or a preview while the sheet is open.
+  setDecor(d) {
+    const cur = d?.current || d;
+    if (!cur || typeof cur !== 'object') return;
+    this.three?.setDecor?.(cur);
+    const look = LOOKS.wall[cur.wall];
+    const wall = document.querySelector('.wall');
+    if (wall && look) wall.style.setProperty('--wall-tint', look.plaster == null ? 'transparent' : look.swatch[0]);
+  }
+
+  async loadDecor() {
+    try {
+      this.setDecor(await api('/api/decor'));
+    } catch {}
   }
 
   async load() {
@@ -105,6 +133,7 @@ export class Room {
     this.render();
     this.renderSeason();
     this.renderKeepsakes();
+    this.loadDecor();
   }
 
   setObject(sid, obj) {
@@ -128,13 +157,17 @@ export class Room {
     if (kind) win.classList.add(`w-${kind}`);
     const cold = (w && (w.units === 'C' ? w.temp <= 0 : w.temp <= 32)) || ['winter', 'holidays'].includes(this.season);
     win.classList.toggle('cold', !!cold);
-    $('#wxLabel').textContent = w && !forced ? `${Math.round(w.temp)}° · ${WX_LABEL[w.kind] || ''}` : forced ? WX_LABEL[forced] || '' : '';
+    const label = w && !forced ? `${Math.round(w.temp)}° · ${WX_LABEL[w.kind] || ''}` : forced ? WX_LABEL[forced] || '' : '';
+    $('#wxLabel').textContent = label;
+    $('#wxLabel3d').textContent = label;
+    this.three?.setWeather?.(kind || null, { temp: w?.temp ?? (cold ? 28 : 50), units: w?.units || 'F', cold: !!cold });
   }
 
   renderSeason() {
     for (const c of [...this.el.classList]) if (c.startsWith('season-')) this.el.classList.remove(c);
     const season = new URLSearchParams(location.search).get('season') || this.season;
     if (season) this.el.classList.add(`season-${season}`);
+    this.three?.setSeason?.(season || null);
     $('#sillItems').innerHTML = (SEASON_SILL[season] || []).map((k) => `<svg viewBox="0 0 60 60" aria-hidden="true">${SILL[k]}</svg>`).join('');
     this.setWeather(this.weather);
   }
@@ -143,6 +176,7 @@ export class Room {
     const forced = new URLSearchParams(location.search).get('keepsakes'); // ?keepsakes=all for screenshots
     const have = new Set(forced === 'all' ? Object.keys(KEEPSAKE) : this.milestones.map((m) => m.id));
     if (have.has('one-year')) have.delete('one-week');
+    this.three?.setKeepsakes?.([...have].filter((id) => KEEPSAKE[id]));
     $('#keepsakes').innerHTML = [...have]
       .filter((id) => KEEPSAKE[id])
       .map((id) => {
@@ -178,6 +212,49 @@ export class Room {
     const more = this.el.querySelector('.obj.more');
     if (more) more.onclick = () => this.app.skills.showShelf();
     for (const d of this.el.querySelectorAll('.obj.decor')) d.onclick = () => this.poke(d);
+    this.render3d(items);
+  }
+
+  // The same shelf in the 3D room: oldest first, as many as fit, the rest in a crate.
+  render3d(items = this.list()) {
+    if (!this.three?.setShelf) return;
+    const cap = innerWidth > innerHeight ? 9 : 7;
+    const shown = items.length > cap ? items.slice(0, cap - 1) : items;
+    this.three.setShelf(
+      shown.map((s) => {
+        const ready = s.live || s.pending;
+        const drawn = ready && this.objects[s.id]?.svg ? sanitizeSvg(this.objects[s.id].svg, { prefix: `r3-${s.id}-` }).svg : null;
+        return { id: s.id, name: s.name, state: s.pending ? 'new' : ready ? 'live' : 'building', icon: s.icon || guessIcon(`${s.name} ${s.description || ''}`), svg: drawn || null };
+      }),
+      items.length - shown.length,
+    );
+  }
+
+  // A tap (or long press) on something in the 3D room.
+  onPick(hit, { long = false } = {}) {
+    if (!long) this.three?.poke?.(hit); // the thing itself wiggles (or the globe spins, the record turns)
+    const p = this.app.world?.stage.project(hit.point);
+    if (p) this.app.bear.lookAtPoint(p.x, p.y);
+    if (hit.type === 'skill') {
+      if (long) return this.app.skills.showInfo(hit.id);
+      this.app.bear.act('nod');
+      setTimeout(() => this.app.skills.tapCard(hit.id), 260);
+    } else if (hit.type === 'more') this.app.skills.showShelf();
+    else if (hit.type === 'wardrobe') this.showWardrobe();
+    else if (hit.type === 'decor' && hit.id === 'clock') {
+      this.app.bear.act('nod');
+      toast(`It’s ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`);
+    } else if (hit.type === 'decor') this.app.bear.act(Math.random() < 0.5 ? 'giggle' : 'nod');
+    else if (hit.type === 'furnishing') {
+      this.app.bear.act(Math.random() < 0.5 ? 'giggle' : 'nod');
+      if (long) this.decorUI.open('pieces');
+    }
+    else if (hit.type === 'keepsake') {
+      const k = KEEPSAKE[hit.id];
+      const at = this.milestones.find((m) => m.id === hit.id)?.at;
+      if (k) toast(at ? `${k.title}, ${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}` : k.title);
+      this.app.bear.setMood('love', 3000);
+    }
   }
 
   cell(c) {

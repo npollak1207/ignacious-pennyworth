@@ -1,0 +1,618 @@
+// Redecorating his room: the walls, the floor, the curtains, the rug and up to two pieces of furniture.
+//
+// Walls, floor and curtains cross-fade. Their materials carry two looks at once (A and B: colours, a baked
+// texture each, a mix uniform), so a change only swaps textures and moves numbers and no shader is ever
+// recompiled. The rug and the furniture are whole objects: they dissolve in and out (room/fade.js), using
+// materials whose programs the room already has. Surfaces are baked the first time each is chosen and given
+// back to the GPU a while after nothing uses them.
+import { THREE } from './util.js';
+import { LOOKS, DEFAULT_LOOK } from './looks.js';
+import { bakeDecor } from './bakedecor.js';
+import { Fader } from './fade.js';
+import { patchAO } from './shade.js';
+import { L } from './arch.js';
+import { glowCard, GUST } from './decor.js';
+import { buildPiece, buildRug, PIECE_IDS, pieceTexture } from './pieces.js';
+
+const _c = new THREE.Color();
+const smooth = (v) => v * v * (3 - 2 * v);
+const lin = (hex) => new THREE.Color(hex); // sRGB hex -> linear
+
+// ---------------------------------------------------------------------------------------------- the shaders
+const WALL_GLSL = /* glsl */ `
+uniform vec4 uWallA, uWallB;  // paint colour (linear), how much paint covers the limewash
+uniform vec4 uPapA, uPapB;    // paper: amount, repeats per metre (x, y)
+uniform sampler2D tPapA, tPapB;
+uniform float uWallMix;
+vec3 wallLook(vec3 base, vec4 paint, vec4 pap, sampler2D tp, vec3 w){
+  float lum = dot(base, vec3(.3, .59, .11));
+  vec3 c = mix(base, paint.rgb * mix(1., lum / .7, .55), paint.a);
+  // paper only on the wall itself (not the reveals or the side walls)
+  float onWall = 1. - step(.003, abs(w.z - ${L.WZ.toFixed(3)}));
+  vec3 pc = texture2D(tp, w.xy * pap.yz).rgb * mix(1., lum / .7, .25);
+  return mix(c, pc, pap.x * onWall);
+}`;
+
+const FLOOR_GLSL = /* glsl */ `
+uniform sampler2D tFlA, tFnA, tFrA;
+uniform float uFlMix;
+uniform vec2 uFlMode;   // 0 = boards (the plane's own uvs), 1 = parquet (world xz, turned 45 degrees)
+uniform vec2 uFlNs;     // normal strength for A and B
+vec2 flUv(float mode, vec2 uv, vec3 w){
+  if (mode < .5) return uv;
+  vec2 p = w.xz / .48;
+  return vec2(p.x - p.y, p.x + p.y) * .70710678;
+}`;
+
+const CURTAIN_GLSL = /* glsl */ `
+uniform vec4 uCurA, uCurB;    // tint (linear), pattern amount
+uniform vec4 uCurXA, uCurXB;  // pattern repeats (u, v), glow through, velvet sheen
+uniform sampler2D tCurA, tCurB;
+uniform float uCurMix;`;
+
+// The two-look machinery for one surface: which slot is showing, and the cross-fade between them.
+class Pair {
+  constructor(dur) {
+    this.mix = 0; // 0 = A, 1 = B
+    this.to = 0;
+    this.ids = ['', ''];
+    this.dur = dur;
+  }
+  // the slot a new look should go into (the one not showing), or -1 if it is already there
+  slotFor(id) {
+    const showing = this.to;
+    if (this.ids[showing] === id) return -1;
+    if (this.ids[1 - showing] === id) {
+      this.to = 1 - showing;
+      return -2; // already loaded in the other slot: just fade back
+    }
+    // mid-fade: settle on whichever is nearer and fade from there
+    return 1 - showing;
+  }
+  step(dt) {
+    if (this.mix === this.to) return false;
+    const s = dt / this.dur;
+    this.mix = this.to > this.mix ? Math.min(this.to, this.mix + s) : Math.max(this.to, this.mix - s);
+    return true;
+  }
+  get m() {
+    return smooth(this.mix);
+  }
+}
+
+export class Decorator {
+  constructor(room) {
+    this.room = room;
+    this.M = room.M;
+    this.group = new THREE.Group();
+    this.group.name = 'decor';
+    this.cur = { ...DEFAULT_LOOK, pieces: [] };
+    this.baked = {}; // surface kind -> { map, normalMap?, roughnessMap?, owned: [textures], last }
+    this.time = 0;
+    this.wall = new Pair(1.4);
+    this.floor = new Pair(1.6);
+    this.curt = new Pair(1.2);
+    this.rugs = {};
+    this.pieces = {};
+    this.rugList = [];
+    this.pieceList = [];
+    this.slots = { a: null, b: null };
+    this.mode = '';
+    this.installWall();
+    this.installFloor();
+    this.installCurtains();
+    // the braided rug is part of the room
+    this.rugs.braided = { group: room.arch.rug, fader: null };
+    this.rugList.push(this.rugs.braided);
+    // steady colours the joinery eases toward
+    this.panelTo = this.M.paint.color.clone();
+    this.frameTo = this.M.paintWin.color.clone();
+    this.wallLook('sage', 0);
+    this.wall.ids[0] = 'sage';
+    this.floor.ids[0] = 'oak';
+    this.curtLook('linen', 0);
+    this.curt.ids[0] = 'linen';
+  }
+
+  // ---------------------------------------------------------------------------------------- patches
+  installWall() {
+    const m = this.M.plaster;
+    const U = (this.wallU = {
+      uWallA: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uWallB: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uPapA: { value: new THREE.Vector4(0, 1, 1, 0) },
+      uPapB: { value: new THREE.Vector4(0, 1, 1, 0) },
+      tPapA: { value: null },
+      tPapB: { value: null },
+      uWallMix: { value: 0 },
+    });
+    this.baseRelief = m.normalScale.x;
+    patch(m, 'wall', (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${WALL_GLSL}`).replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 wbase = diffuseColor.rgb;
+          diffuseColor.rgb = mix(wallLook(wbase, uWallA, uPapA, tPapA, vRoomW), wallLook(wbase, uWallB, uPapB, tPapB, vRoomW), uWallMix);
+        }`,
+      );
+    });
+  }
+
+  installFloor() {
+    const m = this.M.floor;
+    const T = this.room.tex.floor;
+    const U = (this.floorU = {
+      tFlA: { value: T.map },
+      tFnA: { value: T.normalMap },
+      tFrA: { value: T.roughnessMap },
+      uFlMix: { value: 0 },
+      uFlMode: { value: new THREE.Vector2(0, 0) },
+      uFlNs: { value: new THREE.Vector2(1, 1) },
+    });
+    patch(m, 'floor', (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\n${FLOOR_GLSL}`)
+        .replace(
+          '#include <map_fragment>',
+          `vec2 flA = flUv(uFlMode.x, vMapUv, vRoomW);
+          vec2 flB = flUv(uFlMode.y, vMapUv, vRoomW);
+          diffuseColor *= mix(texture2D(tFlA, flA), texture2D(map, flB), uFlMix);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor = roughness * mix(texture2D(tFrA, flA).g, texture2D(roughnessMap, flB).g, uFlMix);`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `{
+            vec3 nA = texture2D(tFnA, flA).xyz * 2. - 1.;
+            vec3 nB = texture2D(normalMap, flB).xyz * 2. - 1.;
+            nA.xy *= normalScale * uFlNs.x;
+            nB.xy *= normalScale * uFlNs.y;
+            vec3 tP = normalize((viewMatrix * vec4(.70710678, 0., -.70710678, 0.)).xyz);
+            vec3 bP = normalize((viewMatrix * vec4(.70710678, 0., .70710678, 0.)).xyz);
+            vec3 wA = uFlMode.x < .5 ? tbn * nA : tP * nA.x + bP * nA.y + normal * nA.z;
+            vec3 wB = uFlMode.y < .5 ? tbn * nB : tP * nB.x + bP * nB.y + normal * nB.z;
+            normal = normalize(mix(normalize(wA), normalize(wB), uFlMix));
+          }`,
+        );
+    });
+  }
+
+  installCurtains() {
+    const m = this.M.linen;
+    const U = (this.curU = {
+      uCurA: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uCurB: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uCurXA: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uCurXB: { value: new THREE.Vector4(1, 1, 1, 0) },
+      tCurA: { value: null },
+      tCurB: { value: null },
+      uCurMix: { value: 0 },
+    });
+    // the material's own colour becomes white: the tint carries it
+    this.linenCol = m.color.clone();
+    m.color.setRGB(1, 1, 1);
+    patch(m, 'curtains', (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\n${CURTAIN_GLSL}`)
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec3 cuLin = diffuseColor.rgb;
+          vec3 cuA = uCurA.rgb * mix(vec3(1.), texture2D(tCurA, vMapUv * uCurXA.xy).rgb, uCurA.a);
+          vec3 cuB = uCurB.rgb * mix(vec3(1.), texture2D(tCurB, vMapUv * uCurXB.xy).rgb, uCurB.a);
+          vec3 cuCol = mix(cuA, cuB, uCurMix);
+          vec4 cuX = mix(uCurXA, uCurXB, uCurMix);
+          diffuseColor.rgb = cuLin * cuCol;`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          totalEmissiveRadiance *= cuCol * cuX.z;`,
+        )
+        .replace(
+          '#include <aomap_fragment>',
+          `#include <aomap_fragment>
+          {
+            // velvet: the pile darkens where it faces you and catches the light at the folds
+            float cuRim = 1. - abs(dot(normal, normalize(vViewPosition)));
+            reflectedLight.directDiffuse *= mix(1., .55 + 1.6 * cuRim * cuRim, cuX.w);
+            reflectedLight.indirectDiffuse *= mix(1., .7 + 1.2 * cuRim * cuRim, cuX.w);
+          }`,
+        );
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------- surfaces
+  surface(kind) {
+    let b = this.baked[kind];
+    if (!b) {
+      const t = bakeDecor(this.room.baker, kind);
+      b = this.baked[kind] = { ...t, owned: [t.map, t.normalMap, t.roughnessMap].filter(Boolean) };
+      if (kind === 'painted') b.normalMap = this.room.tex.floor.normalMap; // the same boards, under paint
+    }
+    b.last = this.time;
+    return b;
+  }
+
+  wallLook(id, slot) {
+    const look = LOOKS.wall[id];
+    const U = this.wallU;
+    const paint = slot ? U.uWallB.value : U.uWallA.value;
+    const pap = slot ? U.uPapB.value : U.uPapA.value;
+    if (look.plaster == null) paint.set(1, 1, 1, 0);
+    else {
+      _c.setHex(look.plaster);
+      paint.set(_c.r, _c.g, _c.b, 1);
+    }
+    if (look.paper) {
+      const s = this.surface(look.paper);
+      const rep = look.paper === 'willow' ? 1 / 0.27 : 1 / 0.3;
+      pap.set(1, rep, rep, 0);
+      (slot ? U.tPapB : U.tPapA).value = s.map;
+    } else {
+      pap.set(0, 1, 1, 0);
+      (slot ? U.tPapB : U.tPapA).value = null;
+    }
+  }
+
+  floorLook(id, slot) {
+    const look = LOOKS.floor[id];
+    const U = this.floorU;
+    const m = this.M.floor;
+    const s = look.tex === 'oak' ? this.room.tex.floor : this.surface(look.tex);
+    const ns = look.tex === 'painted' ? 0.55 : look.tex === 'parquet' ? 0.8 : 1;
+    const mode = look.tex === 'parquet' ? 1 : 0;
+    if (slot) {
+      m.map = s.map;
+      m.normalMap = s.normalMap;
+      m.roughnessMap = s.roughnessMap;
+      U.uFlMode.value.y = mode;
+      U.uFlNs.value.y = ns;
+    } else {
+      U.tFlA.value = s.map;
+      U.tFnA.value = s.normalMap;
+      U.tFrA.value = s.roughnessMap;
+      U.uFlMode.value.x = mode;
+      U.uFlNs.value.x = ns;
+    }
+  }
+
+  curtLook(id, slot) {
+    const look = LOOKS.curtains[id];
+    const U = this.curU;
+    const c = slot ? U.uCurB.value : U.uCurA.value;
+    const x = slot ? U.uCurXB.value : U.uCurXA.value;
+    _c.copy(this.linenCol);
+    if (look.tint !== 0xffffff) _c.setHex(look.tint);
+    const pat = look.pattern ? this.surface(look.pattern) : null;
+    c.set(_c.r, _c.g, _c.b, pat ? 1 : 0);
+    (slot ? U.tCurB : U.tCurA).value = pat ? pat.map : null;
+    // curtain uvs count 8 cm squares: ticking repeats every 8 cm, the chintz every 24
+    const rep = look.pattern === 'chintz' ? 1 / 3 : 1;
+    x.set(rep, rep, look.glow, look.sheen);
+  }
+
+  // ---------------------------------------------------------------------------------------- the API
+  set(d = {}, { instant = false } = {}) {
+    const want = {
+      wall: LOOKS.wall[d.wall] ? d.wall : this.cur.wall,
+      floor: LOOKS.floor[d.floor] ? d.floor : this.cur.floor,
+      rug: LOOKS.rug[d.rug] ? d.rug : this.cur.rug,
+      curtains: LOOKS.curtains[d.curtains] ? d.curtains : this.cur.curtains,
+      pieces: Array.isArray(d.pieces) ? [...new Set(d.pieces.filter((p) => PIECE_IDS.includes(p)))].slice(0, 2) : this.cur.pieces,
+    };
+    this.swap(this.wall, want.wall, (id, slot) => this.wallLook(id, slot), instant);
+    this.swap(this.floor, want.floor, (id, slot) => this.floorLook(id, slot), instant);
+    this.swap(this.curt, want.curtains, (id, slot) => this.curtLook(id, slot), instant);
+    const wl = LOOKS.wall[want.wall];
+    this.panelTo.setHex(wl.panel);
+    this.frameTo.setHex(wl.frame);
+    this.reliefTo = wl.relief;
+    this.roughTo = wl.rough;
+    if (instant) {
+      this.M.paint.color.copy(this.panelTo);
+      this.M.paintWin.color.copy(this.frameTo);
+    }
+    this.setRug(want.rug, instant);
+    this.setPieces(want.pieces, instant);
+    this.cur = want;
+    this.apply(0);
+  }
+
+  swap(pair, id, load, instant) {
+    const r = pair.slotFor(id);
+    if (r === -1) return;
+    if (r >= 0) {
+      // if the slot we are about to fill is still partly showing, jump to the end of the fade first
+      if (Math.abs(pair.mix - pair.to) > 1e-3) pair.mix = pair.to;
+      load(id, r);
+      pair.ids[r] = id;
+      pair.to = r;
+    }
+    if (instant) pair.mix = pair.to;
+  }
+
+  setRug(id, instant) {
+    const look = LOOKS.rug[id];
+    if (look.shape && !this.rugs[id]) {
+      const s = this.surface(id === 'sheepskin' ? 'sheepskin' : id);
+      const mat = new THREE.MeshStandardMaterial({
+        map: s.map,
+        normalMap: s.normalMap,
+        normalScale: new THREE.Vector2(id === 'sheepskin' ? 1.3 : 1, id === 'sheepskin' ? 1.3 : 1),
+        roughness: id === 'sheepskin' ? 1 : 0.96,
+        envMapIntensity: 0.6,
+      });
+      patchAO(mat); // the same program as the braided rug's
+      const group = buildRug(id, look, mat);
+      group.visible = false;
+      this.group.add(group);
+      this.rugs[id] = { group, fader: null, mat, kind: id };
+      this.rugList.push(this.rugs[id]);
+    }
+    for (const [rid, r] of Object.entries(this.rugs)) {
+      r.fader ||= new Fader(r.group, { stage: this.room.stage, dur: 1 });
+      r.fader.show(rid === id, { instant });
+    }
+  }
+
+  // the materials pieces are made of: all of them share programs the room has already compiled
+  get kit() {
+    if (this._kit) return this._kit;
+    const M = this.M;
+    const T = this.room.tex;
+    const fabrics = new Map();
+    const shade = new THREE.MeshStandardMaterial({ map: T.linen.map, normalMap: T.linen.normalMap, normalScale: new THREE.Vector2(0.4, 0.4), color: 0xe9dcc4, roughness: 0.92, side: THREE.DoubleSide, emissive: 0xff9f4a, emissiveMap: T.linen.map, emissiveIntensity: 0 });
+    const fern = new THREE.MeshStandardMaterial({ color: 0x55803f, roughness: 0.55, side: THREE.DoubleSide });
+    fern.userData.uT = { value: 0 };
+    fern.userData.uGust = GUST;
+    fern.onBeforeCompile = (sh) => {
+      sh.uniforms.uT = fern.userData.uT;
+      sh.uniforms.uGust = fern.userData.uGust;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;\nuniform float uGust;').replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float fr = length(position.xz);
+        float fa = (sin(uT * 1.2 + position.x * 9.) * .5 + sin(uT * 2.3 + position.z * 11.) * .5) * (1. + 2.5 * uGust);
+        transformed.y += fa * .012 * fr * fr * 20.;
+        transformed.x += fa * .006 * fr * fr * 20. + uGust * .02 * fr * fr * 20.;`,
+      );
+    };
+    fern.customProgramCacheKey = () => 'room-fern';
+    this._kit = {
+      wood: M.oak,
+      dark: M.oakDark,
+      brass: M.brass,
+      clay: M.clay,
+      straw: M.straw,
+      shade,
+      fern,
+      black: new THREE.MeshStandardMaterial({ color: 0x141211, roughness: 0.28 }),
+      globe: new THREE.MeshStandardMaterial({ map: pieceTexture('globe'), roughness: 0.42 }),
+      spines: new THREE.MeshStandardMaterial({ map: pieceTexture('spines'), roughness: 0.75 }),
+      fabric: (hex) => {
+        if (!fabrics.has(hex)) fabrics.set(hex, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.86, map: T.linen.map, normalMap: T.linen.normalMap, normalScale: new THREE.Vector2(0.6, 0.6) }));
+        return fabrics.get(hex);
+      },
+      glow: (color, size) => glowCard(color, size, 0),
+    };
+    return this._kit;
+  }
+
+  setPieces(ids, instant) {
+    // pieces already in the room keep their place; new ones take the free spot (right first)
+    const keep = new Set(ids);
+    for (const s of ['a', 'b']) if (this.slots[s] && !keep.has(this.slots[s])) this.slots[s] = null;
+    for (const id of ids) {
+      if (this.slots.a === id || this.slots.b === id) continue;
+      const s = !this.slots.a ? 'a' : 'b';
+      this.slots[s] = id;
+      if (!this.pieces[id]) {
+        const g = buildPiece(id, this.kit);
+        g.visible = false;
+        this.group.add(g);
+        this.pieces[id] = { group: g, fader: null, wig: 0, wigV: 0, spin: 0 };
+        this.pieceList.push(this.pieces[id]);
+        this.pieces[id].fader = new Fader(g, { stage: this.room.stage, dur: 1.1 });
+      }
+      this.pieces[id].slot = s;
+      this.placePiece(id);
+    }
+    for (const [id, p] of Object.entries(this.pieces)) p.fader.show(keep.has(id), { instant });
+    this.room.props.setBusy?.({ a: !!this.slots.a, b: !!this.slots.b });
+  }
+
+  // where the two spots are: either side of him against the wall, closer in on a phone
+  placePiece(id) {
+    const p = this.pieces[id];
+    if (!p?.slot) return;
+    const look = LOOKS.pieces[id];
+    const tall = this.mode !== 'wide';
+    const a = p.slot === 'a';
+    const flat = id === 'bookcase';
+    const x = (a ? 1 : -1) * (tall ? 0.31 : 0.58);
+    const ry = flat ? 0 : a ? -0.3 : 0.3;
+    const reach = (look.d / 2) * Math.cos(ry) + (look.w / 2) * Math.abs(Math.sin(ry));
+    p.group.position.set(x, 0, L.WZ + 0.03 + reach);
+    p.group.rotation.y = ry;
+  }
+
+  // ---------------------------------------------------------------------------------------- per frame
+  update(dt, t) {
+    this.time = t;
+    const st = this.room.stage;
+    const mode = st && st.camera.aspect >= 0.85 ? 'wide' : 'tall';
+    if (mode !== this.mode) {
+      this.mode = mode;
+      for (const id of Object.keys(this.pieces)) this.placePiece(id);
+    }
+    let moving = this.wall.step(dt);
+    moving = this.floor.step(dt) || moving;
+    moving = this.curt.step(dt) || moving;
+    this.apply(dt);
+    // (plain arrays, kept up to date when things are added, so the frame loop allocates nothing)
+    for (const r of this.rugList) r.fader?.update(dt);
+    const K = this._kit;
+    for (const p of this.pieceList) {
+      p.fader.update(dt);
+      if (!p.group.visible) continue;
+      if (p.wig !== 0 || p.wigV !== 0) {
+        p.wigV += (-p.wig * 90 - p.wigV * 6) * dt;
+        p.wig += p.wigV * dt;
+        if (Math.abs(p.wig) < 1e-4 && Math.abs(p.wigV) < 1e-3) p.wig = p.wigV = 0;
+        p.group.rotation.z = p.wig * 0.25;
+      }
+      const u = p.group.userData;
+      if (u.spin && p.spin > 0) {
+        u.spin.rotation.y += p.spin * dt;
+        p.spin = Math.max(0, p.spin - dt * 1.2);
+      }
+      if (u.record && p.spin > 0) {
+        u.record.rotation.y += 3.5 * dt * Math.min(1, p.spin);
+        p.spin = Math.max(0, p.spin - dt * 0.12);
+      }
+    }
+    if (K) {
+      K.fern.userData.uT.value = t;
+      // the table lamp comes on with the room's lamp
+      const tl = this.pieces['side-table'];
+      if (tl?.group.visible) {
+        const on = this.room.lampAmount() * (this.room.life?.lampWarm ?? 1);
+        K.shade.emissiveIntensity = on * 0.8;
+        tl.group.userData.lampGlow.material.opacity = on * 0.45;
+      }
+    }
+    // baked surfaces nobody has used for a while go back to the GPU
+    if (!moving && t - (this.pruneT || 0) > 5) {
+      this.pruneT = t;
+      this.prune();
+    }
+    return moving;
+  }
+
+  apply(dt) {
+    const M = this.M;
+    const w = this.wall.m;
+    this.wallU.uWallMix.value = w;
+    this.floorU.uFlMix.value = this.floor.m;
+    this.curU.uCurMix.value = this.curt.m;
+    // the plaster's relief and sheen, and the joinery's paint
+    const relief = this.reliefTo ?? 1;
+    const k = dt > 0 ? 1 - Math.exp(-dt * 2.2) : 1;
+    const ns = M.plaster.normalScale;
+    const nt = this.baseRelief * relief;
+    ns.x = ns.y = ns.x + (nt - ns.x) * k;
+    M.plaster.roughness += ((this.roughTo ?? 0.94) - M.plaster.roughness) * k;
+    if (dt > 0) {
+      M.paint.color.lerp(this.panelTo, k);
+      M.paintWin.color.lerp(this.frameTo, k);
+    }
+    const cl = LOOKS.curtains[this.cur.curtains];
+    M.linen.roughness += (cl.rough - M.linen.roughness) * k;
+  }
+
+  poke(pick) {
+    if (pick?.type !== 'furnishing') return false;
+    const p = this.pieces[pick.id];
+    if (!p) return false;
+    p.wig = 0;
+    p.wigV = 1.2;
+    if (p.group.userData.spin) p.spin = 4;
+    if (p.group.userData.record) p.spin = 1.5;
+    return true;
+  }
+
+  // where a cup of tea can stand (world space), or null
+  teaSpot(v) {
+    const p = this.pieces['side-table'];
+    if (!p?.fader.shown) return null;
+    return p.group.localToWorld(v.copy(p.group.userData.tea));
+  }
+
+  prune() {
+    const used = new Set();
+    const keepTex = (t) => t && used.add(t);
+    const U = this.wallU;
+    keepTex(U.tPapA.value);
+    keepTex(U.tPapB.value);
+    for (const k of ['tFlA', 'tFnA', 'tFrA']) keepTex(this.floorU[k].value);
+    keepTex(this.M.floor.map);
+    keepTex(this.M.floor.normalMap);
+    keepTex(this.M.floor.roughnessMap);
+    keepTex(this.curU.tCurA.value);
+    keepTex(this.curU.tCurB.value);
+    for (const r of Object.values(this.rugs)) if (r.mat && (r.group.visible || r.fader?.shown)) (keepTex(r.mat.map), keepTex(r.mat.normalMap));
+    for (const [kind, b] of Object.entries(this.baked)) {
+      if (this.time - b.last < 20) continue;
+      if (b.owned.some((t) => used.has(t))) continue;
+      for (const t of b.owned) this.room.baker.release(t);
+      delete this.baked[kind];
+      // a rug whose surface is gone is rebuilt next time
+      const r = this.rugs[kind];
+      if (r?.mat) {
+        r.fader?.dispose();
+        this.group.remove(r.group);
+        r.group.traverse((o) => o.geometry?.dispose());
+        r.mat.dispose();
+        delete this.rugs[kind];
+        this.rugList = Object.values(this.rugs);
+      }
+    }
+  }
+
+  // after a lost GPU context: bake the surfaces in use again and put them back where they were
+  rebake() {
+    const old = this.baked;
+    this.baked = {};
+    const swapTex = (a, b) => {
+      for (const u of [this.wallU.tPapA, this.wallU.tPapB, this.floorU.tFlA, this.floorU.tFnA, this.floorU.tFrA, this.curU.tCurA, this.curU.tCurB]) if (u.value === a) u.value = b;
+      for (const m of [this.M.floor, ...Object.values(this.rugs).map((r) => r.mat).filter(Boolean)]) for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k] === a) m[k] = b;
+    };
+    for (const [kind, b] of Object.entries(old)) {
+      const n = this.surface(kind);
+      for (const k of ['map', 'normalMap', 'roughnessMap']) if (b[k] && n[k]) swapTex(b[k], n[k]);
+    }
+  }
+
+  // the oak boards' textures were baked again by the room: point the floor's A slot at the new ones
+  swapRoomTex(a, b) {
+    for (const u of [this.floorU.tFlA, this.floorU.tFnA, this.floorU.tFrA]) if (u.value === a) u.value = b;
+    for (const s of Object.values(this.baked)) for (const k of ['normalMap']) if (s[k] === a) s[k] = b;
+  }
+
+  dispose() {
+    for (const r of Object.values(this.rugs)) {
+      r.fader?.dispose();
+      r.mat?.dispose();
+    }
+    for (const p of Object.values(this.pieces)) p.fader.dispose();
+    if (this._kit) for (const m of [this._kit.shade, this._kit.fern, this._kit.black, this._kit.globe, this._kit.spines]) m.dispose();
+  }
+
+  get state() {
+    return { ...this.cur, pieces: [...this.cur.pieces] };
+  }
+
+  // every look the sheet can show (for the lab)
+  static get looks() {
+    return LOOKS;
+  }
+}
+
+// Chains a patch onto a material's own (and keeps the program cache key honest).
+function patch(mat, key, fn) {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    fn(sh, r);
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|${key}`;
+  mat.needsUpdate = true;
+}

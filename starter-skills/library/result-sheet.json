@@ -1,0 +1,53 @@
+{
+  "name": "result-sheet",
+  "title": "Result Sheet",
+  "description": "A bottom sheet for the end of a game, quiz or session: a title, a short line, a few stats and one or two buttons, resolving to the button she taps.",
+  "tags": [
+    "game",
+    "summary",
+    "dialog"
+  ],
+  "api": "await bear.lib.resultSheet({ title, text = '', icon = 'trophy', stats = [{ label, value }], primary = 'Play again', secondary = 'Done', celebrate = false }) -> 'primary' | 'secondary'\n- Opens a modal bottom sheet (div.bl-result-sheet[role=dialog]) over the app with the stats in a row of tiles; button.bl-result-sheet-primary and button.bl-result-sheet-secondary close it and resolve the promise.\n- celebrate:true throws confetti and asks the bear to celebrate. Escape or a tap on the backdrop resolves 'secondary'. Pass secondary: '' for a single button.",
+  "css": ".bl-result-sheet-back{position:fixed;inset:0;z-index:50;background:rgba(36,29,24,.32);display:flex;align-items:flex-end;justify-content:center;animation:bl-result-sheet-fade .2s ease}\n.bl-result-sheet{width:min(100%,520px);background:var(--bk-paper,#fbf8f3);border-radius:22px 22px 0 0;padding:22px 20px calc(18px + var(--bk-safe-b,0px));box-shadow:var(--bk-shadow-2,0 20px 50px rgba(36,29,24,.15));display:flex;flex-direction:column;gap:12px;text-align:center;animation:bl-result-sheet-up .28s var(--bk-ease,ease)}\n.bl-result-sheet-icon{width:54px;height:54px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:var(--bk-brass-soft,#f1e6d3);color:var(--bk-brass-ink,#7d5c2c)}\n.bl-result-sheet-icon svg{width:28px;height:28px}\n.bl-result-sheet h2{margin:0;font:600 24px var(--bk-serif,serif);color:var(--bk-ink,#241d18)}\n.bl-result-sheet p{margin:0;color:var(--bk-ink-2,#5b5047);font-size:15px;line-height:1.45}\n.bl-result-sheet-stats{display:flex;gap:8px;justify-content:center}\n.bl-result-sheet-stat{flex:1;max-width:130px;background:var(--bk-paper-2,#f4eee5);border-radius:14px;padding:10px 6px;display:flex;flex-direction:column;gap:2px}\n.bl-result-sheet-stat b{font:600 22px var(--bk-serif,serif);color:var(--bk-ink,#241d18)}\n.bl-result-sheet-stat span{font-size:12px;color:var(--bk-ink-3,#6f655b)}\n.bl-result-sheet-btns{display:flex;flex-direction:column;gap:8px;margin-top:4px}\n@keyframes bl-result-sheet-up{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}\n@keyframes bl-result-sheet-fade{from{opacity:0}to{opacity:1}}",
+  "js": "bear.lib.resultSheet = function (o) {\n  o = o || {};\n  var esc = bear.ui.esc;\n  return new Promise(function (resolve) {\n    var back = document.createElement('div');\n    back.className = 'bl-result-sheet-back';\n    var stats = (o.stats || []).slice(0, 4).map(function (s) { return '<div class=\"bl-result-sheet-stat\"><b>' + esc(String(s.value)) + '</b><span>' + esc(s.label || '') + '</span></div>'; }).join('');\n    var sec = o.secondary === undefined ? 'Done' : o.secondary;\n    back.innerHTML = '<div class=\"bl-result-sheet\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"bl-result-sheet-title\"><div class=\"bl-result-sheet-icon\">' + bear.ui.icon(o.icon || 'trophy', 28) + '</div><h2 id=\"bl-result-sheet-title\">' + esc(o.title || 'Well done') + '</h2>' + (o.text ? '<p>' + esc(o.text) + '</p>' : '') + (stats ? '<div class=\"bl-result-sheet-stats\">' + stats + '</div>' : '') +\n      '<div class=\"bl-result-sheet-btns\"><button type=\"button\" class=\"bk-btn primary block bl-result-sheet-primary\">' + esc(o.primary || 'Play again') + '</button>' + (sec ? '<button type=\"button\" class=\"bk-btn quiet block bl-result-sheet-secondary\">' + esc(sec) + '</button>' : '') + '</div></div>';\n    var prev = document.activeElement;\n    function done(v) { removeEventListener('keydown', key); back.remove(); if (prev && prev.focus) { try { prev.focus(); } catch (e) {} } resolve(v); }\n    function key(e) { if (e.key === 'Escape') done('secondary'); }\n    back.addEventListener('click', function (e) {\n      if (e.target === back) return done('secondary');\n      if (e.target.closest('.bl-result-sheet-primary')) return done('primary');\n      if (e.target.closest('.bl-result-sheet-secondary')) return done('secondary');\n    });\n    addEventListener('keydown', key);\n    document.body.appendChild(back);\n    back.querySelector('.bl-result-sheet-primary').focus();\n    if (o.celebrate) { try { bear.ui.confetti(); bear.celebrate(); bear.sound.play('win'); } catch (e) {} }\n  });\n};",
+  "tests": [
+    {
+      "name": "shows the result and resolves to the button tapped",
+      "html": "<button id=\"open\" class=\"bk-btn\">Finish</button><p id=\"out\"></p><script>document.getElementById('open').onclick = async function () { var r = await bear.lib.resultSheet({ title: 'You won!', text: 'Three in a row.', stats: [{ label: 'moves', value: 12 }, { label: 'best', value: 9 }], primary: 'Again', secondary: 'Back to the menu' }); document.getElementById('out').textContent = 'chose ' + r; };</script>",
+      "steps": [
+        {
+          "tap": "#open"
+        },
+        {
+          "expectVisible": ".bl-result-sheet"
+        },
+        {
+          "expectText": "You won!"
+        },
+        {
+          "expectText": "12"
+        },
+        {
+          "tap": ".bl-result-sheet-secondary"
+        },
+        {
+          "expectText": "chose secondary"
+        },
+        {
+          "expectHidden": ".bl-result-sheet"
+        },
+        {
+          "tap": "#open"
+        },
+        {
+          "tap": ".bl-result-sheet-primary"
+        },
+        {
+          "expectText": "chose primary"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

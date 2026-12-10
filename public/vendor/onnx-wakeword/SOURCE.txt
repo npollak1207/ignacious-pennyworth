@@ -1,0 +1,5 @@
+openWakeWord v0.5.1 release assets (github.com/dscripka/openWakeWord), Apache-2.0 code license:
+  melspectrogram.onnx   ONNX version of the torchaudio melspectrogram with openWakeWord's fixed parameters
+  embedding_model.onnx  openWakeWord's re-implementation of Google's speech_embedding model (TF Hub, Apache-2.0)
+None of openWakeWord's pre-trained wake word models (CC BY-NC-SA 4.0) are included or used.
+Re-create with: node scripts/vendor-senses.mjs

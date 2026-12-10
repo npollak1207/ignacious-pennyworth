@@ -1,0 +1,260 @@
+// The 3D stage: one WebGL canvas behind the interface that renders the room and the bear together.
+// It owns the renderer, camera, image-based lighting, post-processing, the frame loop, quality tiers and
+// picking. The bear (bear3d.js) and the room (room3d.js) are "items": { group, update(dt, now), setQuality? }.
+//
+// World units are metres. The floor is y = 0 and the bear sits at the origin facing +Z (toward the camera).
+import * as THREE from '../../vendor/three/three.module.js';
+import { RoomEnvironment } from '../../vendor/three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from '../../vendor/three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from '../../vendor/three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../../vendor/three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../../vendor/three/addons/postprocessing/OutputPass.js';
+
+export { THREE };
+
+export function webglOK() {
+  try {
+    const c = document.createElement('canvas');
+    return !!c.getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+// high: full resolution, bloom, soft shadows, full fur.  medium: 1.5x, no bloom, fewer fur shells.  low: 1x, no shadows.
+export const QUALITY = {
+  high: { dpr: 2, bloom: true, shadows: true, shadowSize: 2048 },
+  medium: { dpr: 1.5, bloom: false, shadows: true, shadowSize: 1024 },
+  low: { dpr: 1, bloom: false, shadows: false, shadowSize: 512 },
+};
+
+export class Stage {
+  constructor(canvas, { quality = 'auto', fovV = 34 } = {}) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap is gone in r187; lights soften with shadow.radius
+    this.renderer.setClearColor(0x000000, 0);
+
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(fovV, 1, 0.02, 60);
+    // Looking slightly down at the bear, from a little above his eye line: the toy's-eye view of the room.
+    this.viewDir = new THREE.Vector3(0, -0.16, -1).normalize();
+
+    // A soft studio rig for when there is no room around him (lab pages, wardrobe pictures, the corner bear).
+    this.studio = new THREE.Group();
+    this.studio.name = 'studio';
+    const hemi = new THREE.HemisphereLight(0xfff1e0, 0x5a4636, 0.9);
+    const key = new THREE.DirectionalLight(0xffe2c0, 2.4);
+    key.position.set(-1.2, 2.2, 1.8);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = key.shadow.camera.bottom = -0.6;
+    key.shadow.camera.right = key.shadow.camera.top = 0.6;
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 6;
+    key.shadow.radius = 6;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.01;
+    const rim = new THREE.DirectionalLight(0xcfe0ff, 1.6);
+    rim.position.set(1.4, 1.6, -1.6);
+    const fill = new THREE.DirectionalLight(0xffd6b0, 0.5);
+    fill.position.set(1.6, 0.6, 1.2);
+    this.studio.add(hemi, key, key.target, rim, fill);
+    this.scene.add(this.studio);
+
+    this.items = [];
+    this.roomVisible = true;
+    this.frameSpec = { rect: null, center: new THREE.Vector3(0, 0.23, 0), height: 0.5 };
+    this.raycaster = new THREE.Raycaster();
+    this.clock = { last: performance.now(), t0: performance.now() };
+    this.fpsWin = [];
+    this.auto = quality === 'auto';
+    this.setQuality(this.auto ? (matchMedia('(pointer: coarse)').matches ? 'medium' : 'high') : quality, true);
+    this.running = false;
+    this.loop = this.loop.bind(this);
+    this.onResize = () => this.resize();
+    addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', () => (document.hidden ? this.stop() : this.start()));
+    this.resize();
+  }
+
+  setQuality(q, initial = false) {
+    if (!QUALITY[q] || (q === this.quality && !initial)) return;
+    this.quality = q;
+    const Q = QUALITY[q];
+    this.renderer.shadowMap.enabled = Q.shadows;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.dpr));
+    this.buildComposer();
+    for (const it of this.items) it.setQuality?.(q);
+    this.scene.traverse((o) => {
+      if (o.material) o.material.needsUpdate = true;
+    });
+    this.resize();
+  }
+
+  buildComposer() {
+    this.composer?.dispose?.();
+    this.composer = null;
+    if (!QUALITY[this.quality].bloom) return;
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, size.x / 2), Math.max(1, size.y / 2)), 0.22, 0.4, 1.6);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+  }
+
+  // item: { group: THREE.Object3D, update(dt, nowMs, stage), setQuality?(q), attach?(stage), kind?: 'room'|'bear' }
+  add(item) {
+    this.items.push(item);
+    if (item.group) this.scene.add(item.group);
+    item.attach?.(this);
+    item.setQuality?.(this.quality);
+    if (item.kind === 'room') this.setRoomVisible(this.roomVisible);
+    return item;
+  }
+
+  remove(item) {
+    this.items = this.items.filter((x) => x !== item);
+    if (item.group) this.scene.remove(item.group);
+  }
+
+  // With the room showing, its own lights take over from the studio rig.
+  setRoomVisible(on) {
+    this.roomVisible = on;
+    const room = this.items.find((i) => i.kind === 'room');
+    if (room?.group) room.group.visible = on;
+    this.studio.visible = !on || !room;
+  }
+
+  // Place the bear on screen: `rect` is a client-pixel box (e.g. #bearBox's bounding rect) that his body
+  // (center/height in world units) should fill. The camera keeps its angle; distance sets the size and a
+  // view offset slides him into place, so the room around him stays in true perspective.
+  frame({ rect, center, height } = {}) {
+    if (rect) this.frameSpec.rect = rect;
+    if (center) this.frameSpec.center.copy(center);
+    if (height) this.frameSpec.height = height;
+    this.applyFrame();
+  }
+
+  applyFrame() {
+    const W = this.size?.x || innerWidth;
+    const H = this.size?.y || innerHeight;
+    const r = this.frameSpec.rect || { left: W * 0.1, top: H * 0.3, width: W * 0.8, height: H * 0.45 };
+    const cam = this.camera;
+    cam.aspect = W / H;
+    const k = Math.max(0.05, r.height / H);
+    const D = this.frameSpec.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * k);
+    cam.position.copy(this.frameSpec.center).addScaledVector(this.viewDir, -D);
+    cam.lookAt(this.frameSpec.center);
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    cam.setViewOffset(W, H, W / 2 - cx, H / 2 - cy, W, H);
+    cam.updateProjectionMatrix();
+  }
+
+  resize() {
+    const r = this.canvas.getBoundingClientRect();
+    const W = Math.max(1, Math.round(r.width || innerWidth));
+    const H = Math.max(1, Math.round(r.height || innerHeight));
+    this.size = new THREE.Vector2(W, H);
+    this.renderer.setSize(W, H, false);
+    this.composer?.setSize(W, H);
+    this.bloom?.resolution.set(W / 2, H / 2);
+    this.applyFrame();
+  }
+
+  // World point -> client pixels.
+  project(v) {
+    const p = v.clone().project(this.camera);
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height, behind: p.z > 1 };
+  }
+
+  // Client pixels -> the nearest object carrying userData.pick (walks up the parents). Returns its pick data.
+  // Only pickable things are ray-tested (never the fur, which would be slow), nearest hit wins.
+  pick(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const roots = [];
+    this.scene.traverseVisible((o) => {
+      if (o.userData?.pick) roots.push(o);
+    });
+    const hits = this.raycaster.intersectObjects(roots, true);
+    for (const h of hits) {
+      if (!isVisible(h.object)) continue;
+      let o = h.object;
+      while (o && !o.userData?.pick) o = o.parent;
+      if (o) return { ...o.userData.pick, object: o, point: h.point };
+    }
+    return null;
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.clock.last = performance.now();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+  }
+
+  loop(now) {
+    if (!this.running) return;
+    this.raf = requestAnimationFrame(this.loop);
+    this.step(now);
+  }
+
+  // One frame: advance every item, then draw. Also callable directly (e.g. for still screenshots).
+  step(now = performance.now()) {
+    const dt = Math.min(1 / 20, Math.max(0.001, (now - this.clock.last) / 1000));
+    this.clock.last = now;
+    for (const it of this.items) it.update?.(dt, now, this);
+    this.render();
+    this.adapt(now - (this._prev || now));
+    this._prev = now;
+  }
+
+  render() {
+    if (this.composer && this.roomVisible) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  // Steps down a quality tier when frames run long for a couple of seconds (never steps back up by itself).
+  adapt(ms) {
+    if (!this.auto || !ms || ms > 250) return;
+    this.fpsWin.push(ms);
+    if (this.fpsWin.length < 120) return;
+    const avg = this.fpsWin.reduce((a, b) => a + b, 0) / this.fpsWin.length;
+    this.fpsWin = [];
+    if (avg > 24 && this.quality === 'high') this.setQuality('medium');
+    else if (avg > 28 && this.quality === 'medium') this.setQuality('low');
+  }
+
+  dispose() {
+    this.stop();
+    removeEventListener('resize', this.onResize);
+    for (const it of this.items) it.dispose?.();
+    this.composer?.dispose?.();
+    this.renderer.dispose();
+  }
+}
+
+function isVisible(o) {
+  for (let x = o; x; x = x.parent) if (!x.visible) return false;
+  return true;
+}

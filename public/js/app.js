@@ -11,6 +11,10 @@ import { Room } from './room.js';
 import { Notices } from './notices.js';
 import { hydrateIcons } from './icons.js';
 import { Wake } from './wake.js';
+import { createSenses } from './senses/senses.js';
+import { setupLock } from './passkeys-ui.js';
+import { openShared } from './share-ui.js';
+import { setupWarmVoice } from './voice-warm.js';
 
 const app = {
   state: null,
@@ -151,13 +155,19 @@ async function startVoice() {
   try {
     await app.audio.ensure();
   } catch {}
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
+  // A session opened ahead of time (voice-warm.js) is taken over if there is one: it is usually ready already.
+  const warm = app.takeWarmVoice?.();
+  const ws = warm?.ws || new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
   ws.binaryType = 'arraybuffer';
   app.ws = ws;
   ws.onmessage = (e) => (typeof e.data === 'string' ? onLive(JSON.parse(e.data)) : onLiveAudio(e.data));
   ws.onclose = () => endVoice(true);
   ws.onerror = () => toast('Could not connect to the voice service');
+  for (const e of warm?.msgs || []) ws.onmessage(e);
   ws.onopen = async () => {
+    const seen = app.senses?.summary?.() || '';
+    if (warm) ws.send(JSON.stringify({ type: 'start', senses: seen }));
+    else if (seen) ws.send(JSON.stringify({ type: 'senses', text: seen }));
     try {
       await app.audio.startMic((pcm) => {
         if (shouldSendMic()) ws.readyState === 1 && ws.send(pcm);
@@ -167,6 +177,7 @@ async function startVoice() {
       endVoice();
     }
   };
+  if (ws.readyState === 1) ws.onopen();
 }
 
 function shouldSendMic() {
@@ -215,6 +226,8 @@ const TOOL_STATUS = {
   workshop_status: 'Checking the workshop…',
   approve_skill: 'Making it official…',
   google_search: 'Looking it up…',
+  think_deeply: 'Having a proper think…',
+  skill_ideas: 'Dreaming up ideas…',
 };
 
 function onLive(m) {
@@ -249,6 +262,7 @@ function onLive(m) {
       }
       app.caption('bear', m.text, { append: true });
       moodFromWords(m.text);
+      app.bear.speech?.(m.text);
       break;
     case 'interrupted':
       app.audio.stopPlayback();
@@ -326,7 +340,7 @@ app.send = async (text) => {
     }
   };
   try {
-    await streamPost('/api/chat', { text, image: photo }, (ev, d) => {
+    await streamPost('/api/chat', { text, image: photo, senses: app.senses?.summary?.() || '' }, (ev, d) => {
       if (ev === 'delta') {
         pending += d.text;
         // pull out [[cue]] tags; hold back a half-written one
@@ -424,6 +438,8 @@ function tick() {
   requestAnimationFrame(tick);
   const [lv, br] = app.audio.outputLevels();
   app.bear.voice(lv, br);
+  const vb = app.audio.outputBands?.();
+  if (vb) app.bear.voiceBands?.(vb[0], vb[1], vb[2]);
   let mode = 'idle';
   if (app.sleepy) mode = 'sleepy';
   else if (app.audio.playing) mode = app.building ? 'building' : 'idle';
@@ -459,6 +475,7 @@ function timeOfDay() {
     cls = now < rise - M || now > set + M ? 'sky-night' : now < rise + M ? 'sky-dawn' : now > set - M ? 'sky-dusk' : 'sky-day';
   } else cls = h < 5 || h >= 21 ? 'sky-night' : h < 8 ? 'sky-dawn' : h >= 18 ? 'sky-dusk' : 'sky-day';
   $('#app').className = cls;
+  app.world?.room.setSky?.(cls.slice(4));
   const dark = cls === 'sky-night' || document.body.classList.contains('bedtime');
   document.querySelector('meta[name=theme-color]').content = dark ? '#2a2529' : '#efe8dd';
 }
@@ -471,9 +488,38 @@ app.setBedtime = (b) => {
   app.state.bedtime = b || { on: false };
   document.body.classList.toggle('bedtime', on);
   app.bear.setBedtime(on);
+  app.world?.room.setBedtime?.(on);
   timeOfDay();
   if (on && !app.session.on) app.setStatus('Bedtime story', 4000);
 };
+
+// ---------- the bear: 3D world when the device can draw it, the flat bear otherwise ----------
+// Settings > Graphics: auto (3D, quality adapts), full, light (3D, lowest quality) or flat.
+function webgl2() {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+async function makeBear() {
+  const pref = localStorage.getItem('ig-graphics') || 'auto';
+  if (pref !== 'flat' && webgl2() && new URLSearchParams(location.search).get('flat') === null) {
+    document.body.classList.add('world3d');
+    try {
+      const W = await import('./world/world.js');
+      app.world = await W.createWorld({ canvas: $('#world'), box: $('#bearBox'), quality: pref === 'full' ? 'high' : pref === 'light' ? 'low' : 'auto' });
+      app.world.bear.setFur(localStorage.getItem('brumm-fur') !== '0');
+      app.world.pin($('#wxLabel3d'), () => app.world.room.windowAnchor?.());
+      return app.world.bear;
+    } catch (e) {
+      console.error('3D world failed, using the flat bear', e);
+      document.body.classList.remove('world3d');
+      app.world = null;
+    }
+  }
+  return new Bear($('#bearBox'), { fur: localStorage.getItem('brumm-fur') !== '0' });
+}
 
 // ---------- start ----------
 async function boot() {
@@ -481,7 +527,6 @@ async function boot() {
   wireSheets();
   timeOfDay();
   setInterval(timeOfDay, 60000);
-  app.bear = new Bear($('#bearBox'), { fur: localStorage.getItem('brumm-fur') !== '0' });
 
   let st;
   try {
@@ -492,6 +537,8 @@ async function boot() {
     return;
   }
   app.state = st;
+  app.bear = await makeBear();
+  timeOfDay();
   app.skills = new Skills(app);
   app.workshop = new Workshop(app);
   app.notices = new Notices(app);
@@ -503,7 +550,7 @@ async function boot() {
   app.room.setWeather(st.weather);
   timeOfDay();
   if (st.bedtime?.on) app.setBedtime(st.bedtime);
-  if (st.outfit) app.bear.setOutfit(st.outfit.slots);
+  if (st.outfit) app.bear.setOutfit(st.outfit);
   setTimeout(() => app.notices.load(), 900);
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
   if (st.spend?.sleepy) goSleepy();
@@ -518,10 +565,11 @@ async function boot() {
   events.addEventListener('moment', (e) => app.notices.add(JSON.parse(e.data)));
   events.addEventListener('outfit', (e) => {
     const o = JSON.parse(e.data);
-    app.bear.setOutfit(o?.slots || null);
+    app.bear.setOutfit(o || null);
     app.bear.act('spin');
     app.bear.setMood('proud', 4000);
   });
+  events.addEventListener('decor', (e) => app.room.setDecor?.(JSON.parse(e.data)));
   events.addEventListener('room', (e) => {
     const r = JSON.parse(e.data);
     app.room.setObject(r.skill, r.object);
@@ -573,7 +621,36 @@ async function boot() {
       stopCamera();
     }
   };
+  // Taps on the 3D room itself (shelf objects, the coat hook, keepsakes) when nothing on the page is in the way.
+  const isBackground = (e) => app.world && !e.target.closest('button, a, input, textarea, select, label, .notice, .bubble, .type-bar, .build-pill, .cam-preview, .sheet, #bearBox');
+  let press = null;
+  $('#app').addEventListener('pointerdown', (e) => {
+    if (!isBackground(e)) return;
+    const hit = app.world.stage.pick(e.clientX, e.clientY);
+    if (!hit) return;
+    press = { hit, long: false, timer: setTimeout(() => {
+      press.long = true;
+      app.room.onPick(hit, { long: true });
+    }, 550) };
+  });
+  const endPress = () => press && clearTimeout(press.timer);
+  $('#app').addEventListener('pointerup', endPress);
+  $('#app').addEventListener('pointercancel', () => (endPress(), (press = null)));
+  $('#app').addEventListener('click', (e) => {
+    const p = press;
+    press = null;
+    if (!p || p.long || !isBackground(e)) return;
+    app.room.onPick(p.hit, { long: false });
+  });
+  // A pointer cursor over things that can be tapped (desktop).
+  $('#app').addEventListener('pointermove', (e) => {
+    if (!app.world || e.pointerType !== 'mouse') return;
+    if (performance.now() - (app._hoverT || 0) < 80) return;
+    app._hoverT = performance.now();
+    $('#app').style.cursor = isBackground(e) && app.world.stage.pick(e.clientX, e.clientY) ? 'pointer' : '';
+  });
   $('#bearBox').onclick = () => {
+    const touched = app.world?.touch?.consumed(); // a stroke, boop, tickle or held paw got its own reaction
     if (app.audio.playing) {
       // Tap to interrupt: stop the voice and let her speak right away.
       app.audio.stopPlayback();
@@ -582,6 +659,7 @@ async function boot() {
       app.bear.setMood('surprised', 1200);
       return;
     }
+    if (touched) return;
     const pokes = ['giggle', 'wave', 'hug', 'bounce', 'giggle', 'shrug'];
     app.bear.act(pokes[Math.floor(Math.random() * pokes.length)]);
   };
@@ -602,6 +680,8 @@ async function boot() {
     startVoice();
   });
   app.wake.restore();
+  // Eye contact from her face, if she switched it on (Settings); app.senses.summary() is a few words for the chat.
+  app.senses = createSenses(app);
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // Deep links used by screenshots and by notifications: ?mood=happy&act=wave&open=skill-id
@@ -609,12 +689,16 @@ async function boot() {
   if (q.get('mood')) app.bear.setMood(q.get('mood'), 0);
   if (q.get('act')) setTimeout(() => app.bear.act(q.get('act')), 300);
   if (q.get('mode')) app.forceMode = q.get('mode');
+  // Something she shared from another app (the share sheet posts to /share, which sends her to /?shared=<id>).
+  if (q.get('shared')) openShared(app, q.get('shared'));
+  setupWarmVoice(app);
 }
 
 function showLock() {
   hydrateIcons();
   $('#lock').hidden = false;
   new Bear($('#lockBear')).setMood('curious', 0);
+  setupLock();
   $('#lockForm').onsubmit = async (e) => {
     e.preventDefault();
     try {

@@ -17,9 +17,14 @@
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
+    "@simplewebauthn/server": "^14.2.0",
+    "ical.js": "^2.2.1",
     "puppeteer-core": "^26.1.0",
     "quickjs-emscripten": "^0.32.0",
     "web-push": "^3.6.7",
     "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "three": "^0.187.0"
   }
 }

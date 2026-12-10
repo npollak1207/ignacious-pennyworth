@@ -1,0 +1,3 @@
+MediaPipe Tasks Vision 1.3.0 (npm @mediapipe/tasks-vision), Apache-2.0: vision_bundle.mjs and wasm/.
+face_landmarker.task: MediaPipe Face Landmarker (float16, v1) from Google's public model storage, Apache-2.0.
+Runs only on the device, in a worker (public/js/senses/face-worker.js). Re-create with: node scripts/vendor-senses.mjs

@@ -1,0 +1,118 @@
+{
+  "name": "Our Trivia",
+  "icon": "bell",
+  "description": "A gentle quiz about the two of you, made from things he remembers. You answer, then he tries to remember too.",
+  "kind": "app",
+  "color": "#9f7a43",
+  "starterVersion": 2,
+  "roomLabel": "Quiz bell",
+  "permissions": [
+    "memories"
+  ],
+  "tools": [{"name": "summary", "description": "Her best quiz score and the last quiz they played.", "parameters": {"type": "object", "properties": {}}}],
+  "toolTests": [
+    {"tool": "summary", "input": {}, "storage": {"best": {"you": 8, "of": 10, "at": "2026-11-02"}, "last": {"you": 6, "him": 7, "of": 10, "done": true, "at": "2026-12-01"}}, "expect": "her best 8 of 10"},
+    {"tool": "summary", "input": {}, "storage": {}, "expect": "no quiz"}
+  ],
+  "tests": [
+    {
+      "name": "starts a round of questions",
+      "steps": [
+        {
+          "expectText": "Start a round"
+        },
+        {
+          "tap": "#start"
+        },
+        {
+          "expectVisible": ".choice"
+        },
+        {
+          "check": "document.querySelectorAll('#choices .choice').length >= 2 && document.querySelector('#q').textContent.length > 5"
+        }
+      ]
+    },
+    {
+      "name": "answering shows the right answer and his",
+      "steps": [
+        {
+          "tap": "#start"
+        },
+        {
+          "tap": ".choice[data-i='1']"
+        },
+        {
+          "expectVisible": ".choice.right"
+        },
+        {
+          "expectVisible": ".choice .his"
+        },
+        {
+          "check": "window.__test.state().answered === 1"
+        }
+      ]
+    },
+    {
+      "name": "a whole round ends with both scores",
+      "steps": [
+        {
+          "tap": "#start"
+        },
+        {
+          "expectVisible": ".choice"
+        },
+        {
+          "tap": ".choice[data-i='0']"
+        },
+        {
+          "expectVisible": "#next"
+        },
+        {
+          "tap": "#next"
+        },
+        {
+          "tap": ".choice[data-i='0']"
+        },
+        {
+          "expectVisible": "#next"
+        },
+        {
+          "tap": "#next"
+        },
+        {
+          "tap": ".choice[data-i='0']"
+        },
+        {
+          "expectVisible": "#next"
+        },
+        {
+          "tap": "#next"
+        },
+        {
+          "tap": ".choice[data-i='0']"
+        },
+        {
+          "expectVisible": "#next"
+        },
+        {
+          "tap": "#next"
+        },
+        {
+          "tap": ".choice[data-i='0']"
+        },
+        {
+          "expectVisible": "#next"
+        },
+        {
+          "tap": "#next"
+        },
+        {
+          "expectText": "My memory"
+        },
+        {
+          "check": "window.__test.state().done === true && window.__test.state().answered === 5"
+        }
+      ]
+    }
+  ]
+}

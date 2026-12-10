@@ -1,0 +1,555 @@
+// The furniture she can give his room (a small armchair, a side table with a lamp, a gramophone, a globe, a low
+// bookcase, a fern on a stand, a cat bed) and the rugs (a striped wool flatweave, a Persian, a sheepskin; the
+// braided one is part of the room). All sized for a bear about 45 cm tall, modelled in code, origin on the floor
+// at the middle of the footprint, front toward +z. Each piece is a few merged meshes (one per material), so a
+// piece costs three or four draw calls, and every material is one the room already has a program for, so a
+// new piece never compiles a shader.
+import { THREE, box, lathe, merge, rng, RoundedBoxGeometry, metreUV } from './util.js';
+
+const PI = Math.PI;
+
+// Only the main silhouette of each piece casts a shadow (small parts would cost two draw calls each for
+// a shadow nobody could see).
+function part(geo, mat, { cast = true } = {}) {
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  return m;
+}
+
+// a gently curved strut from a to b (for chair legs, tripod feet)
+function strut(a, b, r0, r1, bend = 0) {
+  const ax = new THREE.Vector3(...a);
+  const bx = new THREE.Vector3(...b);
+  const mid = ax.clone().lerp(bx, 0.5);
+  mid.x += bend * Math.sign(mid.x || 1);
+  mid.z += bend * Math.sign(mid.z || 1);
+  const curve = new THREE.QuadraticBezierCurve3(ax, mid, bx);
+  const g = new THREE.TubeGeometry(curve, 6, (r0 + r1) / 2, 7, false);
+  // taper
+  const p = g.attributes.position;
+  const pts = curve.getSpacedPoints(6);
+  for (let i = 0; i < p.count; i++) {
+    const seg = Math.floor(i / 8);
+    const t = seg / 6;
+    const c = pts[Math.min(6, seg)];
+    const k = (r0 + (r1 - r0) * t) / ((r0 + r1) / 2);
+    p.setXYZ(i, c.x + (p.getX(i) - c.x) * k, c.y + (p.getY(i) - c.y) * k, c.z + (p.getZ(i) - c.z) * k);
+  }
+  g.computeVertexNormals();
+  metreUV(g, 1);
+  return g;
+}
+
+// fabric uvs: the linen weave repeats every 8 cm
+function fabricUV(g) {
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 12.5, uv.getY(i) * 12.5);
+  return g;
+}
+
+const rbox = (w, h, d, x, y, z, r = 0.006) => {
+  const g = new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
+  metreUV(g, 1);
+  g.translate(x, y, z);
+  return g;
+};
+
+// ------------------------------------------------------------------------------------------------ textures
+let globeTex = null;
+function globeTexture() {
+  if (globeTex) return globeTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const x = c.getContext('2d');
+  // an old school globe: varnished parchment sea, tinted continents, faint graticule
+  x.fillStyle = '#c9b98d';
+  x.fillRect(0, 0, 512, 256);
+  const R = rng(42);
+  const blob = (cx, cy, rx, ry, n, col) => {
+    x.fillStyle = col;
+    x.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * PI * 2;
+      const k = 0.7 + R() * 0.45;
+      const px = cx + Math.cos(a) * rx * k;
+      const py = cy + Math.sin(a) * ry * k;
+      if (i === 0) x.moveTo(px, py);
+      else x.lineTo(px, py);
+    }
+    x.closePath();
+    x.fill();
+  };
+  const lands = [
+    // [cx, cy, rx, ry, colour]: rough continents in an equirectangular frame
+    [120, 70, 55, 38, '#b5874e'], [140, 115, 22, 28, '#b5874e'], [160, 170, 28, 50, '#a8794a'],
+    [265, 75, 40, 26, '#9f8a52'], [275, 140, 34, 52, '#b36f4a'], [355, 70, 80, 36, '#9c8e5a'],
+    [390, 120, 28, 18, '#9c8e5a'], [430, 185, 30, 20, '#b5874e'], [250, 238, 140, 10, '#ddd5c4'],
+  ];
+  for (const [cx, cy, rx, ry, col] of lands) for (let k = 0; k < 3; k++) blob(cx + (R() - 0.5) * rx * 0.5, cy + (R() - 0.5) * ry * 0.4, rx * (0.55 + R() * 0.35), ry * (0.55 + R() * 0.35), 14, col);
+  x.strokeStyle = 'rgba(70,52,30,.35)';
+  x.lineWidth = 1;
+  for (let i = 1; i < 12; i++) {
+    x.beginPath();
+    x.moveTo((i * 512) / 12, 0);
+    x.lineTo((i * 512) / 12, 256);
+    x.stroke();
+  }
+  for (let j = 1; j < 6; j++) {
+    x.beginPath();
+    x.moveTo(0, (j * 256) / 6);
+    x.lineTo(512, (j * 256) / 6);
+    x.stroke();
+  }
+  // varnish: darker toward the poles
+  const g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, 'rgba(90,60,25,.35)');
+  g.addColorStop(0.3, 'rgba(90,60,25,0)');
+  g.addColorStop(0.7, 'rgba(90,60,25,0)');
+  g.addColorStop(1, 'rgba(90,60,25,.35)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 512, 256);
+  globeTex = new THREE.CanvasTexture(c);
+  globeTex.colorSpace = THREE.SRGBColorSpace;
+  globeTex.anisotropy = 4;
+  return globeTex;
+}
+
+let spineTex = null;
+function spinesTexture() {
+  if (spineTex) return spineTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const x = c.getContext('2d');
+  const R = rng(9);
+  const cols = ['#6b2a26', '#2f4a3a', '#2c3b55', '#8a6a3a', '#5a3b2a', '#7a6f5a', '#3b2a2a', '#9a8a6a', '#4a5a3a'];
+  let px = 0;
+  while (px < 512) {
+    const w = 10 + Math.floor(R() * 16);
+    x.fillStyle = cols[Math.floor(R() * cols.length)];
+    x.fillRect(px, 0, w, 128);
+    // gilt bands and a label
+    x.fillStyle = 'rgba(214,176,96,.85)';
+    x.fillRect(px + 1, 14, w - 2, 2);
+    x.fillRect(px + 1, 112, w - 2, 2);
+    if (R() < 0.6) {
+      x.fillStyle = 'rgba(226,214,186,.8)';
+      x.fillRect(px + 2, 40 + R() * 10, w - 4, 16);
+    }
+    x.fillStyle = 'rgba(0,0,0,.25)';
+    x.fillRect(px + w - 1, 0, 1, 128);
+    px += w;
+  }
+  spineTex = new THREE.CanvasTexture(c);
+  spineTex.colorSpace = THREE.SRGBColorSpace;
+  return spineTex;
+}
+
+// ------------------------------------------------------------------------------------------------- pieces
+const BUILD = {
+  // a tripod pedestal table with a little brass lamp (its shade glows at dusk) and room for a cup of tea
+  'side-table'(K) {
+    const g = new THREE.Group();
+    const top = 0.3;
+    const wood = [
+      lathe([[0, top - 0.014], [0.098, top - 0.014], [0.1, top - 0.01], [0.1, top - 0.004], [0.097, top], [0, top]], 40),
+      lathe([[0.022, 0.06], [0.016, 0.1], [0.024, 0.13], [0.014, 0.17], [0.012, 0.25], [0.02, 0.27], [0.026, top - 0.014], [0, top - 0.014]], 16),
+    ];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * PI * 2 + 0.5;
+      wood.push(strut([0, 0.08, 0], [Math.cos(a) * 0.09, 0.004, Math.sin(a) * 0.09], 0.011, 0.007, 0.012));
+    }
+    g.add(part(merge(wood), K.dark));
+    const brass = merge([
+      lathe([[0, top], [0.03, top], [0.03, top + 0.006], [0.012, top + 0.012], [0.008, top + 0.02], [0.012, top + 0.03], [0.006, top + 0.034], [0.004, top + 0.1], [0, top + 0.1]], 20),
+    ]);
+    g.add(part(brass, K.brass, { cast: false }));
+    // a pleated drum shade
+    const n = 48;
+    const shade = new THREE.CylinderGeometry(0.042, 0.06, 0.07, n, 1, true);
+    const sp = shade.attributes.position;
+    for (let i = 0; i < sp.count; i++) {
+      const a = Math.atan2(sp.getZ(i), sp.getX(i));
+      const k = 1 + 0.035 * Math.cos(a * 24);
+      sp.setX(i, sp.getX(i) * k);
+      sp.setZ(i, sp.getZ(i) * k);
+    }
+    shade.computeVertexNormals();
+    shade.translate(0, top + 0.09, 0);
+    const sh = part(shade, K.shade, { cast: false });
+    g.add(sh);
+    const glow = K.glow(0xffb36a, 0.42);
+    glow.position.set(0, top + 0.09, 0.03);
+    g.add(glow);
+    g.userData.lampGlow = glow;
+    g.userData.shadeY = top + 0.09;
+    g.userData.tea = new THREE.Vector3(0.045, top, 0.04);
+    return g;
+  },
+
+  // a Boston fern in a terracotta pot on a little three-legged stand
+  fern(K) {
+    const g = new THREE.Group();
+    const standH = 0.16;
+    const legs = [lathe([[0, standH - 0.012], [0.08, standH - 0.012], [0.082, standH - 0.006], [0.08, standH], [0, standH]], 28)];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * PI * 2 + 0.3;
+      legs.push(strut([Math.cos(a) * 0.05, standH - 0.01, Math.sin(a) * 0.05], [Math.cos(a) * 0.075, 0, Math.sin(a) * 0.075], 0.008, 0.006, 0.004));
+    }
+    g.add(part(merge(legs), K.dark));
+    const pot = lathe([[0, standH], [0.05, standH], [0.055, standH + 0.006], [0.068, standH + 0.08], [0.074, standH + 0.083], [0.075, standH + 0.095], [0.066, standH + 0.095], [0.062, standH + 0.085], [0, standH + 0.085]], 28);
+    g.add(part(pot, K.clay, { cast: false }));
+    // fronds: a curved spine with leaflets either side, arching out and down
+    const R = rng(5);
+    const fr = [];
+    const N = 16;
+    const base = standH + 0.085;
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * PI * 2 + R() * 0.3;
+      const len = 0.17 + R() * 0.08;
+      const up = 0.5 + R() * 0.45;
+      const segs = 9;
+      const pos = [];
+      const uv = [];
+      for (let s = 0; s < segs; s++) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const at = (t) => {
+          const r = t * len;
+          const y = Math.sin(t * PI * 0.9) * len * up * 0.55 - t * t * len * 0.35;
+          return [Math.cos(a) * r, base + y, Math.sin(a) * r];
+        };
+        const p0 = at(t0);
+        const p1 = at(t1);
+        const w0 = 0.028 * Math.sin(PI * Math.min(1, t0 * 1.1 + 0.05));
+        const w1 = 0.028 * Math.sin(PI * Math.min(1, t1 * 1.1 + 0.05));
+        const sx = -Math.sin(a);
+        const sz = Math.cos(a);
+        // the blade, a little V along the spine so it catches light
+        const q = (p, w, side) => [p[0] + sx * w * side, p[1] - w * 0.25, p[2] + sz * w * side];
+        for (const side of [-1, 1]) {
+          const a0 = q(p0, w0, side);
+          const a1 = q(p1, w1, side);
+          pos.push(...p0, ...a0, ...p1, ...a0, ...a1, ...p1);
+          uv.push(t0, 0, t0, side, t1, 0, t0, side, t1, side, t1, 0);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.computeVertexNormals();
+      fr.push(geo);
+    }
+    const fronds = part(merge(fr), K.fern);
+    fronds.userData.base = base;
+    g.add(fronds);
+    return g;
+  },
+
+  // a round wicker basket with a cushion and a ball of wool
+  'cat-bed'(K) {
+    const g = new THREE.Group();
+    const wick = lathe([[0, 0.004], [0.12, 0.004], [0.13, 0.02], [0.138, 0.07], [0.148, 0.09], [0.14, 0.098], [0.125, 0.09], [0.12, 0.03], [0, 0.03]], 40);
+    wick.scale(1, 1, 0.82);
+    g.add(part(wick, K.straw));
+    const cush = lathe([[0, 0.03], [0.1, 0.032], [0.115, 0.045], [0.11, 0.06], [0.08, 0.066], [0, 0.064]], 32);
+    cush.scale(1, 1, 0.8);
+    g.add(part(fabricUV(cush), K.fabric(0x9b4f3a), { cast: false }));
+    const ball = new THREE.SphereGeometry(0.03, 16, 12);
+    ball.translate(0.12, 0.03, 0.11);
+    g.add(part(fabricUV(ball), K.fabric(0x5d7a8a), { cast: false }));
+    return g;
+  },
+
+  // a small button-backed armchair in rust velvet, with a cream cushion and turned legs
+  armchair(K) {
+    const g = new THREE.Group();
+    const up = [];
+    const W = 0.3;
+    const D = 0.26;
+    up.push(rbox(W - 0.02, 0.07, D - 0.03, 0, 0.13, 0.01, 0.02)); // seat
+    up.push(rbox(W - 0.03, 0.04, D - 0.06, 0, 0.18, 0.025, 0.018)); // seat cushion
+    up.push(rbox(W - 0.02, 0.24, 0.05, 0, 0.27, -D / 2 + 0.03, 0.022)); // back
+    up.push(rbox(0.045, 0.12, D - 0.02, -W / 2 + 0.02, 0.2, 0.005, 0.02)); // arms
+    up.push(rbox(0.045, 0.12, D - 0.02, W / 2 - 0.02, 0.2, 0.005, 0.02));
+    // rolled arm fronts and a curved top rail
+    const roll = new THREE.CylinderGeometry(0.03, 0.03, D - 0.02, 14);
+    roll.rotateX(PI / 2);
+    const r1 = roll.clone();
+    r1.translate(-W / 2 + 0.02, 0.26, 0.005);
+    const r2 = roll.clone();
+    r2.translate(W / 2 - 0.02, 0.26, 0.005);
+    up.push(r1, r2);
+    const rail = new THREE.CylinderGeometry(0.03, 0.03, W - 0.02, 16);
+    rail.rotateZ(PI / 2);
+    rail.translate(0, 0.39, -D / 2 + 0.03);
+    up.push(rail);
+    g.add(part(fabricUV(merge(up)), K.fabric(0x8c4434)));
+    const legs = [];
+    for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+      const l = lathe([[0, 0], [0.012, 0], [0.016, 0.03], [0.013, 0.06], [0.018, 0.09], [0, 0.095]], 12);
+      l.translate(x * (W / 2 - 0.03), 0, z * (D / 2 - 0.03));
+      legs.push(l);
+    }
+    g.add(part(merge(legs), K.dark, { cast: false }));
+    const pil = rbox(0.13, 0.11, 0.04, 0.03, 0.25, -D / 2 + 0.08, 0.03);
+    pil.rotateZ(0.12);
+    g.add(part(fabricUV(pil), K.fabric(0xe7dcc6), { cast: false }));
+    return g;
+  },
+
+  // a table gramophone: an oak case, a black record, a brass horn and tone arm
+  gramophone(K) {
+    const g = new THREE.Group();
+    const caseG = merge([rbox(0.19, 0.1, 0.17, 0, 0.05, 0.01, 0.006), rbox(0.2, 0.012, 0.18, 0, 0.104, 0.01, 0.004)]);
+    g.add(part(caseG, K.wood));
+    const rec = lathe([[0, 0.11], [0.075, 0.11], [0.078, 0.113], [0.074, 0.116], [0.012, 0.116], [0.01, 0.12], [0, 0.12]], 36);
+    rec.translate(0.0, 0, 0.02);
+    const record = part(rec, K.black, { cast: false });
+    g.add(record);
+    g.userData.record = record;
+    // the horn: a flared shell (outside and inside surfaces) rising from the back and opening forward
+    const prof = [];
+    const L = 26;
+    for (let i = 0; i <= L; i++) {
+      const t = i / L;
+      prof.push([0.008 + 0.1 * Math.pow(t, 3.2), t * 0.22]);
+    }
+    for (let i = L; i >= 0; i--) {
+      const t = i / L;
+      prof.push([0.006 + 0.1 * Math.pow(t, 3.2) - 0.0025, t * 0.22 + 0.001]);
+    }
+    // the small end sits at the back of the case, the bell opens up and forward over the record
+    const horn = lathe(prof, 28);
+    horn.rotateX(PI * 0.3);
+    horn.translate(0.055, 0.15, -0.075);
+    const neck = strut([0.06, 0.11, -0.06], [0.056, 0.155, -0.074], 0.006, 0.008, 0.004);
+    const arm = strut([0.06, 0.125, -0.04], [0.03, 0.121, 0.03], 0.003, 0.0025, 0);
+    const crank = merge([box(0.006, 0.006, 0.05, -0.098, 0.06, 0.03), box(0.006, 0.04, 0.006, -0.1, 0.04, 0.055)]);
+    g.add(part(merge([horn, neck, arm, crank]), K.brass));
+    return g;
+  },
+
+  // a library globe on a tripod stand with a brass meridian
+  globe(K) {
+    const g = new THREE.Group();
+    const cy = 0.24;
+    const legs = [lathe([[0.012, 0.08], [0.016, 0.1], [0.012, 0.13], [0.014, cy - 0.09], [0, cy - 0.085]], 12)];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * PI * 2 + 1;
+      legs.push(strut([0, 0.09, 0], [Math.cos(a) * 0.085, 0.003, Math.sin(a) * 0.085], 0.009, 0.006, 0.014));
+    }
+    g.add(part(merge(legs), K.dark));
+    const ring = new THREE.TorusGeometry(0.094, 0.004, 6, 48, PI * 1.15);
+    ring.rotateZ(-PI * 0.075 - PI / 2 + 0.41);
+    ring.translate(0, cy, 0);
+    const pin = new THREE.CylinderGeometry(0.004, 0.004, 0.2, 6);
+    pin.rotateZ(0.41);
+    pin.translate(0, cy, 0);
+    g.add(part(merge([ring, pin]), K.brass, { cast: false }));
+    const ball = new THREE.SphereGeometry(0.085, 40, 24);
+    const sphere = part(ball, K.globe);
+    const tilt = new THREE.Group();
+    tilt.position.set(0, cy, 0);
+    tilt.rotation.z = 0.41;
+    tilt.add(sphere);
+    g.add(tilt);
+    g.userData.spin = sphere;
+    return g;
+  },
+
+  // a low open bookcase, full of old cloth-bound books
+  bookcase(K) {
+    const g = new THREE.Group();
+    const W = 0.34;
+    const H = 0.36;
+    const D = 0.13;
+    const t = 0.014;
+    const c = [
+      box(t, H, D, -W / 2 + t / 2, H / 2, 0),
+      box(t, H, D, W / 2 - t / 2, H / 2, 0),
+      rbox(W + 0.012, t + 0.004, D + 0.01, 0, H - t / 2, 0.003, 0.004),
+      box(W - 2 * t, t, D, 0, 0.035, 0),
+      box(W - 2 * t, t, D - 0.01, 0, 0.035 + (H - 0.035) / 2, 0),
+      box(W, 0.03, 0.01, 0, 0.015, D / 2 - 0.006), // plinth
+      box(W - 2 * t, H - 0.02, 0.006, 0, H / 2, -D / 2 + 0.003), // back
+    ];
+    g.add(part(merge(c), K.wood));
+    const R = rng(3);
+    const books = [];
+    const shelfY = [0.035 + t / 2, 0.035 + (H - 0.035) / 2 + t / 2];
+    const rowH = (H - 0.035) / 2 - t - 0.004;
+    for (const y0 of shelfY) {
+      let x = -W / 2 + t + 0.004;
+      const x1 = W / 2 - t - 0.004;
+      let lean = 0;
+      while (x < x1 - 0.012) {
+        const w = Math.min(x1 - x, 0.012 + R() * 0.014);
+        const h = rowH * (0.72 + R() * 0.26);
+        const d = D * (0.7 + R() * 0.2);
+        if (R() < 0.08 && x > -W / 2 + 0.06) {
+          lean = 0.2;
+        }
+        const b = box(w - 0.001, h, d, 0, h / 2, 0);
+        // spines read from the canvas: u across the row, v up the book
+        const uv = b.attributes.uv;
+        const p = b.attributes.position;
+        const u0 = R();
+        for (let i = 0; i < p.count; i++) uv.setXY(i, u0 + (p.getX(i) + w / 2) / 0.5, (p.getY(i) / h) * 0.9 + 0.05);
+        if (lean) {
+          b.translate(w / 2, 0, 0);
+          b.rotateZ(-lean);
+          b.translate(-w / 2, 0, 0);
+          lean = 0;
+        }
+        b.translate(x + w / 2, y0, -D / 2 + d / 2 + 0.008);
+        books.push(b);
+        x += w;
+      }
+    }
+    g.add(part(merge(books), K.spines, { cast: false }));
+    return g;
+  },
+};
+
+export const PIECE_IDS = Object.keys(BUILD);
+
+export function pieceTexture(kind) {
+  return kind === 'globe' ? globeTexture() : spinesTexture();
+}
+
+// K: the materials (see Decorator.kit). Returns a group with userData.pick set.
+export function buildPiece(id, K) {
+  const g = BUILD[id](K);
+  g.name = `piece-${id}`;
+  g.userData.pick = { type: 'furnishing', id };
+  return g;
+}
+
+// ---------------------------------------------------------------------------------------------------- rugs
+// A flat rug with rounded corners and a soft edge, UVs 0..1 over the top, and knotted fringe at the short ends.
+function flatRug(w, d, h, fringe, seed) {
+  const s = new THREE.Shape();
+  const r = 0.012;
+  s.moveTo(-w / 2 + r, -d / 2);
+  s.lineTo(w / 2 - r, -d / 2);
+  s.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r);
+  s.lineTo(w / 2, d / 2 - r);
+  s.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2);
+  s.lineTo(-w / 2 + r, d / 2);
+  s.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r);
+  s.lineTo(-w / 2, -d / 2 + r);
+  s.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2);
+  const g = new THREE.ExtrudeGeometry(s, { depth: h * 0.6, bevelEnabled: true, bevelThickness: h * 0.4, bevelSize: h * 0.5, bevelSegments: 2, curveSegments: 3 });
+  // shape xy -> floor xz, extrusion -> up
+  g.rotateX(-PI / 2);
+  g.translate(0, h * 0.4, 0);
+  const p = g.attributes.position;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + 0.5, 0.5 - p.getZ(i) / d);
+  // flatten anything that dipped below the floor
+  for (let i = 0; i < p.count; i++) if (p.getY(i) < 0.0004) p.setY(i, 0.0004);
+  const parts = [g];
+  if (fringe) {
+    const R = rng(seed);
+    const pos = [];
+    const uvs = [];
+    const n = Math.round(d / 0.016);
+    for (const end of [-1, 1]) {
+      for (let i = 0; i < n; i++) {
+        const z = -d / 2 + 0.01 + ((d - 0.02) * (i + 0.5)) / n;
+        const len = 0.028 + R() * 0.012;
+        const ang = (R() - 0.5) * 0.5;
+        const x0 = end * (w / 2 - 0.002);
+        const x1 = x0 + end * len * Math.cos(ang);
+        const z1 = z + len * Math.sin(ang);
+        const hw = 0.0025;
+        // two tassel strands per knot
+        for (const o of [-hw, hw]) {
+          const y = 0.0012;
+          pos.push(x0, y + 0.001, z + o - 0.0012, x1, y, z1 + o * 1.6 - 0.0012, x1, y, z1 + o * 1.6 + 0.0012, x0, y + 0.001, z + o - 0.0012, x1, y, z1 + o * 1.6 + 0.0012, x0, y + 0.001, z + o + 0.0012);
+          const u = end < 0 ? 0.004 : 0.996;
+          for (let k = 0; k < 6; k++) uvs.push(u, 0.5 + (z / d) * 0.9);
+        }
+      }
+    }
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    fg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    fg.computeVertexNormals();
+    // strands face up whichever way they were wound
+    const nn = fg.attributes.normal;
+    for (let i = 0; i < nn.count; i++) nn.setXYZ(i, 0, 1, 0);
+    parts.push(fg);
+  }
+  return merge(parts);
+}
+
+// A sheepskin: a soft irregular outline with the legs of the pelt, lumpy wool, thin at the edge.
+function pelt(w, d) {
+  const R = rng(11);
+  const rings = 14;
+  const segs = 96;
+  const lump = [];
+  for (let i = 0; i < 6; i++) lump.push([R() * PI * 2, R() * 0.6, 0.3 + R() * 0.5]);
+  const radius = (a) => {
+    let k = 1;
+    // four legs and the neck
+    for (const [c, amp] of [[0.55, 0.16], [PI - 0.55, 0.16], [PI + 0.6, 0.14], [-0.6, 0.14], [PI / 2, 0.08]]) {
+      const da = Math.atan2(Math.sin(a - c), Math.cos(a - c));
+      k += amp * Math.exp(-(da * da) / 0.02);
+    }
+    // tufts
+    k += 0.014 * Math.sin(a * 37 + 1.3) + 0.012 * Math.sin(a * 23 + 0.4) + 0.006 * Math.sin(a * 61);
+    return k;
+  };
+  const pos = [];
+  const uv = [];
+  const vtx = (ri, si) => {
+    const t = ri / rings;
+    const a = (si / segs) * PI * 2;
+    const k = radius(a);
+    const x = Math.cos(a) * (w / 2) * t * k * 0.86;
+    const z = Math.sin(a) * (d / 2) * t * k * 0.86;
+    let h = 0.024 * Math.pow(1 - Math.pow(t, 3), 0.6);
+    for (const [c, s, r] of lump) h += 0.004 * s * Math.cos(c + a * 3 + t * r * 9);
+    h = Math.max(0.0015, h * (t > 0.96 ? 0.4 : 1));
+    return [x, h, z];
+  };
+  for (let ri = 0; ri < rings; ri++) {
+    for (let si = 0; si < segs; si++) {
+      const q = [vtx(ri, si), vtx(ri + 1, si), vtx(ri + 1, si + 1), vtx(ri, si + 1)];
+      const tri = (a, b, c) => {
+        for (const v of [a, b, c]) {
+          pos.push(...v);
+          uv.push(v[0] / 0.45, v[2] / 0.45);
+        }
+      };
+      tri(q[0], q[2], q[1]);
+      tri(q[0], q[3], q[2]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+// look: LOOKS.rug[id]. mat: the rug's material. Returns a group placed under him.
+export function buildRug(id, look, mat) {
+  let geo;
+  if (look.shape === 'pelt') geo = pelt(look.w, look.d);
+  else geo = flatRug(look.w, look.d, id === 'persian' ? 0.008 : 0.005, true, id.length);
+  const m = new THREE.Mesh(geo, mat);
+  m.receiveShadow = true;
+  m.name = `rug-${id}`;
+  const g = new THREE.Group();
+  g.add(m);
+  // squared up to the room, nudged back a little so more of it shows in front of him
+  if (look.shape === 'rect') g.position.set(0, 0, -0.06);
+  else g.rotation.y = 0.35;
+  return g;
+}

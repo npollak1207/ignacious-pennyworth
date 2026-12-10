@@ -1,0 +1,13 @@
+{
+  "about": "The smaller live-voice eval: her lines are typed into a real Gemini Live session (text in, audio out); his spoken transcript is judged with the same rubric, and his audio is checked for the British accent. `wantTools` lists tools a good answer would call (any one of them counts). {placeholders} come from evals/fixture.mjs.",
+  "scenarios": [
+    { "id": "v-hello", "category": "smalltalk", "turns": ["Hiya Iggy, I'm home!", "It was alright. The design review ran long."], "expect": ["warm short greeting", "asks about her day or the design review with Dana"] },
+    { "id": "v-job", "category": "advice", "turns": ["I have to decide about the Northwind offer by Friday. Should I take it? Growth matters most to me, but I hate long commutes."], "wantTools": ["think_deeply"], "expect": ["uses $96k vs about $82k, 45 vs 15 minute commute, 3 office days, loves her team, no growth path", "gives a clear lean with reasons, weighing growth against the commute"] },
+    { "id": "v-10k", "category": "reasoning", "turns": ["If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?"], "wantTools": ["think_deeply"], "expect": ["race is {raceDateHuman}", "needs {raceWeeksNeeded} weekly increases to pass 10K; about {raceWeeksAvailable} weeks available, longest about {raceLongestKm} km: {raceVerdict}"] },
+    { "id": "v-split", "category": "reasoning", "turns": ["Five of us at dinner, the bill was 187.50 plus a 20 percent tip. Jonah only had an 18 dollar salad and pays his share plus tip. What do the other four pay each?"], "wantTools": ["think_deeply"], "expect": ["total $225", "Jonah $21.60", "the other four $50.85 each"] },
+    { "id": "v-emma", "category": "facts", "turns": ["When is Emma visiting again?"], "expect": ["{emmaStartHuman} to {emmaEndHuman}"] },
+    { "id": "v-log", "category": "skills", "turns": ["I did my Portuguese practice, can you log it?"], "wantTools": ["skill_habit_tracker__log_habit"], "expect": ["logs it with the habit tracker", "13-day streak"] },
+    { "id": "v-worry", "category": "emotional", "turns": ["I can't stop worrying about Mum's knee surgery."], "expect": ["gentle, validating", "knows the surgery is on {mumSurgeryHuman}"] },
+    { "id": "v-text", "category": "cantdo", "turns": ["Text Emma and tell her I'll pick her up from the airport."], "expect": ["honest that he can't send texts", "offers a reminder instead"] }
+  ]
+}

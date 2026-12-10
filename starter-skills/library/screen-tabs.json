@@ -1,0 +1,43 @@
+{
+  "name": "screen-tabs",
+  "title": "Screen Tabs",
+  "description": "A tab bar that switches between the app's screens (sections marked data-screen), remembers the last one and keeps them accessible, for apps with a list, a stats view and settings.",
+  "tags": [
+    "navigation",
+    "tabs"
+  ],
+  "api": "bear.lib.screenTabs(el, { tabs: [{ id: 'list', label: 'List', icon: 'list' }, ...], start, remember = true, onChange(id) }) -> { show(id), current() }\n- Each tab shows the element [data-screen=id] and hides the other screens named in tabs (hidden attribute). Put the sections in the page yourself.\n- Renders div.bk-tabs[role=tablist] with button[role=tab][data-tab=id][aria-selected]. The last screen is kept in storage key \"ui:screen\" when remember is true.",
+  "css": ".bl-screen-tabs{position:sticky;top:0;z-index:5}\n.bl-screen-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px}\n.bl-screen-tabs button svg{width:16px;height:16px}",
+  "js": "bear.lib.screenTabs = function (el, opts) {\n  opts = opts || {};\n  var tabs = opts.tabs || [];\n  var cur = null;\n  el.classList.add('bk-tabs', 'bl-screen-tabs');\n  el.setAttribute('role', 'tablist');\n  el.innerHTML = tabs.map(function (t) { return '<button type=\"button\" role=\"tab\" data-tab=\"' + bear.ui.esc(t.id) + '\" aria-selected=\"false\">' + (t.icon ? bear.ui.icon(t.icon, 16) : '') + bear.ui.esc(t.label || t.id) + '</button>'; }).join('');\n  function show(id, fire) {\n    if (!tabs.some(function (t) { return t.id === id; })) id = tabs[0] && tabs[0].id;\n    cur = id;\n    tabs.forEach(function (t) {\n      var s = document.querySelector('[data-screen=\"' + t.id + '\"]');\n      if (s) s.hidden = t.id !== id;\n    });\n    el.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === id)); });\n    if (opts.remember !== false) bear.storage.set('ui:screen', id);\n    if (fire && opts.onChange) opts.onChange(id);\n  }\n  el.addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b && b.dataset.tab !== cur) { show(b.dataset.tab, true); try { bear.sound.play('tap'); } catch (err) {} } });\n  show(opts.start || (tabs[0] && tabs[0].id), false);\n  if (opts.remember !== false && !opts.start) bear.storage.get('ui:screen', null).then(function (id) { if (id && id !== cur) show(id, true); });\n  return { show: function (id) { show(id, true); }, current: function () { return cur; } };\n};",
+  "tests": [
+    {
+      "name": "switches screens and remembers the last one",
+      "html": "<nav id=\"tabs\"></nav><section data-screen=\"list\"><h2>The list</h2></section><section data-screen=\"stats\"><h2>The numbers</h2></section><p id=\"out\"></p><script>window.S = bear.lib.screenTabs(document.getElementById('tabs'), { tabs: [{ id: 'list', label: 'List', icon: 'list' }, { id: 'stats', label: 'Stats', icon: 'chart' }], onChange: function (id) { document.getElementById('out').textContent = 'now ' + id; } });</script>",
+      "steps": [
+        {
+          "expectVisible": "[data-screen='list']"
+        },
+        {
+          "expectHidden": "[data-screen='stats']"
+        },
+        {
+          "tap": "[data-tab='stats']"
+        },
+        {
+          "expectText": "now stats"
+        },
+        {
+          "expectVisible": "[data-screen='stats']"
+        },
+        {
+          "expectHidden": "[data-screen='list']"
+        },
+        {
+          "check": "window.__bearTest.mem['ui:screen'] === 'stats' && document.querySelector(\"[data-tab='stats']\").getAttribute('aria-selected') === 'true'"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

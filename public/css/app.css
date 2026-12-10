@@ -105,6 +105,10 @@ body.app-open .bubble .said { font-size: 15px; margin: 0; -webkit-line-clamp: 4;
 .wake-hint i { width: 6px; height: 6px; border-radius: 50%; background: var(--forest); animation: breathe 2.4s ease-in-out infinite; }
 .wake-hint.heard i { background: var(--brass); animation: none; }
 .sky-night .wake-hint, body.bedtime .wake-hint { color: #a99d8f; }
+/* the camera is on for eye contact (Settings > He can see you) */
+.see-hint { margin: 3px 0 0; display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-3); letter-spacing: .01em; }
+.see-hint .ic { width: 13px; height: 13px; color: var(--forest); }
+.sky-night .see-hint, body.bedtime .see-hint { color: #a99d8f; }
 @keyframes breathe { 50% { opacity: .35; } }
 
 .type-bar { position: relative; z-index: 4; display: flex; gap: 8px; align-items: center; margin: 0 14px 6px; padding: 5px 5px 5px 16px; border-radius: 26px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
@@ -317,6 +321,10 @@ body.reviewing .runner iframe { height: calc(100% - 108px - var(--safe-b)); }
 .wake-train .takes i.ok { background: var(--forest); }
 .wake-train .level { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .wake-train .level i { display: block; height: 100%; width: 0; background: var(--brass); transition: width .08s; }
+.wake-meter { position: relative; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.wake-meter i { display: block; height: 100%; width: 0; background: var(--brass); transition: width .12s; }
+.wake-meter b { position: absolute; top: 0; bottom: 0; left: 66.7%; width: 2px; background: var(--ink-2); }
+.wake-meter.hit i { background: var(--forest); }
 
 /* ---------- toast & lock ---------- */
 .toast { position: fixed; z-index: 90; left: 50%; top: calc(16px + var(--safe-t)); transform: translate(-50%, -140%); opacity: 0; background: var(--ink); color: var(--paper); padding: 11px 18px; border-radius: 999px; font-size: 14px; font-weight: 500; box-shadow: var(--shadow-2); transition: transform .35s var(--ease), opacity .25s; max-width: calc(100vw - 32px); text-align: center; pointer-events: none; }
@@ -495,3 +503,112 @@ body.bedtime .window, body.bedtime .room-shelf, body.bedtime .floor { filter: br
 @media (prefers-reduced-motion: reduce) {
   .cloud, .precip, .mist, .flash, .glass b { animation: none !important; }
 }
+
+/* ---------- the 3D world ----------
+   One WebGL canvas behind the page draws the room and the bear (public/js/world). The flat room is hidden,
+   the shelf stays in the page as an invisible list for screen readers, and #bearBox stays as the empty box
+   the camera keeps him framed in (and the thing she taps to poke him). */
+#world { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; display: none; background: var(--bg); touch-action: manipulation; }
+body.world3d #world { display: block; }
+body.world3d #app { background: none; }
+body.world3d .wall, body.world3d .window, body.world3d .floor, body.world3d .rug, body.world3d .hook, body.world3d .keepsakes, body.world3d .night-veil { display: none !important; }
+body.world3d .room-shelf { position: absolute !important; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+body.world3d .bear-box { cursor: pointer; }
+.wx-label3d { display: none; position: fixed; left: 0; top: 0; z-index: 1; pointer-events: none; margin: -22px 0 0 2px; font: 600 9.5px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: rgba(36,29,24,.55); white-space: nowrap; will-change: transform; }
+body.world3d .wx-label3d { display: block; }
+.sky-night .wx-label3d, body.bedtime .wx-label3d { color: rgba(239,230,216,.6); }
+/* the caption under him stays readable over the floor */
+body.world3d .bubble .said, body.world3d .bubble .her { text-shadow: 0 0 18px rgba(251,248,243,.9), 0 0 3px rgba(251,248,243,.8); }
+body.world3d .sky-night .bubble .said, body.world3d .sky-night .bubble .her, body.world3d.bedtime .bubble .said, body.world3d.bedtime .bubble .her { text-shadow: 0 0 18px rgba(20,14,12,.9), 0 0 3px rgba(20,14,12,.8); }
+body.world3d .who h1, body.world3d .status { text-shadow: 0 0 14px rgba(251,248,243,.7); }
+body.world3d .sky-night .who h1, body.world3d .sky-night .status, body.world3d.bedtime .who h1, body.world3d.bedtime .status { text-shadow: 0 0 14px rgba(20,14,12,.7); }
+/* while one of his apps is open, the canvas floats above it and only the bear is drawn (in the corner) */
+body.world3d.app-open #world { z-index: 58; pointer-events: none; background: none; }
+body.world3d.app-open .bear-box { filter: none; }
+
+/* ---------- her calendar, passkeys, things she shares ---------- */
+.settings .switch select.inline-time { flex: 0 0 auto; width: 128px; min-height: 36px; height: 36px; padding: 0 8px; font-size: 14px; }
+.settings .switch > input:not(:checked) ~ select.inline-time { opacity: .45; }
+#pkList:empty { display: none; }
+#pkList .mem p { font: 600 14.5px/1.35 var(--sans); }
+.lock .ghost { width: 100%; min-height: 48px; font-size: 15.5px; }
+.lock .ghost .ic { width: 19px; height: 19px; }
+.share-card { position: absolute; z-index: 6; left: 50%; top: calc(96px + var(--safe-t, 0px)); transform: translateX(-50%); width: min(92vw, 520px); display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-start; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 12px 8px 12px 12px; box-shadow: var(--shadow-2); color: var(--ink); animation: share-in .45s var(--ease); }
+@keyframes share-in { from { transform: translate(-50%, -12px); opacity: 0; } }
+.sc-thumb { flex: none; width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: var(--paper-2); border: 1px solid var(--line); }
+.sc-ico { display: grid; place-items: center; color: var(--brass); }
+.sc-ico .ic { width: 24px; height: 24px; }
+.sc-body { flex: 1; min-width: 0; }
+.sc-body p { margin: 0; font: 16px/1.35 var(--serif); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sc-body small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-btns { flex-basis: 100%; display: flex; gap: 6px; padding-right: 4px; }
+.sc-btns .ghost { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 6px; font-size: 13px; border-radius: 10px; white-space: nowrap; }
+.mem.shared { align-items: flex-start; }
+.sh-thumb { flex: none; width: 52px; height: 52px; border-radius: 10px; object-fit: cover; background: var(--paper-2); border: 1px solid var(--line); }
+.mem.shared p { overflow-wrap: anywhere; }
+.mem.shared a { color: var(--ink); text-decoration-color: var(--line-2); }
+.sh-said { display: block; margin-top: 4px; font: italic 14px/1.4 var(--serif); color: var(--ink-2); }
+/* the name and status stay readable wherever the window or shelf sits behind them */
+body.world3d .who { position: relative; }
+body.world3d .who::before { content: ''; position: absolute; z-index: -1; left: -46px; top: -44px; right: -56px; bottom: -28px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(244,238,229,.86), rgba(244,238,229,.55) 60%, rgba(244,238,229,0)); }
+body.world3d .sky-night .who::before, body.world3d.bedtime .who::before { background: radial-gradient(closest-side, rgba(28,20,16,.8), rgba(28,20,16,.5) 60%, rgba(28,20,16,0)); }
+body.world3d .sky-night .icon, body.world3d.bedtime .icon { background: rgba(30,22,18,.5); border-color: rgba(255,240,220,.16); }
+/* on wide screens his notes sit to the right, clear of him */
+@media (min-width: 900px) {
+  .notice { left: auto; right: 32px; transform: none; width: 420px; }
+  .notice.pop { animation-name: rise-side; }
+}
+@keyframes rise-side { from { transform: translateY(14px); opacity: 0; } }
+
+/* Journal: "Knows" (knows-ui.js) */
+#sheetJournal .seg button { font-size: 12px; padding: 8px 1px; }
+.mem.knows p b { font-weight: 600; }
+.mem.today p { font-size: 15px; }
+.knows-new { width: 100%; margin-top: 14px; }
+.knows-edit { display: grid; gap: 8px; padding: 10px 0 12px; border-top: 1px solid var(--line); }
+.knows-edit input, .knows-edit select { border: 1px solid var(--line-2); border-radius: 12px; padding: 0 12px; min-height: 44px; background: #fff; font-size: 15px; min-width: 0; }
+.knows-edit .row { display: flex; gap: 8px; justify-content: flex-end; }
+.mem.note .taste-add { flex: 1; margin: 0; }
+
+/* ---------- Decorate his room (decor-ui.js) ----------
+   The sheet leaves the room in view: no dimming, a shorter card on a phone (the bear box shrinks and lifts so
+   the camera pulls back and shows the room above it), docked to the right on a wide screen. */
+.dc-open { width: 100%; margin-top: 12px; }
+.decor-sheet { background: none; backdrop-filter: none; pointer-events: none; }
+.decor-sheet .sheet-card { pointer-events: auto; max-height: 48vh; max-height: 48dvh; display: flex; flex-direction: column; padding-bottom: calc(14px + var(--safe-b)); }
+.dc-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 10px; scrollbar-width: none; flex: none; }
+.dc-tabs::-webkit-scrollbar { display: none; }
+.dc-tab { flex: none; padding: 0 13px; min-height: 34px; border-radius: 17px; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink-2); font: 600 13px/1 var(--sans); letter-spacing: .01em; }
+.dc-tab.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.dc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 2px 4px; }
+.dc-note { margin: 0 0 8px; }
+.dc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 9px; padding-bottom: 6px; }
+.dc-opt { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 6px 9px; border-radius: 14px; border: 1px solid var(--line); background: #fff; text-align: left; color: var(--ink); transition: border-color .2s, box-shadow .2s; }
+.dc-opt b { font: 600 13.5px/1.2 var(--serif); padding: 0 2px; }
+.dc-opt.on { border-color: var(--brass); box-shadow: 0 0 0 1.5px var(--brass-2) inset; }
+.dc-opt.locked { background: var(--paper-2); color: var(--ink-3); }
+.dc-opt.locked .dc-sw { filter: grayscale(.7) opacity(.55); }
+.dc-sw { position: relative; display: block; border-radius: 9px; overflow: hidden; aspect-ratio: 64 / 44; background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
+.dc-sw svg { display: block; width: 100%; height: 100%; }
+.dc-grid.pieces .dc-sw { display: grid; place-items: center; color: var(--ink-2); }
+.dc-sw .dc-ic { width: 38px; height: 38px; }
+.dc-tick { position: absolute; right: 5px; top: 5px; width: 20px; height: 20px; border-radius: 50%; background: var(--brass); color: #fff; display: grid; place-items: center; }
+.dc-tick .ic { width: 12px; height: 12px; }
+.dc-lock { display: flex; gap: 4px; align-items: flex-start; font-size: 11.5px; line-height: 1.3; color: var(--ink-3); padding: 0 2px; }
+.dc-lock .ic { width: 12px; height: 12px; flex: none; margin-top: 1px; }
+.dc-foot { display: flex; gap: 10px; justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--line); flex: none; }
+.dc-foot .primary { min-width: 120px; }
+.dc-foot button:disabled { opacity: .45; }
+body.decorating .bear-box { width: min(46vw, 25vh, 25dvh); transform: translateY(-19vh); }
+body.decorating .bubble { opacity: 0; pointer-events: none; }
+@media (min-width: 900px) {
+  .decor-sheet { justify-content: flex-end; align-items: stretch; padding: 16px; }
+  .decor-sheet .sheet-card { width: 380px; max-height: none; border-radius: 22px; animation: rise-side .35s var(--ease); }
+  .decor-sheet .grab { display: none; }
+  .dc-tabs { flex-wrap: wrap; overflow: visible; }
+  body.decorating .bear-box { width: min(30vw, 300px); transform: translateX(-190px); }
+}
+/* the flat room takes her wall colour too */
+.wall::after { content: ''; position: absolute; inset: 0; background: var(--wall-tint, transparent); mix-blend-mode: multiply; opacity: .5; transition: background 1.2s; pointer-events: none; }
+.sky-night .wall::after, body.bedtime .wall::after { opacity: .3; }

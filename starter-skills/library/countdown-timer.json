@@ -1,0 +1,76 @@
+{
+  "name": "countdown-timer",
+  "title": "Countdown Timer",
+  "description": "A calm countdown timer with a progress ring, start, pause and reset, optional presets and a chime at the end, for tea, focus sessions, workouts and games.",
+  "tags": [
+    "timer",
+    "countdown"
+  ],
+  "api": "bear.lib.countdownTimer(el, { seconds = 300, presets = [], label = 'Timer', chime = true, onDone(), onTick(secondsLeft) }) -> { start(), pause(), reset(seconds?), left(), running() }\n- presets: [{ label: '3 min', seconds: 180 }, ...] become chips (button.bl-countdown-timer-preset) that reset the timer to that length.\n- Shows the time left as m:ss in .bl-countdown-timer-time inside a ring; button.bl-countdown-timer-go toggles Start/Pause; button.bl-countdown-timer-reset resets.\n- Uses wall-clock time, so it stays right if the page is throttled. When it reaches zero it plays a chime (unless chime:false), calls onDone and shows \"Done\".",
+  "css": ".bl-countdown-timer{display:flex;flex-direction:column;align-items:center;gap:14px}\n.bl-countdown-timer-ring{position:relative;width:min(64vw,230px);aspect-ratio:1}\n.bl-countdown-timer-ring svg{width:100%;height:100%;transform:rotate(-90deg)}\n.bl-countdown-timer-ring circle{fill:none;stroke-width:7}\n.bl-countdown-timer-track{stroke:var(--bk-line,rgba(36,29,24,.1))}\n.bl-countdown-timer-arc{stroke:var(--bk-forest,#3d5c4a);stroke-linecap:round;transition:stroke-dashoffset .25s linear}\n.bl-countdown-timer.done .bl-countdown-timer-arc{stroke:var(--bk-brass,#9f7a43)}\n.bl-countdown-timer-face{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}\n.bl-countdown-timer-time{font:600 clamp(34px,11vw,46px) var(--bk-serif,serif);color:var(--bk-ink,#241d18);font-variant-numeric:tabular-nums}\n.bl-countdown-timer-label{font:600 11.5px var(--bk-sans,sans-serif);letter-spacing:.08em;text-transform:uppercase;color:var(--bk-ink-3,#6f655b)}\n.bl-countdown-timer-btns{display:flex;gap:10px}\n.bl-countdown-timer-presets{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}",
+  "js": "bear.lib.countdownTimer = function (el, opts) {\n  opts = opts || {};\n  var total = Math.max(1, Math.round(+opts.seconds || 300));\n  var left = total * 1000;\n  var endAt = 0, tick = 0, isDone = false;\n  var C = 2 * Math.PI * 46;\n  el.classList.add('bl-countdown-timer');\n  var presets = (opts.presets || []).map(function (p, i) { return '<button type=\"button\" class=\"bk-chip bl-countdown-timer-preset\" data-i=\"' + i + '\">' + bear.ui.esc(p.label || (Math.round(p.seconds / 60) + ' min')) + '</button>'; }).join('');\n  el.innerHTML = '<div class=\"bl-countdown-timer-ring\"><svg viewBox=\"0 0 100 100\" aria-hidden=\"true\"><circle class=\"bl-countdown-timer-track\" cx=\"50\" cy=\"50\" r=\"46\"/><circle class=\"bl-countdown-timer-arc\" cx=\"50\" cy=\"50\" r=\"46\" stroke-dasharray=\"' + C + '\" stroke-dashoffset=\"0\"/></svg><div class=\"bl-countdown-timer-face\"><span class=\"bl-countdown-timer-time\" role=\"timer\" aria-live=\"off\"></span><span class=\"bl-countdown-timer-label\">' + bear.ui.esc(opts.label || 'Timer') + '</span></div></div>' +\n    '<div class=\"bl-countdown-timer-btns\"><button type=\"button\" class=\"bk-btn primary bl-countdown-timer-go\">Start</button><button type=\"button\" class=\"bk-btn quiet bl-countdown-timer-reset\">Reset</button></div>' + (presets ? '<div class=\"bl-countdown-timer-presets\">' + presets + '</div>' : '');\n  var timeEl = el.querySelector('.bl-countdown-timer-time'), arc = el.querySelector('.bl-countdown-timer-arc'), go = el.querySelector('.bl-countdown-timer-go'), labelEl = el.querySelector('.bl-countdown-timer-label');\n  function fmt(ms) { var s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }\n  function draw() {\n    timeEl.textContent = isDone ? 'Done' : fmt(left);\n    arc.setAttribute('stroke-dashoffset', String(C * (1 - left / (total * 1000))));\n    go.textContent = endAt ? 'Pause' : left < total * 1000 && !isDone ? 'Resume' : 'Start';\n    el.classList.toggle('done', isDone);\n  }\n  function step() {\n    left = Math.max(0, endAt - Date.now());\n    if (opts.onTick) opts.onTick(Math.ceil(left / 1000));\n    if (left <= 0) {\n      clearInterval(tick); endAt = 0; isDone = true;\n      if (opts.chime !== false) { try { bear.sound.play('chime'); } catch (err) {} }\n      try { bear.haptic([30, 60, 30]); } catch (err) {}\n      draw();\n      if (opts.onDone) opts.onDone();\n      return;\n    }\n    draw();\n  }\n  function start() { if (endAt) return; if (isDone || left <= 0) { left = total * 1000; isDone = false; } endAt = Date.now() + left; clearInterval(tick); tick = setInterval(step, 200); draw(); }\n  function pause() { if (!endAt) return; left = Math.max(0, endAt - Date.now()); endAt = 0; clearInterval(tick); draw(); }\n  function reset(sec) { clearInterval(tick); endAt = 0; isDone = false; if (sec) total = Math.max(1, Math.round(+sec)); left = total * 1000; draw(); }\n  go.onclick = function () { if (endAt) pause(); else start(); try { bear.sound.play('tap'); } catch (err) {} };\n  el.querySelector('.bl-countdown-timer-reset').onclick = function () { reset(); };\n  el.querySelectorAll('.bl-countdown-timer-preset').forEach(function (b) {\n    b.onclick = function () { var p = opts.presets[+b.dataset.i]; el.querySelectorAll('.bl-countdown-timer-preset').forEach(function (x) { x.classList.toggle('on', x === b); }); if (p.label && opts.relabel !== false) labelEl.textContent = p.label; reset(p.seconds); };\n  });\n  draw();\n  return { start: start, pause: pause, reset: reset, left: function () { return Math.ceil((endAt ? Math.max(0, endAt - Date.now()) : left) / 1000); }, running: function () { return !!endAt; } };\n};",
+  "tests": [
+    {
+      "name": "counts down to Done and calls onDone",
+      "html": "<div id=\"t\"></div><p id=\"out\"></p><script>window.T = bear.lib.countdownTimer(document.getElementById('t'), { seconds: 1, label: 'Steep', onDone: function () { document.getElementById('out').textContent = 'finished'; } });</script>",
+      "steps": [
+        {
+          "expectText": "0:01"
+        },
+        {
+          "tap": ".bl-countdown-timer-go"
+        },
+        {
+          "check": "T.running()"
+        },
+        {
+          "wait": 1400
+        },
+        {
+          "expectText": "finished"
+        },
+        {
+          "check": "document.querySelector('.bl-countdown-timer-time').textContent === 'Done' && !T.running()"
+        }
+      ]
+    },
+    {
+      "name": "presets reset the length; pause and reset work",
+      "html": "<div id=\"t\"></div><script>window.T = bear.lib.countdownTimer(document.getElementById('t'), { seconds: 300, presets: [{ label: 'Green tea', seconds: 120 }, { label: 'Black tea', seconds: 240 }] });</script>",
+      "steps": [
+        {
+          "expectText": "5:00"
+        },
+        {
+          "tap": ".bl-countdown-timer-preset[data-i='1']"
+        },
+        {
+          "expectText": "4:00"
+        },
+        {
+          "expectText": "Black tea"
+        },
+        {
+          "tap": ".bl-countdown-timer-go"
+        },
+        {
+          "expectText": "Pause"
+        },
+        {
+          "tap": ".bl-countdown-timer-go"
+        },
+        {
+          "expectText": "Resume"
+        },
+        {
+          "tap": ".bl-countdown-timer-reset"
+        },
+        {
+          "expectText": "4:00"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

@@ -29,7 +29,10 @@ export function costOf(model, usage = {}) {
   const p = priceOf(model);
   const input = (usage.promptTokenCount || 0) + (usage.toolUsePromptTokenCount || 0);
   const output = (usage.candidatesTokenCount || usage.responseTokenCount || 0) + (usage.thoughtsTokenCount || 0);
-  return (input * p.in + output * p.out) / 1e6;
+  // Prompt tokens served from Gemini's cache are billed at a fraction of the input price (a quarter, to stay on
+  // the safe side of Google's discount); they are already included in promptTokenCount.
+  const cached = Math.min(input, usage.cachedContentTokenCount || 0);
+  return ((input - cached) * p.in + cached * p.in * 0.25 + output * p.out) / 1e6;
 }
 
 export function record(kind, model, usage) {
@@ -101,25 +104,48 @@ export async function quickText({ prompt, system, model, maxOutputTokens = 800, 
 
 // Returns { mime, data(base64), sampleRate } of 16-bit PCM wrapped in a WAV.
 const ttsCache = new Map();
+const TTS_BACKUPS = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
+const ttsResting = new Map();
+const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation from southern England, never American' };
 export async function speak(text, { voice } = {}) {
   assertBudget();
   const cfg = config();
   voice ||= cfg.voice;
-  const key = `${voice}|${text}`;
+  const key = `${voice}|${cfg.accent || ''}|${text}`;
   if (ttsCache.has(key)) return ttsCache.get(key);
   const model = cfg.models.tts;
-  // Only the words: this TTS model reads any style instruction out loud and refuses system instructions,
-  // so the voice itself carries the personality.
-  const prompt = text;
-  const resp = await ai.models.generateContent({
-    model,
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    config: {
-      responseModalities: ['AUDIO'],
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-    },
-  });
-  record('tts', model, resp.usageMetadata);
+  // A plain "say this in a British accent:" prefix gets read out loud, and the language code alone is not
+  // enough (slangy lines come out American). Director's notes above a TRANSCRIPT heading are followed and never
+  // spoken, so the accent goes there.
+  const note = ACCENT_NOTES[cfg.accent];
+  const prompt = note ? `# AUDIO PROFILE: a gentle, warm-hearted teddy bear\n## DIRECTOR'S NOTES\nAccent: ${note}.\nStyle: warm and friendly.\n## TRANSCRIPT\n${text}` : text;
+  // Each speech model has its own daily request quota (100 a day on some keys). When one is used up it rests
+  // until Google says it resets, and the next one speaks instead, so his voice never just stops.
+  let resp, used;
+  for (const m of [...new Set([model, ...TTS_BACKUPS])]) {
+    if ((ttsResting.get(m) || 0) > Date.now()) continue;
+    try {
+      resp = await ai.models.generateContent({
+        model: m,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          // The language code backs up the director's notes (en-GB = British).
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent ? { languageCode: cfg.accent } : {}) },
+        },
+      });
+      used = m;
+      break;
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (!/429|quota|RESOURCE_EXHAUSTED|404|not found/i.test(msg)) throw e;
+      const wait = +(/retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1] || 600);
+      ttsResting.set(m, Date.now() + Math.min(wait, 86400) * 1000);
+      log('speech model resting', m, `${Math.round(wait / 60)} min`);
+    }
+  }
+  if (!resp) throw new Error('Every speech model is resting (daily quota); try again later');
+  record('tts', used, resp.usageMetadata);
   const part = resp.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
   if (!part) throw new Error('No audio came back');
   let { mimeType, data } = part.inlineData;

@@ -19,13 +19,20 @@ import { initDesigner, publicWardrobe, wear, thumbPath, room, currentOutfit, des
 import { backupNow, listBackups, BACKUP_DIR } from './backup.js';
 import { DATA } from './util.js';
 import { chromePath, closeBrowser } from './harness.js';
-import { runTool } from './sandbox.js';
+import { runAbility } from './abilities.js';
 import { initWeather, weather, setPlace, refreshWeather } from './weather.js';
 import { initMilestones, reachedMilestones, season } from './milestones.js';
+import { initDecor, decorState, setDecor } from './decor.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
+import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
+import { handleShareTarget, sharedApi } from './share.js';
+import { passkeyApi } from './passkeys.js';
+import { extraRoutes, initSkillApi } from './skill-api.js';
+import { mindApi } from './mind-api.js';
+import { recordAnswer } from './offers.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -74,10 +81,13 @@ const MIME = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm', // on-device speech and face models (public/vendor), compiled while downloading
 };
 const APP_CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  // 'wasm-unsafe-eval' lets the page compile WebAssembly (the wake-word and face models, run on the device);
+  // it does not allow eval() of JavaScript. Chrome also runs them in workers without it, other browsers may not.
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' data: blob:",
@@ -122,11 +132,14 @@ onUsage((s) => broadcast('spend', s));
 moments.initMoments({ apps: () => appStreams.size, live: liveSessions, broadcast, note: noteToSessions });
 initDoctor();
 initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
+initSkillApi();
 initWeather({ broadcast });
 initMilestones({ broadcast });
+initDecor({ broadcast });
 initBedtime({ broadcast });
 initTaste();
 initRemote({ port: PORT });
+initCalendar({ broadcast });
 
 function state() {
   const c = config();
@@ -149,6 +162,7 @@ function state() {
     outfit: currentOutfit(),
     proactive: c.proactive,
     selfRepair: c.selfRepair !== false,
+    sketches: c.sketches !== false,
     pushKey: moments.pushKey(),
     pushDevices: moments.pushDevices(),
     unseen: moments.unseen().length,
@@ -184,6 +198,8 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = req.method;
+  // The workshop's own routes (live preview, skill SDK, quick tweaks, lessons): see skill-api.js.
+  if (await extraRoutes(req, res, url, { isAuthed })) return;
 
   // Skill frames, screenshots and pictures carry their own signed token, because the sandboxed frame
   // has an opaque origin and the harness has no cookie.
@@ -223,6 +239,13 @@ async function route(req, res) {
     return sendJSON(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}` });
   }
 
+  // Passkeys sign in before the login check (the rest of their routes check it themselves).
+  if (p.startsWith('/api/passkeys') && !isFunnel(req)) {
+    return passkeyApi(req, res, p, m, { authed: isAuthed(req), enabled: !!PASS, wait: loginWait, failed: loginFailed, cookie: loginSucceeded });
+  }
+  // The Android share sheet posts here (the app is a share target); it needs the normal login cookie.
+  if (p === '/share' && m === 'POST') return handleShareTarget(req, res, { isAuthed });
+
   if (p.startsWith('/api/')) {
     if (!isAuthed(req)) return sendJSON(res, 401, { error: 'locked', needsPassphrase: !!PASS });
     return api(req, res, url, p, m);
@@ -250,6 +273,12 @@ function loginFailed() {
   }
 }
 
+// A sign-in that worked (passkey): clears the wrong tries and returns the same cookie the passphrase gives.
+function loginSucceeded(req) {
+  loginFails.length = 0;
+  return `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${isSecure(req) ? '; Secure' : ''}`;
+}
+
 async function api(req, res, url, p, m) {
   let mm;
   if (p === '/api/state' && m === 'GET') return sendJSON(res, 200, state());
@@ -269,6 +298,7 @@ async function api(req, res, url, p, m) {
       await textTurn({
         text: clip(body.text, 4000),
         image: body.image,
+        senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
         onDelta: (t) => s.send('delta', { text: t }),
         fx: (e) => s.send('fx', e),
       });
@@ -357,12 +387,10 @@ async function api(req, res, url, p, m) {
         }
         case 'tool': {
           const n = s.live || s.pending;
-          const code = skills.readFiles(sid, n)['tools.js'];
-          if (!code) return sendJSON(res, 400, { error: 'This skill has no abilities' });
-          const ctx = { now: new Date().toISOString(), timezone: config().timezone, localTime: new Date().toLocaleString('en-US', { timeZone: config().timezone }), user: { name: config().herName }, storage: skills.getStorage(sid) };
-          const r = await runTool(code, String(body.name), body.input || {}, ctx);
-          if (r.ok && r.storage) skills.setStorage(sid, r.storage);
-          return sendJSON(res, 200, r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error });
+          if (!skills.readFiles(sid, n)['tools.js']) return sendJSON(res, 400, { error: 'This skill has no abilities' });
+          // The shared runner: approved-site lookups and other skills' abilities work here too; it saves storage.
+          const r = await runAbility(sid, String(body.name), body.input || {}, { version: n });
+          return sendJSON(res, 200, r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error, ...(r.needsApproval ? { needsApproval: r.needsApproval } : {}) });
         }
         case 'ask': {
           const text = await quickText({
@@ -424,6 +452,7 @@ async function api(req, res, url, p, m) {
     const it = moments.declineNotice(mm[1]);
     if (!it) return sendJSON(res, 404, { error: 'no such notice' });
     if (it.action?.type === 'suggest') recordTaste('idea-declined', { idea: it.text, skill: it.action.skillId || undefined });
+    if (it.action?.offerKey) recordAnswer(it.action.offerKey, false, { text: it.text });
     return sendJSON(res, 200, { ok: true });
   }
   if ((mm = p.match(/^\/api\/moments\/(t[a-z0-9]+)$/)) && m === 'DELETE') return sendJSON(res, 200, moments.cancelMoment(mm[1]));
@@ -464,6 +493,11 @@ async function api(req, res, url, p, m) {
     return sendFile(res, f, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' });
   }
   if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, { ...room(), season: season(), milestones: reachedMilestones() });
+  if (p === '/api/decor' && m === 'GET') return sendJSON(res, 200, decorState());
+  if (p === '/api/decor' && m === 'POST') {
+    const r = setDecor(await readBody(req), { by: 'her' });
+    return r.ok ? sendJSON(res, 200, { ok: true, current: r.decor, changed: r.changed }) : sendJSON(res, r.status, { error: r.error, unlock: r.unlock });
+  }
 
   // what he has learned about her taste
   if (p === '/api/taste' && m === 'GET') return sendJSON(res, 200, { notes: tasteNotes() });
@@ -477,6 +511,14 @@ async function api(req, res, url, p, m) {
   }
 
   if (p === '/api/doctor' && m === 'GET') return sendJSON(res, 200, doctorStatus());
+  // her calendar (the address itself never comes back, only a masked version) and things she shared
+  if (p === '/api/calendar' && m === 'GET') return sendJSON(res, 200, calendarStatus());
+  if (p === '/api/calendar' && m === 'POST') {
+    const r = await setCalendarSettings((await readBody(req)) || {});
+    return r.ok ? sendJSON(res, 200, r) : sendJSON(res, r.status || 400, { error: r.error });
+  }
+  if (p.startsWith('/api/shared') && (await sharedApi(req, res, p, m))) return;
+  if (p.startsWith('/api/mind') && (await mindApi(req, res, p, m))) return;
   if (p === '/api/backup' && m === 'POST') return sendJSON(res, 200, await backupNow());
 
   return sendJSON(res, 404, { error: 'not found' });
@@ -486,6 +528,7 @@ async function api(req, res, url, p, m) {
 function ideaAccepted(body, s) {
   const it = moments.acceptIdea({ noticeId: typeof body.notice === 'string' ? body.notice : null, request: String(body.request || '').trim() });
   if (it) recordTaste('idea-accepted', { idea: it.text, skill: s?.id, name: s?.name });
+  if (it?.action?.offerKey) recordAnswer(it.action.offerKey, true);
   return !!it;
 }
 

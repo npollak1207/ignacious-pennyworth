@@ -1,6 +1,7 @@
 // Pop-out: on desktop Chrome, the bear can float in its own always-on-top window
 // (Document Picture-in-Picture) while she works in other apps. The conversation keeps running here.
 import { $ } from './ui.js';
+import { Bear } from './bear.js';
 
 export function setupPip(app) {
   if (!('documentPictureInPicture' in window)) return null;
@@ -30,6 +31,7 @@ export function setupPip(app) {
     }
     win.document.body.className = 'pip';
     win.document.body.style.background = getComputedStyle($('#app')).backgroundImage;
+    if (app.world) return popWorld(win);
     const box = $('#bearBox');
     const home = box.parentElement;
     const next = box.nextSibling;
@@ -48,5 +50,29 @@ export function setupPip(app) {
       cap = null;
     });
   };
+  // With the 3D world, the floating window gets a light flat bear that mirrors everything the 3D one does
+  // (one WebGL scene is enough to keep running).
+  async function popWorld(w) {
+    const { mirrorBears } = await import('./world/world.js');
+    const holder = w.document.createElement('div');
+    holder.className = 'bear-box';
+    w.document.body.appendChild(holder);
+    const flat = new Bear(holder);
+    flat.setWindow(w);
+    if (app.state?.outfit) flat.setOutfit(app.state.outfit);
+    const main = app.bear;
+    app.bear = mirrorBears(main, flat);
+    cap = w.document.createElement('div');
+    cap.className = 'pip-caption';
+    w.document.body.appendChild(cap);
+    w.addEventListener('pointermove', (e) => flat.lookAtPoint(e.clientX, e.clientY));
+    w.addEventListener('pagehide', () => {
+      flat.destroy();
+      app.bear = main;
+      win = null;
+      cap = null;
+    });
+  }
+
   return api;
 }

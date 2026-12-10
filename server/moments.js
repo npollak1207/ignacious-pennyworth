@@ -10,7 +10,7 @@ import { parts, zonedToDate, addLocalDays, human, minutesOf, daysBetween } from 
 import { quickText, spendToday } from './gemini.js';
 import { coreMemories, diary, history } from './memory.js';
 import * as skills from './skills.js';
-import { runTool } from './sandbox.js';
+import { runAbility } from './abilities.js';
 import { weatherLine } from './weather.js';
 
 const F = {
@@ -304,15 +304,16 @@ async function line(prompt) {
 function context() {
   const c = config();
   const mems = coreMemories(25)
-    .map((f) => `- ${f.text}`)
+    .map((f) => (typeof f === 'string' ? f : `- ${f.text}`))
     .join('\n');
+  const calendar = ch.calendarToday?.() || '';
   const lastDiary = diary().slice(-2).map((d) => `- ${d.text}`).join('\n');
   const today = upcomingMoments().filter((m) => Date.parse(m.at) - Date.now() < 36 * 3600_000);
   return `You are ${c.bearName}, a cuddly, warm, playful teddy bear who lives on ${c.herName}'s phone; ${c.creatorName} made you for her.
 What you know about her:\n${mems || '- (nothing yet)'}
 Your latest diary entries:\n${lastDiary || '- (none yet)'}
 Coming up soon (already scheduled; don't repeat these word for word):\n${today.map((m) => `- ${m.when}: ${m.text}`).join('\n') || '- nothing'}
-It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date())}.${weatherLine() ? `\n${weatherLine()}` : ''}`;
+It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date())}.${weatherLine() ? `\n${weatherLine()}` : ''}${calendar ? `\n${calendar}` : ''}${ch.intentionsToday?.() ? `\n${ch.intentionsToday()}` : ''}`;
 }
 
 routine('morning-hello', {
@@ -320,7 +321,7 @@ routine('morning-hello', {
   windowMin: 150,
   enabled: () => pro().morning !== false && awake(),
   run: async () => {
-    const text = await line(`${context()}\n\nWrite your good-morning message to her: one or two short sentences, warm and specific (mention something real you know or something coming up today if there is one). Spoken aloud, so no emojis, lists, quotes or stage directions. Reply with just the message.`);
+    const text = await line(`${context()}\n\nWrite your good-morning message to her: one or two short sentences, warm and specific (mention something real you know or something coming up today if there is one; if her calendar has plans today, weave the main one or two in naturally, never as a list). Spoken aloud, so no emojis, lists, quotes or stage directions. Reply with just the message.`);
     if (text) await deliver({ kind: 'morning', text });
   },
 });
@@ -360,16 +361,15 @@ async function runSkillSchedules() {
       writeJSON(F.state, st);
       // One skill's check failing never stops the others.
       try {
-        const code = skills.readFiles(s.id, s.live)['tools.js'];
-        if (!code) continue;
-        const ctx = { now: new Date().toISOString(), timezone: c.timezone, localTime: new Date().toLocaleString('en-US', { timeZone: c.timezone }), user: { name: c.herName }, storage: skills.getStorage(s.id) };
-        const r = await runTool(code, sch.tool, sch.input || {}, ctx);
+        if (!skills.readFiles(s.id, s.live)['tools.js']) continue;
+        // Through the same runner as everywhere else, so abilities that look things up online (approved sites)
+        // or use another skill work in scheduled checks too; storage is saved by the runner.
+        const r = await runAbility(s.id, sch.tool, sch.input || {}, { version: s.live, mark: false });
         if (!r.ok) {
           log('skill schedule failed', key, r.error);
-          ch.reportError(s.id, s.live, r.error, 'schedule');
+          if (!r.needsApproval) ch.reportError(s.id, s.live, r.error, 'schedule');
           continue;
         }
-        if (r.storage && JSON.stringify(r.storage) !== JSON.stringify(ctx.storage)) skills.setStorage(s.id, r.storage);
         const notify = typeof r.result?.notify === 'string' ? r.result.notify.trim() : '';
         if (notify) await deliver({ kind: 'skill', text: notify, action: { type: 'open_skill', skillId: s.id, version: s.live } });
       } catch (e) {

@@ -1,7 +1,12 @@
 // The journal (what the bear remembers, its diary, past chats) and the settings sheet.
 import { $, $$, esc, api, toast, openSheet, closeSheet, ago } from './ui.js';
 import { icon } from './icons.js';
-import { wakeSupported } from './wake.js';
+import { wakeSupported, TAKES } from './wake.js';
+import { faceSupported } from './senses/face.js';
+import { renderCalendar } from './calendar-ui.js';
+import { renderPasskeys } from './passkeys-ui.js';
+import { renderShared } from './share-ui.js';
+import { renderKnows } from './knows-ui.js';
 
 export class Panels {
   constructor(app) {
@@ -45,6 +50,17 @@ export class Panels {
       this.renderWake();
     };
     $('#wakeTrain').onclick = () => this.trainWake();
+    $('#wakeTest').onclick = () => this.testWake();
+    $('#seeToggle').onchange = (e) => {
+      this.app.senses?.face.setEnabled(e.target.checked);
+      this.renderSee();
+    };
+    $('#graphicsSel').value = localStorage.getItem('ig-graphics') || 'auto';
+    $('#graphicsSel').onchange = (e) => {
+      localStorage.setItem('ig-graphics', e.target.value);
+      toast('Changing the graphics…');
+      setTimeout(() => location.reload(), 600);
+    };
     $('#furToggle').onchange = (e) => {
       localStorage.setItem('brumm-fur', e.target.checked ? '1' : '0');
       app.bear.setFur(e.target.checked);
@@ -156,6 +172,10 @@ export class Panels {
           this.renderJournal();
         };
       }
+    } else if (this.tab === 'knows') {
+      renderKnows(body, this.app);
+    } else if (this.tab === 'shared') {
+      renderShared(body, this.app);
     } else if (this.tab === 'diary') {
       const d = [...m.diary].reverse();
       body.innerHTML = d.length
@@ -190,6 +210,7 @@ export class Panels {
     f.pIdeas.checked = pr.ideas !== false;
     f.pOutfits.checked = pr.outfits !== false;
     f.selfRepair.checked = st.selfRepair !== false;
+    if (f.sketches) f.sketches.checked = st.sketches !== false;
     f.pBedtime.checked = pr.bedtime === true;
     f.pBedtimeAt.value = pr.bedtimeAt || '22:30';
     f.units.value = st.units || 'F';
@@ -200,7 +221,11 @@ export class Panels {
     $('#wxInfo').textContent = st.location ? (w ? `Now in ${w.place || st.location.name}: ${Math.round(w.temp)}°${w.units || ''}, ${w.kind}. Only the town's coordinates are sent to Open-Meteo.` : 'Looking outside…') : 'Set her town and his window shows the real weather there.';
     this.renderRemote();
     this.renderWake();
+    this.renderSee();
+    if (this.app.senses) this.app.senses.face.onChange = () => this.renderSee();
     this.renderPush();
+    renderCalendar(this.app);
+    renderPasskeys(this.app);
     openSheet('sheetSettings');
     try {
       const u = await api('/api/usage');
@@ -228,15 +253,18 @@ export class Panels {
     $('#wakeToggle').disabled = !ok;
     $('#wakeTrain').hidden = !ok;
     $('#wakeTrain').lastChild.textContent = w.ready ? 'Teach it again' : 'Teach it my voice';
+    $('#wakeTest').classList.toggle('hidden', !ok || !w.ready);
+    const how = w.emb?.templates?.length ? 'by a small speech model' : 'by a simple sound matcher';
     $('#wakeInfo').textContent = !ok
       ? 'Needs the secure home address (https) to use the microphone.'
       : w.ready
-        ? 'Recognised on this device from your three recordings. Nothing leaves the phone until he wakes up.'
-        : 'Record the phrase three times first, so it knows your voice.';
+        ? `Recognised on this device ${how}, from your recordings. Nothing leaves the phone until he wakes up.`
+        : `Record the phrase ${TAKES} times first, so it knows your voice.`;
   }
 
   async trainWake() {
     const box = $('#wakeTrainBox');
+    this.app.wake.stopTest?.();
     try {
       await this.app.wake.train(box, this.app.nick);
       this.app.bear.act('nod');
@@ -244,6 +272,58 @@ export class Panels {
       box.innerHTML = `<p>${esc(e.message || 'The microphone did not start.')}</p>`;
     }
     this.renderWake();
+  }
+
+  // "Try it": a live meter of how close each try comes; the mark is where he would wake up.
+  async testWake() {
+    const w = this.app.wake;
+    const box = $('#wakeTrainBox');
+    if (w.testing) return w.stopTest();
+    box.classList.remove('hidden');
+    box.innerHTML = `<p>Say “Hey ${esc(this.app.nick)}”, or anything else, and watch the bar. Past the line, he would wake up.</p><div class="wake-meter"><i></i><b></b></div><p class="fine" id="wakeTestMsg">Listening…</p>`;
+    $('#wakeTest').lastChild.textContent = 'Stop';
+    let decay;
+    const bar = box.querySelector('.wake-meter i');
+    try {
+      await w.test((r) => {
+        // the mark sits at two thirds: score 1 = just enough
+        const pct = Math.round(Math.min(1, (r.score || 0) / 1.5) * 100);
+        if (pct >= parseFloat(bar.style.width || '0') || !decay) bar.style.width = `${pct}%`;
+        clearTimeout(decay);
+        decay = setTimeout(() => (bar.style.width = '0%'), 900);
+        if (r.fired) {
+          box.querySelector('#wakeTestMsg').textContent = `Heard it: ${this.app.nick} would wake up.`;
+          box.querySelector('.wake-meter').classList.add('hit');
+          setTimeout(() => box.querySelector('.wake-meter')?.classList.remove('hit'), 1200);
+          this.app.bear.setMood('curious', 1500);
+        }
+      });
+      const msg = box.querySelector('#wakeTestMsg');
+      if (msg) msg.textContent = 'Done. If it misses you often, teach it again a little closer to the phone.';
+    } catch (e) {
+      box.innerHTML = `<p>${esc(e.message || 'The microphone did not start.')}</p>`;
+    } finally {
+      clearTimeout(decay);
+      $('#wakeTest').lastChild.textContent = 'Try it';
+    }
+  }
+
+  renderSee() {
+    const face = this.app.senses?.face;
+    const ok = faceSupported() && !!face;
+    $('#seeToggle').checked = ok && face.enabled;
+    $('#seeToggle').disabled = !ok;
+    const s = face?.stats;
+    $('#seeInfo').textContent = !ok
+      ? 'Needs the secure home address (https) to use the camera.'
+      : face.err
+        ? face.err
+        : face.running && s?.fps
+          ? `On: eye contact and a smile back, worked out on this phone (${s.fps} checks a second). No picture is kept or sent anywhere.`
+          : 'The front camera is read on this phone while the app is open: no picture is kept or sent anywhere.';
+    // the first frames take a moment: show the "On" line once they come
+    clearTimeout(this.seeTimer);
+    if (ok && face.enabled && !s?.fps && !face.err) this.seeTimer = setTimeout(() => !$('#sheetSettings').hidden && this.renderSee(), 1500);
   }
 
   async renderPush() {
@@ -277,7 +357,9 @@ export class Panels {
   async preview() {
     const voice = $('#voiceSelect').value;
     try {
-      const a = await api('/api/tts', { text: `Hi ${this.app.state.herName}! This is what I'd sound like.`, voice });
+      // The voice test line (her name comes from Settings, so it is never written into the code).
+      const her = ($('#settingsForm [name="herName"]')?.value || this.app.state.herName || '').trim() || 'She';
+      const a = await api('/api/tts', { text: `${her} is a total simp and can't even figure out what this is for.`, voice });
       this.app.bear.act('wave');
       await this.app.audio.playEncoded(a.data);
     } catch {
@@ -295,6 +377,7 @@ export class Panels {
       approval: f.approval.value,
       proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked, bedtime: f.pBedtime.checked, bedtimeAt: f.pBedtimeAt.value || '22:30' },
       selfRepair: f.selfRepair.checked,
+      ...(f.sketches ? { sketches: f.sketches.checked } : {}),
       units: f.units.value,
       keepAwake: f.keepAwake.checked,
     };

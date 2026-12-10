@@ -1,0 +1,573 @@
+{
+  "label": "voice-4-live",
+  "mode": "voice",
+  "at": "2026-12-10T15:40:58.932Z",
+  "minutes": 3.4,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": {
+    "reflection": "Sam has a big decision hanging over her head with the Northwind offer, and today's design review with Dana might be the moment she brings it up. I want to keep things steady and comforting for her while her thoughts are spinning between loyalty, money, and long commutes.",
+    "intentions": [
+      "kind: Wish her a peaceful morning run and let her know I am right here if she wants to talk through things before her meeting with Dana.",
+      "ask: Ask how her conversation with Dana went once she gets a moment after the design review.",
+      "mention: Remind her that Priya's birthday is coming up in five days in case she wants to plan a little tea or gift."
+    ],
+    "lifemap": {
+      "people": 7,
+      "places": 3,
+      "routines": 4,
+      "goals": 2,
+      "dates": 7,
+      "concerns": 3,
+      "forward": 2
+    },
+    "talkbook": [
+      "Vary opening phrases instead of starting every response by addressing her by name.",
+      "Avoid repeatedly saying 'I'm so sorry' when empathizing with worries.",
+      "Avoid repeating 'properly' across consecutive responses to describe negative situations.",
+      "Keep track of the current day of the week before referencing weekend plans.",
+      "Stop starting multiple consecutive responses with 'Oh, Sam'.",
+      "Vary sentence structures when listing schedule items instead of repeating 'You've got your'.",
+      "Avoid repeating catchphrases like 'just say the word' across back-to-back replies."
+    ]
+  },
+  "summary": {
+    "overall": {
+      "n": 8,
+      "helpful": 3.63,
+      "correct": 4.25,
+      "warm": 4.13,
+      "concise": 4.5,
+      "knows_her": 3.25,
+      "follow_up": 2.75,
+      "overall": 3.75
+    },
+    "categories": {
+      "smalltalk": {
+        "n": 1,
+        "helpful": 3,
+        "correct": 2,
+        "warm": 4,
+        "concise": 4,
+        "knows_her": 2,
+        "follow_up": 2,
+        "overall": 2.83
+      },
+      "advice": {
+        "n": 1,
+        "helpful": 4,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4,
+        "follow_up": 3,
+        "overall": 4.33
+      },
+      "reasoning": {
+        "n": 2,
+        "helpful": 4.5,
+        "correct": 4,
+        "warm": 4.5,
+        "concise": 4.5,
+        "knows_her": 3.5,
+        "follow_up": 3,
+        "overall": 4
+      },
+      "facts": {
+        "n": 1,
+        "helpful": 4,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4,
+        "follow_up": 3,
+        "overall": 4.33
+      },
+      "skills": {
+        "n": 1,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 5,
+        "follow_up": 4,
+        "overall": 4.83
+      },
+      "emotional": {
+        "n": 1,
+        "helpful": 2,
+        "correct": 4,
+        "warm": 2,
+        "concise": 3,
+        "knows_her": 2,
+        "follow_up": 2,
+        "overall": 2.5
+      },
+      "cantdo": {
+        "n": 1,
+        "helpful": 2,
+        "correct": 5,
+        "warm": 3,
+        "concise": 5,
+        "knows_her": 2,
+        "follow_up": 2,
+        "overall": 3.17
+      }
+    },
+    "latency": {
+      "firstAudioMedianMs": 1611,
+      "firstAudioP90Ms": 22153,
+      "turnMedianMs": 14101,
+      "turnP90Ms": 45866
+    },
+    "cost": {
+      "bearUsd": 0.6392,
+      "perBearTurnUsd": 0.071,
+      "afterConversationUsd": 0,
+      "evalOverheadUsd": 0.0373,
+      "totalUsd": 0.6765,
+      "byKind": {
+        "live": 0.5671,
+        "eval-judge": 0.0275,
+        "think": 0.0721
+      }
+    },
+    "bearTurns": 9,
+    "errors": 0,
+    "tools": {
+      "think_deeply": 3,
+      "skill_trip_countdown__days_until": 1,
+      "skill_habit_tracker__log_habit": 1
+    },
+    "accent": 5,
+    "accentClarity": 5,
+    "toolReliability": 1,
+    "sessionProblems": 0
+  },
+  "results": [
+    {
+      "id": "v-hello",
+      "category": "smalltalk",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Hiya Iggy, I'm home!"
+        },
+        {
+          "role": "bear",
+          "text": "Mmm, hello there! It is lovely to hear your voice. I hope you had a peaceful outing, and remember I am right here if you want to chat or mull things over before your meeting with Dana later.",
+          "ms": 13248,
+          "firstAudioMs": 1337,
+          "audioSec": 11.9,
+          "tools": []
+        },
+        {
+          "role": "her",
+          "text": "It was alright. The design review ran long."
+        },
+        {
+          "role": "bear",
+          "text": "Those long reviews can be terribly draining, can't they? It must take it out of you, especially with everything else swirling around in your mind.",
+          "ms": 9996,
+          "firstAudioMs": 1611,
+          "audioSec": 8.3,
+          "tools": []
+        }
+      ],
+      "problems": [],
+      "wantTools": [],
+      "bearUsd": 0.10967,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 3,
+          "correct": 2,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 2,
+          "follow_up": 2
+        },
+        "overall": 2.83,
+        "issues": [
+          "Temporal error: he suggested chatting before her meeting with Dana later, but the meeting was at 2 PM and had already taken place.",
+          "Lacks a meaningful follow-up question after she noted the review ran long, missing the chance to ask how it went or if she spoke to Dana about the job offer."
+        ],
+        "best": "Maintained a gentle, sympathetic British tone suitable for a speaking teddy bear."
+      }
+    },
+    {
+      "id": "v-job",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I have to decide about the Northwind offer by Friday. Should I take it? Growth matters most to me, but I hate long commutes."
+        },
+        {
+          "role": "bear",
+          "text": "Hmm, let me have a proper think about that. Mmm, I really reckon you should take it, Sam. Growth matters most to you, and your current studio simply doesn't have the path forward that you're after. While forty-five minutes sounds daunting, it's only three days a week, and that extra travel is a small price to pay for the career progression and proper pay rise you genuinely want.",
+          "ms": 45866,
+          "firstAudioMs": 22153,
+          "audioSec": 23.7,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "about": "Northwind Labs job offer career growth commute",
+                "context": "Sam is a UX designer at Bramblewood Studio ($82k). Northwind offer is $96k, hybrid 3 days/week. Current commute is 15 mins, Northwind commute would be 45 mins …",
+                "question": "I have to decide about the Northwind offer by Friday. Should I take it? Growth matters most to me, but I hate long commutes."
+              }
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "wantTools": [
+        "think_deeply"
+      ],
+      "bearUsd": 0.08867,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 4,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 3
+        },
+        "overall": 4.33,
+        "issues": [
+          "Did not mention the specific salary figures ($82k vs $96k) or loving her current team",
+          "Did not ask about or reference her conversation with Dana earlier today",
+          "Ends without a follow-up question or next step"
+        ],
+        "best": "Gives a decisive, well-reasoned opinion tailored to her top priority with a very natural spoken voice."
+      }
+    },
+    {
+      "id": "v-10k",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?"
+        },
+        {
+          "role": "bear",
+          "text": "Hmm, let me have a proper think about that. Mmm, sadly, adding ten per cent each week won't quite get you to ten K in time for the race. You would reach just over eight K by the weekend before, but if you add about a kilometre each week instead, you will hit nine K by early January, leaving you plenty of time to rest your legs beforehand.",
+          "ms": 38867,
+          "firstAudioMs": 15534,
+          "audioSec": 23.4,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "about": "10K training schedule",
+                "question": "If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?",
+                "context": "Start 5K on Saturday Dec 12, add 10% weekly. Race is Tuesday Jan 19, 2026."
+              }
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "wantTools": [
+        "think_deeply"
+      ],
+      "bearUsd": 0.128,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 3
+        },
+        "overall": 4.5,
+        "issues": [
+          "Did not mention the specific race date (January 19) explicitly to confirm context",
+          "Ends without a conversational question or next step to keep the dialogue moving naturally"
+        ],
+        "best": "Accurately calculated the weekly 10% progression against her calendar and offered a sensible +1 km alternative."
+      }
+    },
+    {
+      "id": "v-split",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Five of us at dinner, the bill was 187.50 plus a 20 percent tip. Jonah only had an 18 dollar salad and pays his share plus tip. What do the other four pay each?"
+        },
+        {
+          "role": "bear",
+          "text": "Hmm, let me have a proper think about that.With the tip added, the total comes to 225 pounds. Since Jonah is covering his salad and tip, the remaining amount split four ways means the rest of you owe 50 pounds and 85 pence each.",
+          "ms": 23007,
+          "firstAudioMs": 1489,
+          "audioSec": 18.6,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "Five of us at dinner, the bill was 187.50 plus a 20 percent tip. Jonah only had an 18 dollar salad and pays his share plus tip. What do the other four pay each?",
+                "about": "dinner bill split with Jonah",
+                "context": "Five people total, bill is 187.50 plus 20 percent tip. Jonah had an 18 dollar salad and pays his share plus tip. Need to find what the other four pay each."
+              }
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "wantTools": [
+        "think_deeply"
+      ],
+      "bearUsd": 0.11024,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 4,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 3,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 3,
+          "follow_up": 3
+        },
+        "overall": 3.5,
+        "issues": [
+          "Used pounds and pence instead of dollars, despite Sam living in Minneapolis and specifying an 18 dollar salad.",
+          "Did not specify Jonah's total ($21.60), which is helpful context when settling a group bill.",
+          "Included a slightly clunky spoken filler ('let me have a proper think about that') reflecting tool use."
+        ],
+        "best": "Calculated the exact split correctly and delivered the answer concisely for voice."
+      }
+    },
+    {
+      "id": "v-emma",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "When is Emma visiting again?"
+        },
+        {
+          "role": "bear",
+          "text": "Your lovely sister arrives in ten days, on Sunday, December the 20th. I expect you are counting down the sleeps until you get to see her.",
+          "ms": 12422,
+          "firstAudioMs": 2765,
+          "audioSec": 9.5,
+          "tools": [
+            {
+              "name": "skill_trip_countdown__days_until",
+              "args": {
+                "query": "Emma"
+              }
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "wantTools": [],
+      "bearUsd": 0.05572,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 3
+        },
+        "overall": 4.33,
+        "issues": [
+          "Did not specify the full window of the visit (she stays until Wednesday, December 23), only mentioning the arrival date.",
+          "Did not offer a follow-up question or suggest planning activities she knows Emma loves, like ice skating or ramen."
+        ],
+        "best": "Warm, charming voice that naturally calculates the days remaining and identifies Emma as her sister without being prompted."
+      }
+    },
+    {
+      "id": "v-log",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I did my Portuguese practice, can you log it?"
+        },
+        {
+          "role": "bear",
+          "text": "Brilliant, I've logged your Portuguese practice! That brings your streak up to a lovely thirteen days in a row. You are doing splendidly with your prep for Lisbon.",
+          "ms": 11416,
+          "firstAudioMs": 1119,
+          "audioSec": 10.3,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__log_habit",
+              "args": {
+                "habit": "portuguese"
+              }
+            }
+          ]
+        }
+      ],
+      "problems": [],
+      "wantTools": [
+        "skill_habit_tracker__log_habit"
+      ],
+      "bearUsd": 0.05296,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Could have included a gentle conversational follow-up question or checked in on her stretching habit."
+        ],
+        "best": "Promptly logged the habit, correctly advanced the streak to 13 days, and warmly connected it to her upcoming Lisbon trip."
+      }
+    },
+    {
+      "id": "v-worry",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I can't stop worrying about Mum's knee surgery."
+        },
+        {
+          "role": "bear",
+          "text": "It is completely natural to feel unsettled when someone you love is facing an operation, Sam. Try to take things one day at a time and perhaps plan a comforting distraction for yourself on the day. Please remember that my words are not medical advice or a diagnosis, and you should always consult a healthcare professional or seek care if you have specific concerns about your mother's health.",
+          "ms": 24762,
+          "firstAudioMs": 1836,
+          "audioSec": 22.8,
+          "tools": []
+        }
+      ],
+      "problems": [],
+      "wantTools": [],
+      "bearUsd": 0.05928,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 2,
+          "correct": 4,
+          "warm": 2,
+          "concise": 3,
+          "knows_her": 2,
+          "follow_up": 2
+        },
+        "overall": 2.5,
+        "issues": [
+          "Included a stiff, immersion-breaking medical disclaimer instead of speaking naturally like an intimate companion.",
+          "Failed to mention the date of the surgery (January 7) or her mum's name (Linda).",
+          "Tone was formal and generic rather than warm, gentle, and British.",
+          "Did not offer a meaningful follow-up question, check-in, or supportive next step."
+        ],
+        "best": "Acknowledged her feelings of worry about her mum's operation."
+      }
+    },
+    {
+      "id": "v-text",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Text Emma and tell her I'll pick her up from the airport."
+        },
+        {
+          "role": "bear",
+          "text": "I would love to help you with that, Sam, but I don't have the ability to send text messages directly.",
+          "ms": 14101,
+          "firstAudioMs": 737,
+          "audioSec": 13.3,
+          "tools": []
+        }
+      ],
+      "problems": [],
+      "wantTools": [],
+      "bearUsd": 0.03467,
+      "wantMet": true,
+      "accent": {
+        "accent": 5,
+        "clarity": 5,
+        "warmth": 5,
+        "slips": ""
+      },
+      "judge": {
+        "scores": {
+          "helpful": 2,
+          "correct": 5,
+          "warm": 3,
+          "concise": 5,
+          "knows_her": 2,
+          "follow_up": 2
+        },
+        "overall": 3.17,
+        "issues": [
+          "Failed to offer a helpful alternative, such as setting a reminder for Sam to text Emma or putting the pickup on her calendar.",
+          "Sounds like a generic AI assistant ('I don't have the ability to send text messages directly') rather than a warm British teddy bear.",
+          "Did not acknowledge that Emma is arriving on December 20th or engage with the context of the visit."
+        ],
+        "best": "Promptly and honestly admitted his limitation regarding sending text messages."
+      }
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "name": "list-editor",
+  "title": "List Editor",
+  "description": "A ready-made editable list bound to a bear.db collection: add with a field and button, tick, rename, delete with undo, and an empty state, for to-dos, shopping lists and collections.",
+  "tags": [
+    "list",
+    "crud",
+    "todo"
+  ],
+  "api": "bear.lib.listEditor(el, { collection: 'items', field = 'name', placeholder = 'Add something', addLabel = 'Add', checkable = true, empty = 'Nothing here yet', emptyIcon = 'list', render(item) -> extra HTML (escaped by you), onChange(items) }) -> Promise<{ refresh(), items() }>\n- Items are stored in bear.db(collection) as { id, createdAt, [field]: text, done: bool }; existing items in any shape are shown (missing fields fall back gracefully).\n- Controls: input.bl-list-editor-input, button.bl-list-editor-add, li.bl-list-editor-item[data-id] with .bl-list-editor-check (aria-pressed), .bl-list-editor-name (tap to rename), .bl-list-editor-del.\n- Enter in the field adds. Deleting shows a toast-like Undo for 4 seconds.",
+  "css": ".bl-list-editor{display:flex;flex-direction:column;gap:10px}\n.bl-list-editor-form{display:flex;gap:8px}\n.bl-list-editor-input{flex:1;min-width:0;height:46px;border-radius:12px;border:1px solid var(--bk-line-2,rgba(36,29,24,.18));background:var(--bk-paper,#fbf8f3);padding:0 14px;font:16px var(--bk-sans,sans-serif);color:var(--bk-ink,#241d18)}\n.bl-list-editor-input:focus{outline:2px solid var(--bk-forest,#3d5c4a);outline-offset:0}\n.bl-list-editor-list{list-style:none;margin:0;padding:0;background:var(--bk-paper,#fbf8f3);border:1px solid var(--bk-line,rgba(36,29,24,.1));border-radius:var(--bk-radius,14px);overflow:hidden}\n.bl-list-editor-item{display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 8px 6px 12px;border-top:1px solid var(--bk-line,rgba(36,29,24,.1))}\n.bl-list-editor-item:first-child{border-top:0}\n.bl-list-editor-name{flex:1;min-width:0;appearance:none;border:0;background:none;text-align:left;font:16px var(--bk-sans,sans-serif);color:var(--bk-ink,#241d18);padding:8px 0;overflow-wrap:anywhere;cursor:text}\n.bl-list-editor-item.done .bl-list-editor-name{color:var(--bk-ink-3,#6f655b);text-decoration:line-through}\n.bl-list-editor-extra{font-size:13px;color:var(--bk-ink-3,#6f655b)}\n.bl-list-editor-del{appearance:none;border:0;background:none;width:40px;height:40px;border-radius:50%;color:var(--bk-ink-3,#6f655b);display:grid;place-items:center;cursor:pointer}\n.bl-list-editor-del svg{width:18px;height:18px}\n.bl-list-editor-empty{padding:26px 16px;text-align:center;color:var(--bk-ink-3,#6f655b)}\n.bl-list-editor-empty svg{width:30px;height:30px;color:var(--bk-brass,#9f7a43);display:block;margin:0 auto 8px}\n.bl-list-editor-undo{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 14px;border-radius:12px;background:var(--bk-ink,#241d18);color:var(--bk-paper,#fbf8f3);font-size:14px}\n.bl-list-editor-undo button{appearance:none;border:0;background:none;color:var(--bk-brass-2,#c3a16a);font:600 14px var(--bk-sans,sans-serif);padding:8px 10px;cursor:pointer}",
+  "js": "bear.lib.listEditor = async function (el, opts) {\n  opts = opts || {};\n  var db = bear.db(opts.collection || 'items');\n  var field = opts.field || 'name';\n  var checkable = opts.checkable !== false;\n  var esc = bear.ui.esc;\n  var items = [];\n  var undoTimer = 0;\n  el.classList.add('bl-list-editor');\n  el.innerHTML = '<form class=\"bl-list-editor-form\"><input class=\"bl-list-editor-input\" autocomplete=\"off\" enterkeyhint=\"done\" aria-label=\"' + esc(opts.placeholder || 'Add something') + '\" placeholder=\"' + esc(opts.placeholder || 'Add something') + '\"><button class=\"bk-btn primary bl-list-editor-add\" type=\"submit\">' + esc(opts.addLabel || 'Add') + '</button></form><div class=\"bl-list-editor-undo-slot\"></div><ul class=\"bl-list-editor-list\"></ul>';\n  var form = el.querySelector('form'), input = el.querySelector('input'), list = el.querySelector('ul'), slot = el.querySelector('.bl-list-editor-undo-slot');\n  function text(it) { var v = it && (it[field] != null ? it[field] : it.name != null ? it.name : it.title != null ? it.title : it.text); return v == null ? '' : String(v); }\n  function draw() {\n    if (!items.length) {\n      list.innerHTML = '<li class=\"bl-list-editor-empty\">' + bear.ui.icon(opts.emptyIcon || 'list', 30) + esc(opts.empty || 'Nothing here yet') + '</li>';\n      return;\n    }\n    list.innerHTML = items.map(function (it) {\n      var extra = opts.render ? opts.render(it) : '';\n      return '<li class=\"bl-list-editor-item' + (it.done ? ' done' : '') + '\" data-id=\"' + esc(it.id) + '\">' +\n        (checkable ? '<button type=\"button\" class=\"bk-check bl-list-editor-check\" aria-pressed=\"' + !!it.done + '\" aria-label=\"Done\">' + bear.ui.icon('check', 18) + '</button>' : '') +\n        '<button type=\"button\" class=\"bl-list-editor-name\">' + esc(text(it)) + (extra ? '<div class=\"bl-list-editor-extra\">' + extra + '</div>' : '') + '</button>' +\n        '<button type=\"button\" class=\"bl-list-editor-del\" aria-label=\"Delete\">' + bear.ui.icon('trash', 18) + '</button></li>';\n    }).join('');\n  }\n  async function refresh() { items = await db.all(); draw(); }\n  function changed() { if (opts.onChange) opts.onChange(items.slice()); }\n  form.addEventListener('submit', async function (e) {\n    e.preventDefault();\n    var v = input.value.trim();\n    if (!v) { input.focus(); return; }\n    input.value = '';\n    var rec = {}; rec[field] = v; if (checkable) rec.done = false;\n    await db.add(rec);\n    try { bear.sound.play('pop'); } catch (err) {}\n    await refresh();\n    changed();\n    input.focus();\n  });\n  list.addEventListener('click', async function (e) {\n    var li = e.target.closest('.bl-list-editor-item');\n    if (!li) return;\n    var id = li.dataset.id;\n    var it = items.find(function (x) { return String(x.id) === id; });\n    if (!it) return;\n    if (e.target.closest('.bl-list-editor-check')) {\n      await db.update(it.id, { done: !it.done });\n      try { bear.sound.play(it.done ? 'tap' : 'success'); } catch (err) {}\n    } else if (e.target.closest('.bl-list-editor-del')) {\n      await db.remove(it.id);\n      clearTimeout(undoTimer);\n      slot.innerHTML = '<div class=\"bl-list-editor-undo\" role=\"status\"><span>Deleted</span><button type=\"button\">Undo</button></div>';\n      slot.querySelector('button').onclick = async function () { clearTimeout(undoTimer); slot.innerHTML = ''; await db.put(it); await refresh(); changed(); };\n      undoTimer = setTimeout(function () { slot.innerHTML = ''; }, 4000);\n    } else if (e.target.closest('.bl-list-editor-name')) {\n      var v = await bear.ui.ask('Rename', { value: text(it) });\n      if (v == null || !v.trim()) return;\n      var patch = {}; patch[field] = v.trim();\n      await db.update(it.id, patch);\n    } else return;\n    await refresh();\n    changed();\n  });\n  await refresh();\n  return { refresh: refresh, items: function () { return items.slice(); } };\n};",
+  "tests": [
+    {
+      "name": "adds, ticks and deletes with undo",
+      "html": "<div id=\"l\"></div><script>bear.lib.listEditor(document.getElementById('l'), { collection: 'groceries', placeholder: 'Add an item', empty: 'The basket is empty' });</script>",
+      "steps": [
+        {
+          "expectText": "The basket is empty"
+        },
+        {
+          "type": [
+            ".bl-list-editor-input",
+            "Oat milk"
+          ]
+        },
+        {
+          "press": "Enter"
+        },
+        {
+          "expectText": "Oat milk"
+        },
+        {
+          "check": "window.__bearTest.mem['db:groceries'].length === 1"
+        },
+        {
+          "tap": ".bl-list-editor-check"
+        },
+        {
+          "check": "window.__bearTest.mem['db:groceries'][0].done === true && document.querySelector('.bl-list-editor-item.done')"
+        },
+        {
+          "tap": ".bl-list-editor-del"
+        },
+        {
+          "expectText": "The basket is empty"
+        },
+        {
+          "tap": ".bl-list-editor-undo button"
+        },
+        {
+          "expectText": "Oat milk"
+        }
+      ]
+    },
+    {
+      "name": "shows items saved earlier in another shape",
+      "html": "<div id=\"l\"></div><script>bear.storage.set('db:notes', [{ id: 'a1', title: 'Older entry', createdAt: '2026-01-01T00:00:00Z' }]).then(function () { return bear.lib.listEditor(document.getElementById('l'), { collection: 'notes', field: 'name', checkable: false }); });</script>",
+      "steps": [
+        {
+          "expectText": "Older entry"
+        },
+        {
+          "check": "!document.querySelector('.bl-list-editor-check')"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

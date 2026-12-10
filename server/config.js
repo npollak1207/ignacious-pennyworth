@@ -9,21 +9,33 @@ export const DEFAULTS = {
   creatorName: 'Nick',
   timezone: 'America/Chicago',
   voice: 'Puck',
+  // His accent: the speech language for both voice paths (live and spoken notes) and one line in his persona.
+  accent: 'en-GB',
   // Who approves new skills before they go live: "her" (the person using the bear) or "creator".
   approval: 'her',
   // Mic behaviour on speakers: "speaker" mutes the mic while the bear talks (no self-interruptions),
   // "headphones" keeps it open so she can talk over the bear.
   micMode: 'speaker',
   // Things he does on his own. Each can be switched off in settings.
-  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true, bedtime: false, bedtimeAt: '22:30' },
+  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true, bedtime: false, bedtimeAt: '22:30', reflect: true },
   // Build a fixed version on his own when a skill she uses keeps hitting errors (still needs approval).
   selfRepair: true,
+  // The workshop sketches three designs for a bigger app idea before building it, and she picks one.
+  sketches: true,
   // Where she lives, for the real weather in his window: { name, lat, lon } or null. Set it in Settings by
   // typing a place (it is looked up once); only the coordinates are sent to the weather service.
   location: null,
   units: 'F', // 'F' or 'C'
   // macOS: keep the computer from sleeping while it is plugged in, so he can talk to her (caffeinate -s).
   keepAwake: true,
+  // Her calendar (read-only, server/calendar.js). url is the calendar's secret iCal address: set only through
+  // /api/calendar, never logged, never sent to the app. headsUpMin: minutes before timed events.
+  calendar: { url: '', headsUps: true, headsUpMin: 30, followUps: true, morning: true },
+  // Deep thinking (think_deeply, server/think.js): at most perDay thoughts and usdPerDay dollars a day, each
+  // cut off after timeoutSec (the fast model answers if the big one is slow or rate limited). models.think
+  // may name a different big model (default: models.chat).
+  // think.liveLevel (optional): the thinking level sent to live models that require one (default LOW).
+  think: { perDay: 20, usdPerDay: 1, timeoutSec: 25 },
   models: {
     live: 'gemini-4-live',
     chat: 'gemini-4-hydrogen',
@@ -36,11 +48,14 @@ export const DEFAULTS = {
   budget: {
     dailyUsd: 5,
     perBuildUsd: 2.5,
+    // Also read when set in data/config.json: imagesPerDay (painted pictures for apps, default 8, about
+    // 4 cents each) and speculativeUsd (planning builds ahead while she talks, default $0.25 a day).
   },
   // Rough per-million-token prices used only for the budget guard. Edit these to match your Google
   // billing page; they are estimates, not quotes.
   prices: {
     'gemini-4-live': { in: 3.0, out: 12.0 },
+    'gemini-3.8-live-extended-thinking': { in: 3.0, out: 12.0 }, // estimate; tried and not used (see evals/results)
     'gemini-4-hydrogen': { in: 2.5, out: 15.0 },
     'gemini-3.8-flash': { in: 0.5, out: 3.0 },
     'gemini-3.8-flash-tts': { in: 0.5, out: 10.0 },
@@ -67,7 +82,7 @@ export function config() {
 }
 
 // Only these keys can be changed from the app's settings screen.
-const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'units', 'keepAwake']);
+const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'sketches', 'units', 'keepAwake']);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // An IANA timezone name this computer knows (e.g. "America/Chicago").
@@ -104,12 +119,14 @@ export function updateConfig(patch) {
     } else if (k === 'proactive') {
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const pr = { ...(stored.proactive || {}) };
-      for (const f of ['morning', 'checkins', 'ideas', 'outfits', 'bedtime']) if (typeof v[f] === 'boolean') pr[f] = v[f];
+      for (const f of ['morning', 'checkins', 'ideas', 'outfits', 'bedtime', 'reflect']) if (typeof v[f] === 'boolean') pr[f] = v[f];
       if (HHMM.test(v.morningAt || '')) pr.morningAt = v.morningAt;
       if (HHMM.test(v.bedtimeAt || '')) pr.bedtimeAt = v.bedtimeAt;
       stored.proactive = pr;
     } else if (k === 'selfRepair') {
       stored.selfRepair = !!v;
+    } else if (k === 'sketches') {
+      if (typeof v === 'boolean') stored.sketches = v;
     } else if (k === 'keepAwake') {
       if (typeof v === 'boolean') stored.keepAwake = v;
     } else if (k === 'units') {
@@ -133,6 +150,19 @@ export function setLocation(loc) {
   writeJSON(FILE, stored);
   cache = null;
   return config().location;
+}
+
+// Set by server/calendar.js after it checked the address (not editable through updateConfig).
+export function setCalendar(patch = {}) {
+  const stored = readJSON(FILE, {});
+  const cur = { ...(stored.calendar || {}) };
+  if (typeof patch.url === 'string') cur.url = patch.url.slice(0, 2000);
+  for (const k of ['headsUps', 'followUps', 'morning']) if (typeof patch[k] === 'boolean') cur[k] = patch[k];
+  if (Number.isInteger(patch.headsUpMin) && patch.headsUpMin >= 5 && patch.headsUpMin <= 120) cur.headsUpMin = patch.headsUpMin;
+  stored.calendar = cur;
+  writeJSON(FILE, stored);
+  cache = null;
+  return config().calendar;
 }
 
 export const VOICES = [

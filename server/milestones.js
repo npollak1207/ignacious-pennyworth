@@ -59,9 +59,10 @@ function status(st) {
       if (now - Date.parse(st.firstChatAt) >= days * DAY) out[id] = plus(st.firstChatAt, days);
     }
   }
-  // Skills that ever went live, in the order they did.
+  // Skills that ever went live, in the order they did (the starter games he came with don't count).
   const learned = skills
     .listSkills()
+    .filter((s) => !s.starter)
     .map((s) => earliest(...s.versions.map((v) => v.approvedAt)) || (s.live ? s.updatedAt || s.createdAt : null))
     .filter(Boolean)
     .sort();

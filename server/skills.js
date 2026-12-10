@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { dataPath, readJSON, writeJSON, id, slugify, sign, safeEqual, clip } from './util.js';
-import { runTool } from './sandbox.js';
-import { config } from './config.js';
+import { runAbility } from './abilities.js';
 
 const DIR = dataPath('skills');
 fs.mkdirSync(DIR, { recursive: true });
@@ -49,8 +48,8 @@ export function listSkills() {
     .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
 
-export function createSkill({ name, request, kind }) {
-  let base = slugify(name || request);
+export function createSkill({ name, request, kind, id: wanted, madeBy = 'bear', starter = false }) {
+  let base = wanted && /^[a-z0-9-]{2,40}$/.test(wanted) ? wanted : slugify(name || request);
   let sid = base;
   for (let i = 2; fs.existsSync(path.join(DIR, sid)); i++) sid = `${base}-${i}`;
   const s = {
@@ -64,25 +63,32 @@ export function createSkill({ name, request, kind }) {
     versions: [],
     createdAt: new Date().toISOString(),
     uses: 0,
+    madeBy,
+    ...(starter ? { starter: true } : {}),
   };
   fs.mkdirSync(path.join(DIR, sid), { recursive: true });
   return saveSkill(s);
 }
 
-export function startVersion(sid, buildId, request) {
+// `from` picks the version to start from (a quick tweak builds on the version she has open); by default
+// the live version, else the newest one that did not fail.
+export function startVersion(sid, buildId, request, { from: fromN, origin } = {}) {
   const s = getSkill(sid);
   const n = (s.versions.at(-1)?.n || 0) + 1;
-  s.versions.push({ n, buildId, request: clip(request, 600), status: 'building', createdAt: new Date().toISOString() });
+  const okFrom = fromN && s.versions.some((v) => v.n === +fromN && v.status !== 'building') ? +fromN : null;
+  s.versions.push({ n, buildId, request: clip(request, 600), status: 'building', createdAt: new Date().toISOString(), ...(origin ? { origin } : {}), ...(okFrom ? { from: okFrom } : {}) });
   s.status = s.live ? 'live' : 'building';
   s.building = n;
   fs.mkdirSync(path.join(versionDir(sid, n), 'assets'), { recursive: true });
   // Start from the live (or latest) version's files so a "change something" build only edits.
-  const from = s.live || s.versions.filter((v) => v.n < n && v.status !== 'failed').at(-1)?.n;
+  const from = okFrom || s.live || s.versions.filter((v) => v.n < n && !['failed', 'building', 'superseded'].includes(v.status)).at(-1)?.n;
   if (from) {
-    for (const f of FILES) {
+    // lib.json: the library components frozen into that version travel with it (a rebuild may refresh them).
+    for (const f of [...FILES, 'lib.json']) {
       const src = path.join(versionDir(sid, from), f);
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(versionDir(sid, n), f));
     }
+    s.versions.at(-1).base = from;
     const assets = path.join(versionDir(sid, from), 'assets');
     if (fs.existsSync(assets)) for (const a of fs.readdirSync(assets)) fs.copyFileSync(path.join(assets, a), path.join(versionDir(sid, n), 'assets', a));
   }
@@ -110,7 +116,19 @@ export function listAssets(sid, n) {
   return fs.existsSync(d) ? fs.readdirSync(d).filter((f) => /\.(webp|png|jpe?g)$/i.test(f)) : [];
 }
 
+// Pictures are checked by their bytes, not their name: PNG or WebP only, at most 600 KB.
+export function imageKind(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 16) return null;
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return null;
+}
+export const MAX_ASSET_BYTES = 600_000;
+
 export async function saveAsset(sid, n, name, buf, ext = 'webp') {
+  const kind = imageKind(buf);
+  if (!kind || kind !== ext) throw new Error(`A picture must be a real ${ext === 'png' ? 'PNG' : 'WebP'} file`);
+  if (buf.length > MAX_ASSET_BYTES) throw new Error(`The picture is ${Math.round(buf.length / 1024)} KB; the limit is ${MAX_ASSET_BYTES / 1000} KB`);
   const clean = slugify(name, 24);
   const file = `${clean}.${ext}`;
   await fsp.writeFile(path.join(versionDir(sid, n), 'assets', file), buf);
@@ -159,6 +177,8 @@ export function approve(sid, n) {
   for (const o of s.versions) if (o.status === 'approved' && o.n !== v.n) o.status = 'retired';
   v.status = 'approved';
   v.approvedAt = new Date().toISOString();
+  if (s.live && s.live !== v.n) snapshotStorage(sid, `before v${v.n}`);
+  const was = s.live;
   s.live = v.n;
   if (s.pending === v.n) delete s.pending;
   const m = manifestOf(sid, v.n) || {};
@@ -169,7 +189,21 @@ export function approve(sid, n) {
   s.color = m.color;
   s.kind = ['app', 'ability', 'both'].includes(m.kind) ? m.kind : s.kind;
   s.status = 'live';
-  return saveSkill(s);
+  const out = saveSkill(s);
+  if (was !== v.n)
+    for (const fn of approvedListeners) {
+      try {
+        fn(out, v);
+      } catch {}
+    }
+  return out;
+}
+
+// Something that wants to know when she keeps a version (the library learns from apps she keeps).
+const approvedListeners = new Set();
+export function onApproved(fn) {
+  approvedListeners.add(fn);
+  return () => approvedListeners.delete(fn);
 }
 
 export function reject(sid, n) {
@@ -179,6 +213,26 @@ export function reject(sid, n) {
   v.status = 'rejected';
   if (s.pending === v.n) delete s.pending;
   if (!s.live) s.status = 'retired';
+  return saveSkill(s);
+}
+
+// A newer version replaced this one before she decided (quick tweaks stack on each other).
+export function supersede(sid, n) {
+  const s = getSkill(sid);
+  const v = s?.versions.find((x) => x.n === +n);
+  if (!v || v.status !== 'review') return s;
+  v.status = 'superseded';
+  if (s.pending === v.n) delete s.pending;
+  return saveSkill(s);
+}
+
+// Undoing a quick tweak brings back the version it had replaced.
+export function restoreVersion(sid, n) {
+  const s = getSkill(sid);
+  const v = s?.versions.find((x) => x.n === +n);
+  if (!v || v.status !== 'superseded') return s;
+  v.status = 'review';
+  s.pending = v.n;
   return saveSkill(s);
 }
 
@@ -215,6 +269,20 @@ export function setStorage(sid, obj) {
   writeJSON(storageFile(sid), obj);
 }
 
+// A copy of her saved data, kept before a different version goes live (the last 5), so nothing a new version
+// does to it can be lost for good. Stays on this computer, next to the skill.
+export function snapshotStorage(sid, why = '') {
+  const f = storageFile(sid);
+  if (!fs.existsSync(f)) return null;
+  const dir = path.join(DIR, sid, 'storage-history');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${new Date().toISOString().replace(/[:.]/g, '-')}${why ? `-${slugify(why, 20)}` : ''}.json`;
+  fs.copyFileSync(f, path.join(dir, name));
+  const all = fs.readdirSync(dir).filter((x) => x.endsWith('.json')).sort();
+  for (const old of all.slice(0, Math.max(0, all.length - 5))) fs.rmSync(path.join(dir, old), { force: true });
+  return name;
+}
+
 // ---------- frame tokens ----------
 export function frameToken(sid, n) {
   return sign(`frame:${sid}:${n}`);
@@ -245,29 +313,13 @@ export function abilityDeclarations() {
   return out;
 }
 
+// Abilities run with their two checked doors (approved internet sites and other skills); see abilities.js.
 export async function callAbility(name, args) {
   const decl = abilityDeclarations().find((d) => d.name === name);
   if (!decl) return null;
   const s = getSkill(decl._skill);
-  const code = readFiles(s.id, s.live)['tools.js'] || '';
-  const cfg = config();
-  const ctx = {
-    now: new Date().toISOString(),
-    timezone: cfg.timezone,
-    localTime: new Date().toLocaleString('en-US', { timeZone: cfg.timezone }),
-    user: { name: cfg.herName },
-    storage: getStorage(s.id),
-  };
-  const r = await runTool(code, decl._tool, args, ctx);
-  if (r.ok && r.storage && JSON.stringify(r.storage) !== JSON.stringify(ctx.storage)) {
-    try {
-      setStorage(s.id, r.storage);
-    } catch (e) {
-      return { ok: false, error: e.message };
-    }
-  }
-  markUsed(s.id);
-  return r.ok ? { ok: true, result: r.result, _skill: s.id } : { ok: false, error: r.error, _skill: s.id };
+  const r = await runAbility(s.id, decl._tool, args, { version: s.live });
+  return { ...r, _skill: s.id };
 }
 
 export function catalog() {

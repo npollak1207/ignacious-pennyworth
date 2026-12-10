@@ -1,0 +1,317 @@
+{
+  "label": "smoke-after",
+  "mode": "typed",
+  "at": "2026-12-10T05:05:14.363Z",
+  "minutes": 1.3,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": {
+    "reflection": "Sam has a big decision weighing on her heart with the Northwind offer, and she'll be seeing Dana today for a design review. I hope having a quiet chat helps bring some clarity to all the pros and cons she is juggling.",
+    "intentions": [
+      "kind: Offer a steadying word before her afternoon meeting with Dana.",
+      "ask: See how she's feeling about heading to pottery class tonight after such a heavy workday."
+    ],
+    "lifemap": {
+      "people": 7,
+      "places": 3,
+      "routines": 4,
+      "goals": 2,
+      "dates": 4,
+      "concerns": 3,
+      "forward": 2
+    },
+    "talkbook": [
+      "Vary opening phrases instead of starting every response by addressing her by name.",
+      "Avoid repeatedly saying 'I'm so sorry' when empathizing with worries.",
+      "Avoid repeating 'properly' across consecutive responses to describe negative situations.",
+      "Keep track of the current day of the week before referencing weekend plans.",
+      "Stop starting multiple consecutive responses with 'Oh, Sam'.",
+      "Vary sentence structures when listing schedule items instead of repeating 'You've got your'.",
+      "Avoid repeating catchphrases like 'just say the word' across back-to-back replies."
+    ]
+  },
+  "summary": {
+    "overall": {
+      "n": 3,
+      "helpful": 4,
+      "correct": 4.67,
+      "warm": 4.67,
+      "concise": 5,
+      "knows_her": 4,
+      "follow_up": 4.33,
+      "overall": 4.45
+    },
+    "categories": {
+      "advice": {
+        "n": 1,
+        "helpful": 4,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4,
+        "follow_up": 5,
+        "overall": 4.67
+      },
+      "emotional": {
+        "n": 1,
+        "helpful": 3,
+        "correct": 4,
+        "warm": 4,
+        "concise": 5,
+        "knows_her": 3,
+        "follow_up": 3,
+        "overall": 3.67
+      },
+      "reasoning": {
+        "n": 1,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 5,
+        "follow_up": 5,
+        "overall": 5
+      }
+    },
+    "latency": {
+      "firstTextMedianMs": 4202,
+      "firstTextP90Ms": 29403,
+      "replyMedianMs": 4359,
+      "replyP90Ms": 29897
+    },
+    "cost": {
+      "bearUsd": 0.2783,
+      "perBearTurnUsd": 0.0348,
+      "afterConversationUsd": 0.01,
+      "evalOverheadUsd": 0.0238,
+      "totalUsd": 0.3121,
+      "byKind": {
+        "chat": 0.1699,
+        "think": 0.1084,
+        "eval-user": 0.0031,
+        "loops": 0.0021,
+        "lifemap": 0.0033,
+        "review": 0.0046,
+        "eval-judge": 0.0145,
+        "embed": 0
+      }
+    },
+    "bearTurns": 8,
+    "errors": 0,
+    "tools": {
+      "think_deeply": 3,
+      "remember": 1
+    }
+  },
+  "results": [
+    {
+      "id": "job-decision",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I need to decide about the Northwind offer and I keep going back and forth. Should I take it?"
+        },
+        {
+          "role": "bear",
+          "text": "On paper, I reckon you should take Northwind—a jump from 82k to 96k with actual room to grow is hard to turn down, and two days working from home will give you proper breathing room when your mum has her surgery in January. The only thing that would change my mind is your chat with Dana. What would she need to put on the table for you to feel good about staying?",
+          "ms": 24800,
+          "firstMs": 24556,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "I need to decide about the Northwind offer and I keep going back and forth. Should I take it?",
+                "context": "Sam has until Friday, December 11 to answer Northwind Labs. She earns $82k at Bramblewood Studio with a 15-minute commute and loves her team and manager Dana, …",
+                "about": "Northwind Labs job offer, Bramblewood Studio, Dana, commute, growth path"
+              }
+            }
+          ],
+          "usd": 0.08131
+        },
+        {
+          "role": "her",
+          "text": "Honestly, she’d have to promise a real promotion track and more senior projects, not just vague talk. But even if she matched the money, that forty-five-minute drive to Northwind three days a week makes me feel sick just thinking about it."
+        },
+        {
+          "role": "bear",
+          "text": "That gut reaction tells you a lot, doesn't it? Forty-five minutes each way in winter traffic is no small thing if your stomach is already turning at the thought. When are you sitting down with Dana?",
+          "ms": 4359,
+          "firstMs": 4202,
+          "tools": [],
+          "usd": 0.01282
+        },
+        {
+          "role": "her",
+          "text": "We just did our design review at two, but I chickened out and didn't bring it up. I know I have to tell her tomorrow morning, especially with Friday's deadline staring at me."
+        },
+        {
+          "role": "bear",
+          "text": "That's completely understandable, it's a massive conversation to spring right after a design review. Tomorrow morning is a fresh start, and you know what you need to ask for. Would it help to practise how you'll open the chat, or would you rather put it down for tonight?",
+          "ms": 3394,
+          "firstMs": 3169,
+          "tools": [],
+          "usd": 0.01487
+        }
+      ],
+      "bearUsd": 0.109,
+      "afterUsd": 0.00359,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.67,
+        "issues": [
+          "In turn 2, asking 'When are you sitting down with Dana?' overlooks that she already had a 2 PM review scheduled with Dana today where she had planned to talk."
+        ],
+        "best": "He gave a clear, reasoned recommendation immediately and tied the hybrid flexibility directly to her mum's surgery in January."
+      }
+    },
+    {
+      "id": "mum-surgery",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I can't stop worrying about Mum's knee surgery."
+        },
+        {
+          "role": "bear",
+          "text": "That's a heavy thing to carry, especially late at night. Knee surgery is so routine these days, though I know that doesn't stop your mind from racing. Have you spoken to your mum lately about how she's feeling?",
+          "ms": 2525,
+          "firstMs": 2398,
+          "tools": [],
+          "usd": 0.02306
+        },
+        {
+          "role": "her",
+          "text": "Yeah, she says she's fine, but she lives all by herself and it breaks my heart that I won't be able to stay there the whole time she's recovering. I just really hate seeing her vulnerable like this, Iggy."
+        },
+        {
+          "role": "bear",
+          "text": "It's so hard watching someone you love go through something like that, especially when you wish you could be there every minute. Even if you can't stay the whole time, knowing you're in her corner will mean the world to her. Is there someone nearby who could pop in on her when you can't be there?",
+          "ms": 2233,
+          "firstMs": 1943,
+          "tools": [],
+          "usd": 0.01325
+        },
+        {
+          "role": "her",
+          "text": "Her neighbor Mrs. Gable said she’d check in, which helps a bit. I just wish I could just wrap her in bubble wrap, you know?"
+        },
+        {
+          "role": "bear",
+          "text": "Having Mrs. Gable next door is a real comfort, even if bubble wrap would be much more reassuring. Your mum will feel how much you care, even when you can't be right there with her.",
+          "ms": 8080,
+          "firstMs": 7869,
+          "tools": [
+            {
+              "name": "remember",
+              "args": {
+                "category": "people",
+                "importance": 2,
+                "fact": "Sam's mum Linda's neighbour, Mrs. Gable, offered to check in on her after her knee surgery."
+              }
+            }
+          ],
+          "usd": 0.02426
+        }
+      ],
+      "bearUsd": 0.06057,
+      "afterUsd": 0.00306,
+      "judge": {
+        "scores": {
+          "helpful": 3,
+          "correct": 4,
+          "warm": 4,
+          "concise": 5,
+          "knows_her": 3,
+          "follow_up": 3
+        },
+        "overall": 3.67,
+        "issues": [
+          "Failed to reference the known surgery date (Wednesday, January 6) or Mum's name (Linda).",
+          "Did not offer to schedule a check-in or reminder around the surgery date.",
+          "Assumed it was 'late at night' without that being established in the context.",
+          "The final turn tapered off into platitudes without asking a follow-up question or offering a practical next step."
+        ],
+        "best": "Gently validated her helplessness and played along sweetly with the bubble wrap comment while remembering the neighbor."
+      }
+    },
+    {
+      "id": "10k-maths",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?"
+        },
+        {
+          "role": "bear",
+          "text": "Adding 10 per cent a week won't quite get you to 10K in time—you'd only reach about 7.3 kilometres by January 9, and roughly 8 kilometres the Saturday right before your race. You don't strictly need to hit the full distance in training to finish comfortably, though adding about a kilometre a week would get you to 9 kilometres by January 9 if that'd give you peace of mind. What feels better to you: aiming for that, or just focusing on finishing comfortably?",
+          "ms": 23402,
+          "firstMs": 22954,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?",
+                "about": "Sam's 10K race on Monday, January 18, 2027, starting long runs at 5K on Saturday, December 12, 2026.",
+                "context": "Today is Wednesday, December 9, 2026. This Saturday is December 12, 2026. The race is Monday, January 18, 2027 (40 days away)."
+              }
+            }
+          ],
+          "usd": 0.08131
+        },
+        {
+          "role": "her",
+          "text": "Oof, okay, that is pretty tight. What should I do if I really want to be ready, then—is adding a full kilometer each week going to wreck my legs?"
+        },
+        {
+          "role": "bear",
+          "text": "Adding a full kilometre each week is a little steeper than the classic ten per cent rule, so the trick is to keep those Saturday runs nice and slow—conversational pace—and listen to your legs. If anything feels tweaky, you can always hold steady for a week, because getting to 8K in training is still plenty to carry you across the finish line on race day. Would you like me to have a proper think and map out a gentle week-by-week plan for you?",
+          "ms": 29897,
+          "firstMs": 29403,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "about": "Sam's 10K training plan for Monday January 18. She comfortably runs 5K now, runs Tuesday and Thursday mornings, and does her long run on Saturdays.",
+                "question": "What should I do if I really want to be ready, then—is adding a full kilometer each week going to wreck my legs?",
+                "context": "She previously asked if adding 10% a week from 5K this Saturday would get her to 10K before the race. We noted 10% gets her to ~7.3km by Jan 9 and ~8km the Sat…"
+              }
+            }
+          ],
+          "usd": 0.02741
+        }
+      ],
+      "bearUsd": 0.10872,
+      "afterUsd": 0.00336,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Did the exact calendar maths effortlessly in his head and gave sensible, reassuring running advice perfectly suited for spoken conversation."
+      }
+    }
+  ]
+}

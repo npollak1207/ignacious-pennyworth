@@ -1,0 +1,70 @@
+/* The live workshop (plan card, live preview), quick tweaks in the runner, and consent bars.
+   Loaded by skills-ui.js so app.css stays untouched. */
+
+/* ---------- plan card ---------- */
+.ws-spec { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 9px 12px; font-size: 13.5px; line-height: 1.45; }
+.ws-spec.hidden, .ws-live.hidden { display: none; }
+.ws-spec summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+.ws-spec summary::-webkit-details-marker { display: none; }
+.ws-spec summary b { font: 600 14px var(--serif); color: var(--ink); }
+.ws-spec summary span { color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ws-spec ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 132px; overflow: auto; }
+.ws-spec li { display: flex; gap: 7px; align-items: flex-start; color: var(--ink-2); }
+.ws-spec li .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; color: var(--ink-3); }
+.ws-spec li.half .ic { color: var(--brass); }
+.ws-spec li.ok { color: var(--ink); }
+.ws-spec li.ok .ic { color: var(--forest); }
+.ws-learned { display: flex; gap: 7px; margin: 8px 0 0; padding-top: 7px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 12.5px; }
+.ws-learned .ic { width: 14px; height: 14px; flex: none; color: var(--brass); margin-top: 2px; }
+
+/* ---------- design sketches (pick one, or "Just build it") ---------- */
+.ws-sketches { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 10px 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+.ws-sketches.hidden { display: none; }
+.ws-sk-q { margin: 0 2px; font: 600 15px var(--serif); color: var(--ink); }
+.ws-sk-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ws-sk { display: flex; flex-direction: column; gap: 4px; padding: 5px 5px 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper-2); text-align: left; color: var(--ink-2); font: 500 11.5px/1.35 var(--sans); transition: transform .2s var(--ease), border-color .2s var(--ease), opacity .2s var(--ease); }
+.ws-sk:not(:disabled):active { transform: scale(.97); }
+.ws-sk img { width: 100%; aspect-ratio: 412 / 915; object-fit: cover; object-position: top; border-radius: 8px; background: #efe8dd; box-shadow: 0 1px 3px rgba(36, 29, 24, .12); }
+.ws-sk b { font: 600 12.5px var(--serif); color: var(--ink); padding: 0 2px; }
+.ws-sk span { padding: 0 2px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ws-sk.on { border-color: var(--forest); box-shadow: 0 0 0 2px rgba(61, 92, 74, .25); }
+.ws-sk.off { opacity: .45; }
+.ws-sk:disabled { cursor: default; }
+.ws-sk-any { align-self: center; padding: 7px 16px; }
+
+/* ---------- live preview ---------- */
+.ws-live { display: flex; flex-direction: column; gap: 8px; }
+.ws-view { display: flex; background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
+.ws-view button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 4px; border-radius: 9px; font: 600 12.5px var(--sans); color: var(--ink-2); }
+.ws-view button .ic { width: 15px; height: 15px; }
+.ws-view button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(36, 29, 24, .1); }
+.ws-phone { display: none; position: relative; height: min(52vh, 470px); border-radius: 18px; overflow: hidden; background: #efe8dd; border: 1px solid var(--line); box-shadow: inset 0 0 0 5px rgba(36, 29, 24, .06); }
+.workshop.show-preview .ws-phone { display: block; }
+.workshop.show-preview .code-wrap { display: none; }
+.ws-phone iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; opacity: 0; transition: opacity .35s var(--ease); pointer-events: none; }
+.ws-phone iframe.front { opacity: 1; pointer-events: auto; }
+.ws-phone-cap { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 4px 10px; border-radius: 999px; background: rgba(36, 29, 24, .82); color: var(--paper); font: 600 11.5px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.ws-phone-cap:empty { display: none; }
+.workshop.is-done .ws-phone { height: 300px; }
+
+/* ---------- quick tweaks in the runner ---------- */
+#runnerFrame { transition: opacity .25s var(--ease), filter .25s var(--ease); }
+#runnerFrame.swapping { opacity: .55; filter: saturate(.6); }
+.runner.tweaking::after { content: 'Changing it…'; position: absolute; z-index: 4; top: calc(12px + var(--safe-t)); left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(36, 29, 24, .9); color: var(--paper); font: 600 12.5px var(--sans); box-shadow: var(--shadow-1); animation: breathe 1.2s infinite; }
+.review-bar #rbUndo { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.review-bar #rbUndo .ic { width: 15px; height: 15px; }
+.review-bar [hidden] { display: none !important; }
+
+/* ---------- consent and picker bars over an open app ---------- */
+.host-bar { position: absolute; z-index: 5; left: 10px; right: 10px; bottom: calc(10px + var(--safe-b)); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 12px 12px 12px 16px; box-shadow: var(--shadow-2); display: flex; flex-direction: column; gap: 10px; animation: pop2 .25s var(--ease); }
+body.reviewing .host-bar { bottom: calc(108px + var(--safe-b)); }
+.host-bar p { margin: 0; font: 15px/1.45 var(--serif); }
+.host-bar p i { color: var(--ink-2); }
+.hb-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.hb-btns button { min-height: 44px; padding: 0 16px; border-radius: 12px; font-weight: 600; font-size: 14px; }
+.hb-btns .ghost { border: 1px solid var(--line); color: var(--ink); background: transparent; }
+.hb-btns .primary { background: var(--ink); color: var(--paper); }
+
+/* ---------- details sheet ---------- */
+.files.access { align-items: center; }
+.files.access .ghost.small { margin-left: auto; min-height: 32px; padding: 0 10px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 10px; }

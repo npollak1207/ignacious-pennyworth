@@ -133,6 +133,31 @@ export class Audio {
       else hi += this.fd[i];
     }
     const bright = hi / (lo + hi + 1);
-    return [Math.min(1, rms * 5.5), Math.min(1, bright * 2.2)];
+    this.outLevel = Math.min(1, rms * 5.5);
+    return [this.outLevel, Math.min(1, bright * 2.2)];
+  }
+
+  // Loudness of what is playing in three bands, 0..1 each: low ~80-500 Hz, mid ~500-2000 Hz, high ~2-6 kHz
+  // (the bear's mouth shapes: ah / ee / oo / closed). Uses the spectrum read by outputLevels() this frame.
+  outputBands() {
+    const b = (this.bands ||= [0, 0, 0]);
+    b[0] = b[1] = b[2] = 0;
+    if (!this.ctx || !this.playing || !this.outLevel) return b;
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
+    const min = this.analyser.minDecibels, span = this.analyser.maxDecibels - min;
+    const n = [0, 0, 0];
+    for (let i = 1; i < this.fd.length; i++) {
+      const hz = i * binHz;
+      if (hz < 80 || hz > 6000) continue;
+      const k = hz < 500 ? 0 : hz < 2000 ? 1 : 2;
+      b[k] += 10 ** ((min + (this.fd[i] / 255) * span) / 20); // byte dB -> amplitude
+      n[k]++;
+    }
+    // per-band average, tilted up a little toward the highs (speech falls off with frequency)
+    const tilt = [1, 1.8, 3.2];
+    let max = 1e-9;
+    for (let k = 0; k < 3; k++) max = Math.max(max, (b[k] = (b[k] / (n[k] || 1)) * tilt[k]));
+    for (let k = 0; k < 3; k++) b[k] = Math.min(1, (b[k] / max) * this.outLevel);
+    return b;
   }
 }

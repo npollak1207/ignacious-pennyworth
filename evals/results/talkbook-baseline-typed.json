@@ -1,0 +1,22 @@
+{
+  "from": "baseline-typed",
+  "at": "2026-12-10T05:03:38.678Z",
+  "notes": [
+    "Vary opening phrases instead of starting every response by addressing her by name.",
+    "Avoid repeatedly saying 'I'm so sorry' when empathizing with worries.",
+    "Avoid repeating 'properly' across consecutive responses to describe negative situations.",
+    "Keep track of the current day of the week before referencing weekend plans.",
+    "Stop starting multiple consecutive responses with 'Oh, Sam'.",
+    "Vary sentence structures when listing schedule items instead of repeating 'You've got your'.",
+    "Avoid repeating catchphrases like 'just say the word' across back-to-back replies."
+  ],
+  "weights": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ]
+}

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Crazy Eights</title>
+<style>
+  :root { --cw: 66px; --ch: 94px; --red: #8c3d38; --blk: #241d18; }
+  .bk-page { gap: 14px; min-height: 100vh; }
+  .match { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13.5px; color: var(--bk-ink-2); }
+  .match b { font: 600 22px/1 var(--bk-serif); color: var(--bk-ink); margin-right: 4px; }
+  .match .to { font: italic 14px var(--bk-serif); color: var(--bk-ink-3); }
+  .table { position: relative; border-radius: 22px; padding: 16px 12px 18px; background: radial-gradient(ellipse at 50% 35%, #4b6b58, #34503f 70%, #2c4436); box-shadow: inset 0 2px 18px rgba(0,0,0,.35), var(--bk-shadow-1); color: #f3ead8; display: flex; flex-direction: column; gap: 14px; }
+  .opp { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 92px; }
+  .opp .who { font: 600 13px var(--bk-sans); letter-spacing: .04em; color: #e6d6b5; }
+  .backs { display: flex; justify-content: center; height: 64px; }
+  .backs .card { --cw: 44px; --ch: 62px; margin-left: -26px; box-shadow: 0 2px 5px rgba(0,0,0,.35); }
+  .backs .card:first-child { margin-left: 0; }
+  .mid { display: flex; align-items: center; justify-content: center; gap: 26px; }
+  .stockwrap { position: relative; }
+  .stockwrap .count { position: absolute; right: -8px; top: -8px; }
+  .pile { position: relative; width: var(--cw); height: var(--ch); }
+  .pile .card { position: absolute; inset: 0; }
+  .suitnow { display: flex; flex-direction: column; align-items: center; gap: 4px; font: 600 13px var(--bk-sans); color: #e6d6b5; min-width: 58px; }
+  .suitnow .ring { width: 44px; height: 44px; border-radius: 50%; background: rgba(251,248,243,.92); display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+  .suitnow svg { width: 26px; height: 26px; }
+  .tableline { text-align: center; font: italic 15px/1.35 var(--bk-serif); color: #f3ead8; min-height: 21px; }
+  .card { width: var(--cw); height: var(--ch); border-radius: 9px; background: #fbf8f3; color: var(--blk); position: relative; flex: none; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 4px 10px rgba(0,0,0,.18); border: 1px solid rgba(36,29,24,.12); transition: transform .22s var(--bk-ease), box-shadow .2s; padding: 0; }
+  .card.red { color: var(--red); }
+  .card .ix { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: 1; font: 600 17px var(--bk-serif); }
+  .card .ix svg { width: 13px; height: 13px; margin-top: 2px; }
+  .card .ix.tl { left: 6px; top: 6px; }
+  .card .ix.br { right: 6px; bottom: 6px; transform: rotate(180deg); }
+  .card .big { position: absolute; inset: 0; display: grid; place-items: center; }
+  .card .big svg { width: 34px; height: 34px; }
+  .card .big .face { font: 600 30px var(--bk-serif); display: flex; flex-direction: column; align-items: center; }
+  .card .big .face svg { width: 18px; height: 18px; }
+  .card.eight .big::before { content: ''; position: absolute; inset: 9px; border-radius: 6px; border: 1.5px solid rgba(159,122,67,.55); }
+  .card.back { background: #3d5c4a; background-image: repeating-linear-gradient(45deg, rgba(233,211,168,.22) 0 2px, transparent 2px 9px), repeating-linear-gradient(-45deg, rgba(233,211,168,.22) 0 2px, transparent 2px 9px); border: 3px solid #fbf8f3; }
+  .card.back.empty { background: none; border: 2px dashed rgba(243,234,216,.35); box-shadow: none; }
+  .hand-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .hand-head { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; color: var(--bk-ink-2); }
+  .hand { display: flex; justify-content: center; padding: 18px 8px 6px; min-height: calc(var(--ch) + 26px); overflow-x: auto; }
+  .hand .card { margin-left: var(--ov, -18px); cursor: pointer; }
+  .hand .card:first-child { margin-left: 0; }
+  .hand .card.playable { transform: translateY(-12px); box-shadow: 0 0 0 2px var(--bk-brass-2), 0 8px 16px rgba(0,0,0,.2); }
+  .hand .card:not(.playable) { filter: saturate(.75) brightness(.97); }
+  .hand.waiting .card { transform: none; box-shadow: 0 1px 2px rgba(0,0,0,.25); filter: none; }
+  .actions { display: flex; gap: 10px; }
+  .actions .bk-btn { flex: 1; }
+  .flyin { animation: flyin .28s var(--bk-ease); }
+  @keyframes flyin { from { transform: translateY(18px) scale(.9); opacity: 0; } }
+  .suit-pick .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .suit-pick .grid button { min-height: 76px; border-radius: 14px; border: 1px solid var(--bk-line-2); background: var(--bk-paper); display: flex; align-items: center; justify-content: center; gap: 10px; font: 600 16px var(--bk-serif); }
+  .suit-pick .grid button svg { width: 30px; height: 30px; }
+  .suit-pick .grid button.red { color: var(--red); }
+  .over { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .over svg.bk-i { width: 36px; height: 36px; color: var(--bk-brass); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body class="bk">
+<main class="bk-page">
+  <header class="bk-header">
+    <span class="bk-eyebrow" id="eyebrow">Cards</span>
+    <h1 class="bk-title">Crazy Eights</h1>
+    <p class="bk-sub bk-small" id="sub">Match the suit or the number. Eights are wild. First to 100 takes the match.</p>
+  </header>
+
+  <div class="match" aria-label="Match score"><span><b id="youPts">0</b><span id="youLabel">You</span></span><span class="to" id="roundLabel">Round 1</span><span><b id="bearPts">0</b><span id="bearLabel">Him</span></span></div>
+
+  <section class="table" aria-label="Card table">
+    <div class="opp"><span class="who" id="oppWho">His hand</span><div class="backs" id="oppHand"></div></div>
+    <div class="mid">
+      <div class="stockwrap"><button type="button" class="card back" id="stock" aria-label="Draw a card"></button><span class="bk-badge count" id="stockCount">0</span></div>
+      <div class="pile" id="pile" aria-label="Discard pile"></div>
+      <div class="suitnow" aria-live="polite"><span class="ring" id="suitIcon"></span><span id="suitName">Spades</span></div>
+    </div>
+    <p class="tableline" id="line" aria-live="polite"></p>
+  </section>
+
+  <section class="hand-wrap">
+    <div class="hand-head"><span id="turnText">Your turn</span><span id="handCount"></span></div>
+    <div class="hand" id="hand" aria-label="Your hand"></div>
+    <div class="actions"><button class="bk-btn" id="pass" type="button">Pass</button><button class="bk-btn primary" id="next" type="button">Next round</button></div>
+  </section>
+
+  <section class="bk-card over hidden" id="over"><span id="overIcon"></span><h2 id="overTitle"></h2><p class="bk-muted" id="overText"></p><button class="bk-btn primary" id="newMatch" type="button">New match</button></section>
+</main>
+
+<script id="rules">
+// Crazy Eights for two, as pure functions (tests load this script on its own). Cards are strings: rank then
+// suit, e.g. "10H", "QS", "8D". Play a card of the same suit or rank; an eight is wild and names the suit.
+var Eights = (function () {
+  var SUITS = ['S', 'H', 'D', 'C'];
+  var RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  var NAMES = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
+  var rank = function (c) { return c.slice(0, -1); };
+  var suit = function (c) { return c.slice(-1); };
+  function deck() { var d = []; SUITS.forEach(function (s) { RANKS.forEach(function (r) { d.push(r + s); }); }); return d; }
+  function shuffle(a, rnd) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rnd() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function deal(rnd, n) {
+    n = n || 7;
+    var d = shuffle(deck(), rnd);
+    var w = d.splice(0, n), b = d.splice(0, n);
+    // The first card turned up is never an eight (it goes back into the middle of the stock).
+    var top = d.shift();
+    while (rank(top) === '8') { d.splice(Math.floor(d.length / 2), 0, top); top = d.shift(); }
+    return { hands: { w: w, b: b }, stock: d, pile: [top], suit: suit(top) };
+  }
+  function canPlay(card, top, curSuit) { return rank(card) === '8' || suit(card) === curSuit || rank(card) === rank(top); }
+  function playable(hand, top, curSuit) { return hand.filter(function (c) { return canPlay(c, top, curSuit); }); }
+  function value(c) { var r = rank(c); return r === '8' ? 50 : r === 'A' ? 1 : 'JQK'.indexOf(r) >= 0 ? 10 : +r; }
+  function points(hand) { return hand.reduce(function (n, c) { return n + value(c); }, 0); }
+  // The suit to name with an eight: the one held most (eights do not count).
+  function bestSuit(hand) {
+    var n = { S: 0, H: 0, D: 0, C: 0 };
+    hand.forEach(function (c) { if (rank(c) !== '8') n[suit(c)] += 1 + value(c) / 100; });
+    return SUITS.slice().sort(function (a, b) { return n[b] - n[a]; })[0];
+  }
+  // His choice: { card, suit } or null when he has to draw.
+  function aiPlay(hand, top, curSuit, oppCount, level, rnd) {
+    rnd = rnd || Math.random;
+    var opts = playable(hand, top, curSuit);
+    if (!opts.length) return null;
+    var plain = opts.filter(function (c) { return rank(c) !== '8'; });
+    var eights = opts.filter(function (c) { return rank(c) === '8'; });
+    var pick;
+    if (level === 'gentle') pick = plain.length ? plain[Math.floor(rnd() * plain.length)] : eights[0];
+    else if (plain.length && !(oppCount <= 1 && eights.length && !plain.some(function (c) { return suit(c) !== curSuit; }))) {
+      // Keep the suits he holds most of in play, shed high cards, and change the suit when she is nearly out.
+      var held = {};
+      hand.forEach(function (c) { held[suit(c)] = (held[suit(c)] || 0) + 1; });
+      var scored = plain.map(function (c) {
+        var s = (held[suit(c)] || 0) * 3 + value(c) / 5;
+        if (oppCount <= 2 && suit(c) !== curSuit) s += 6;
+        return [c, s + rnd() * 0.5];
+      });
+      scored.sort(function (a, b) { return b[1] - a[1]; });
+      pick = scored[0][0];
+    } else pick = eights[0] || plain[0];
+    var rest = hand.filter(function (c) { return c !== pick; });
+    return { card: pick, suit: rank(pick) === '8' ? bestSuit(rest) : suit(pick) };
+  }
+  // When the stock runs out, the pile (all but its top card) is shuffled into a new stock.
+  function refill(st, rnd) {
+    if (st.stock.length || st.pile.length < 2) return st;
+    var top = st.pile[st.pile.length - 1];
+    st.stock = shuffle(st.pile.slice(0, -1), rnd);
+    st.pile = [top];
+    return st;
+  }
+  return { SUITS: SUITS, NAMES: NAMES, rank: rank, suit: suit, deck: deck, shuffle: shuffle, deal: deal, canPlay: canPlay, playable: playable, value: value, points: points, bestSuit: bestSuit, aiPlay: aiPlay, refill: refill };
+})();
+</script>
+
+<script>
+(function () {
+  var E = Eights;
+  var nick = bear.nickname || 'Bear';
+  var her = (bear.user && bear.user.name) || 'You';
+  var $ = function (s) { return document.querySelector(s); };
+  var TARGET = 100;
+  var SUIT_PATH = {
+    H: 'M12 21s-7.5-4.6-9.6-9.2C.9 8.5 2.9 4.5 6.6 4.5c2.3 0 3.9 1.3 5.4 3.2 1.5-1.9 3.1-3.2 5.4-3.2 3.7 0 5.7 4 4.2 7.3C19.5 16.4 12 21 12 21z',
+    D: 'M12 2.5l7.2 9.5-7.2 9.5-7.2-9.5z',
+    S: 'M12 2.5S4 8.7 4 13.6c0 2.6 2 4.4 4.3 4.4 1.5 0 2.6-.7 3.2-1.6-.2 1.9-.9 3.4-2.3 4.6h5.6c-1.4-1.2-2.1-2.7-2.3-4.6.6.9 1.7 1.6 3.2 1.6 2.3 0 4.3-1.8 4.3-4.4C20 8.7 12 2.5 12 2.5z',
+    C: 'M12 3a4 4 0 0 0-3.6 5.8A4 4 0 1 0 10.6 16c-.3 1.9-1 3.3-2.4 4.5h7.6c-1.4-1.2-2.1-2.6-2.4-4.5a4 4 0 1 0 2.2-7.2A4 4 0 0 0 12 3z',
+  };
+  var red = function (s) { return s === 'H' || s === 'D'; };
+  function suitSvg(s) { return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + SUIT_PATH[s] + '" fill="currentColor"/></svg>'; }
+  function cardHtml(c, extra) {
+    var r = E.rank(c), s = E.suit(c);
+    var face = 'JQK'.indexOf(r) >= 0 || r === 'A';
+    var big = face ? '<span class="face">' + r + suitSvg(s) + '</span>' : suitSvg(s);
+    return '<button type="button" class="card ' + (red(s) ? 'red ' : '') + (r === '8' ? 'eight ' : '') + (extra || '') + '" data-card="' + c + '" aria-label="' + (r === 'A' ? 'Ace' : r === 'J' ? 'Jack' : r === 'Q' ? 'Queen' : r === 'K' ? 'King' : r) + ' of ' + E.NAMES[s] + '">' +
+      '<span class="ix tl">' + r + suitSvg(s) + '</span><span class="big">' + big + '</span><span class="ix br">' + r + suitSvg(s) + '</span></button>';
+  }
+
+  var LINES = {
+    match: ['Crazy Eights it is. Fancy your chances?', 'Cards out. I have been practising, you know.'],
+    round: ['Shuffle, cut, deal. Seven each.', 'Fresh hand. Let us see what the cards think.', 'Here we go again.'],
+    herEight: ['An eight! Changing it to {suit}, are we? Crafty.', '{suit}, is it? I see.', 'Wild card. Very bold.'],
+    bearEight: ['An eight, and I will have {suit}, please.', 'Let us make it {suit}, shall we?'],
+    herOne: ['One card left? I am getting nervous.', 'Oh dear, you are nearly out.'],
+    bearOne: ['Last card for me. Do your worst.', 'One left. Steady, now.'],
+    bearDraws: ['Draw, draw and draw again. Typical.', 'Nothing doing. Off to the stock I go.', 'Not a thing in my paws. I shall draw.'],
+    herDraws: ['Nothing to play? The stock awaits.'],
+    herOut: ['Out! Well played.', 'And she is out. Lovely stuff.', 'Cleared your hand. Very tidy.'],
+    bearOut: ['And I am out. Sorry about that.', 'That is me done, I think you will find.'],
+    matchWin: ['That is the match, and it is yours. Brilliant playing.', 'A hundred up. You win the match, well played.'],
+    matchLose: ['That is the match to me. Rematch?', 'I take the match, but only just. Another?'],
+  };
+  var talk = { last: 0, aloud: 0, used: {} };
+  function say(kind, opts) {
+    opts = opts || {};
+    var now = Date.now();
+    if (!opts.force && now - talk.last < 4000) return;
+    var pool = LINES[kind];
+    var freshL = pool.filter(function (l) { return !talk.used[l]; });
+    var line = bear.random.pick(freshL.length ? freshL : pool);
+    talk.used[line] = 1;
+    talk.last = now;
+    line = line.replace('{suit}', opts.suit ? E.NAMES[opts.suit] : 'that');
+    line = line.charAt(0).toUpperCase() + line.slice(1);
+    var aloud = !!opts.aloud && talk.aloud < 3;
+    if (aloud) talk.aloud++;
+    bear.say(line, { aloud: aloud });
+    $('#line').textContent = line;
+    if (opts.react) bear.react(opts.react);
+  }
+
+  var S = null;
+  var busy = false;
+  var drewThisTurn = 0;
+
+  function newRound(first) {
+    var keep = S && !first ? { scores: S.scores, round: S.round + 1, rounds: S.rounds } : { scores: { w: 0, b: 0 }, round: 1, rounds: { w: 0, b: 0 } };
+    var d = E.deal(bear.random);
+    S = Object.assign({ turn: keep.round % 2 === 1 ? 'w' : 'b', over: null, matchOver: null }, d, keep);
+    drewThisTurn = 0;
+    $('#line').textContent = '';
+    bear.sound.play('deal');
+    render();
+    save();
+    if (first) { talk.aloud = 0; say('match', { aloud: true, force: true, react: 'wave' }); }
+    else say('round', { force: true });
+    if (S.turn === 'b') bearTurn();
+  }
+
+  function save() { bear.storage.set('game', S); }
+  var top = function () { return S.pile[S.pile.length - 1]; };
+
+  function render() {
+    var mine = S.turn === 'w' && !S.over;
+    var can = mine ? E.playable(S.hands.w, top(), S.suit) : [];
+    var hand = $('#hand');
+    var n = S.hands.w.length;
+    var avail = Math.min(hand.clientWidth || 360, 560) - 20;
+    var ov = n > 1 ? Math.min(-6, Math.floor((avail - 66) / (n - 1)) - 66) : 0;
+    hand.style.setProperty('--ov', Math.max(ov, -50) + 'px');
+    hand.classList.toggle('waiting', !mine);
+    hand.innerHTML = S.hands.w.slice().sort(sorter).map(function (c) { return cardHtml(c, can.indexOf(c) >= 0 ? 'playable' : ''); }).join('');
+    $('#oppHand').innerHTML = S.hands.b.map(function () { return '<span class="card back"></span>'; }).join('');
+    $('#oppWho').textContent = nick + ' · ' + S.hands.b.length + (S.hands.b.length === 1 ? ' card' : ' cards');
+    var pile = $('#pile');
+    pile.innerHTML = S.pile.slice(-3).map(function (c, i, a) { return cardHtml(c, i === a.length - 1 ? 'flyin' : '').replace('class="card', 'style="transform:rotate(' + ((i - a.length + 1) * 7) + 'deg)" tabindex="-1" class="card'); }).join('');
+    var stock = $('#stock');
+    stock.classList.toggle('empty', !S.stock.length && S.pile.length < 2);
+    $('#stockCount').textContent = S.stock.length;
+    $('#suitIcon').innerHTML = suitSvg(S.suit);
+    $('#suitIcon').style.color = red(S.suit) ? '#8c3d38' : '#241d18';
+    $('#suitName').textContent = E.NAMES[S.suit].charAt(0).toUpperCase() + E.NAMES[S.suit].slice(1);
+    $('#turnText').textContent = S.over ? (S.over === 'w' ? 'You went out' : nick + ' went out') : mine ? (can.length ? 'Your turn: tap a raised card' : 'Your turn: draw from the stock') : nick + ' is playing…';
+    $('#handCount').textContent = n + (n === 1 ? ' card' : ' cards');
+    $('#youPts').textContent = S.scores.w;
+    $('#bearPts').textContent = S.scores.b;
+    $('#roundLabel').textContent = S.matchOver ? 'Match over' : 'Round ' + S.round + ' · to ' + TARGET;
+    var cantDraw = !S.stock.length && S.pile.length < 2;
+    $('#pass').classList.toggle('hidden', !(mine && !can.length && cantDraw));
+    $('#next').classList.toggle('hidden', !S.over || !!S.matchOver);
+    $('#over').classList.toggle('hidden', !S.matchOver);
+    if (S.matchOver) {
+      $('#overIcon').innerHTML = bear.ui.icon(S.matchOver === 'w' ? 'trophy' : 'crown', 36);
+      $('#overTitle').textContent = S.matchOver === 'w' ? 'You win the match, ' + her + '!' : nick + ' takes the match';
+      $('#overText').textContent = S.scores.w + ' to ' + S.scores.b + ' after ' + S.round + (S.round === 1 ? ' round.' : ' rounds.');
+    }
+  }
+  var ORDER = { S: 0, H: 1, C: 2, D: 3 };
+  var RV = { A: 1, J: 11, Q: 12, K: 13 };
+  function sorter(a, b) { return ORDER[E.suit(a)] - ORDER[E.suit(b)] || (RV[E.rank(a)] || +E.rank(a)) - (RV[E.rank(b)] || +E.rank(b)); }
+
+  function pickSuit() {
+    return bear.ui.sheet(function (box, done) {
+      box.classList.add('suit-pick');
+      box.innerHTML = '<h3>Name the suit</h3><p class="bk-muted bk-small">Your eight is wild. What should it be?</p><div class="grid">' +
+        E.SUITS.map(function (s) { return '<button type="button" data-suit="' + s + '" class="' + (red(s) ? 'red' : '') + '">' + suitSvg(s) + E.NAMES[s].charAt(0).toUpperCase() + E.NAMES[s].slice(1) + '</button>'; }).join('') + '</div>';
+      box.querySelectorAll('[data-suit]').forEach(function (b) { b.onclick = function () { done(b.dataset.suit); }; });
+    }).then(function (s) { return s || E.bestSuit(S.hands.w); });
+  }
+
+  function playCard(who, card, newSuit) {
+    var h = S.hands[who];
+    h.splice(h.indexOf(card), 1);
+    S.pile.push(card);
+    S.suit = E.rank(card) === '8' ? newSuit : E.suit(card);
+    bear.sound.play('flip');
+    if (E.rank(card) === '8') say(who === 'w' ? 'herEight' : 'bearEight', { suit: S.suit, force: true, react: who === 'w' ? 'surprised' : 'giggle' });
+    if (!h.length) return endRound(who);
+    if (h.length === 1) say(who === 'w' ? 'herOne' : 'bearOne', { force: true, react: who === 'w' ? 'surprised' : 'proud' });
+    S.turn = who === 'w' ? 'b' : 'w';
+    drewThisTurn = 0;
+    render();
+    save();
+    if (S.turn === 'b') bearTurn();
+  }
+
+  function draw(who) {
+    E.refill(S, bear.random);
+    if (!S.stock.length) return null;
+    var c = S.stock.shift();
+    S.hands[who].push(c);
+    bear.sound.play('deal');
+    return c;
+  }
+
+  function endRound(who) {
+    var loser = who === 'w' ? 'b' : 'w';
+    var pts = E.points(S.hands[loser]);
+    S.scores[who] += pts;
+    S.rounds[who]++;
+    S.over = who;
+    if (S.scores[who] >= TARGET) {
+      S.matchOver = who;
+      say(who === 'w' ? 'matchWin' : 'matchLose', { aloud: true, force: true, react: who === 'w' ? 'clap' : 'shrug' });
+      bear.sound.play(who === 'w' ? 'win' : 'lose');
+      if (who === 'w') bear.ui.confetti();
+    } else {
+      say(who === 'w' ? 'herOut' : 'bearOut', { force: true, react: who === 'w' ? 'clap' : 'happy' });
+      bear.sound.play(who === 'w' ? 'success' : 'chime');
+      bear.ui.toast((who === 'w' ? 'You score ' : nick + ' scores ') + pts + (pts === 1 ? ' point' : ' points'));
+    }
+    render();
+    save();
+  }
+
+  function bearTurn() {
+    if (S.turn !== 'b' || S.over) return;
+    busy = true;
+    render();
+    var drawn = 0;
+    var step = function () {
+      var choice = E.aiPlay(S.hands.b, top(), S.suit, S.hands.w.length, S.level || 'fair', bear.random);
+      if (!choice) {
+        var c = draw('b');
+        if (c) {
+          drawn++;
+          if (drawn === 3) say('bearDraws', { react: 'shrug' });
+          render();
+          return setTimeout(step, bear.test ? 10 : 380);
+        }
+        // Nothing to draw and nothing to play: pass.
+        busy = false;
+        S.turn = 'w';
+        render();
+        save();
+        return;
+      }
+      busy = false;
+      playCard('b', choice.card, choice.suit);
+    };
+    setTimeout(step, bear.test ? 20 : 700 + Math.floor(bear.random() * 400));
+  }
+
+  $('#hand').addEventListener('click', async function (e) {
+    var el = e.target.closest('[data-card]');
+    if (!el || S.turn !== 'w' || S.over || busy) return;
+    var c = el.dataset.card;
+    if (!E.canPlay(c, top(), S.suit)) {
+      bear.sound.play('tick');
+      el.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(0)' }], { duration: 220 });
+      return;
+    }
+    var suit = E.rank(c) === '8' ? await pickSuit() : null;
+    playCard('w', c, suit);
+  });
+
+  $('#stock').addEventListener('click', function () {
+    if (S.turn !== 'w' || S.over || busy) return;
+    var c = draw('w');
+    if (!c) { render(); return; }
+    drewThisTurn++;
+    if (drewThisTurn === 4) say('herDraws', { react: 'shy' });
+    render();
+    save();
+  });
+
+  $('#pass').addEventListener('click', function () {
+    if (S.turn !== 'w' || S.over) return;
+    S.turn = 'b';
+    render();
+    bearTurn();
+  });
+  $('#next').addEventListener('click', function () { newRound(false); });
+  $('#newMatch').addEventListener('click', function () { newRound(true); });
+
+  window.__test = {
+    state: function () { return JSON.parse(JSON.stringify(S)); },
+    set: function (o) { S = Object.assign(S, JSON.parse(JSON.stringify(o)), { over: null, matchOver: null, turn: o.turn || 'w' }); busy = false; render(); return true; },
+  };
+
+  (async function load() {
+    $('#eyebrow').textContent = 'Cards with ' + nick;
+    $('#bearLabel').textContent = nick;
+    $('#youLabel').textContent = her === 'You' ? 'You' : her;
+    var g = await bear.storage.get('game', null);
+    if (g && g.hands && Array.isArray(g.hands.w) && Array.isArray(g.pile) && g.pile.length && !g.matchOver) {
+      S = g;
+      render();
+      if (S.turn === 'b' && !S.over) bearTurn();
+    } else newRound(true);
+  })();
+})();
+</script>
+</body>
+</html>

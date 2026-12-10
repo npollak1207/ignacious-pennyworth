@@ -1,0 +1,2 @@
+ONNX Runtime Web 1.31.1 (npm onnxruntime-web), MIT: the WebAssembly CPU build only.
+Re-create with: node scripts/vendor-senses.mjs

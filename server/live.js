@@ -5,26 +5,46 @@
 import { WebSocketServer } from 'ws';
 import { ai, Modality, record, spendToday } from './gemini.js';
 import { config } from './config.js';
-import { persona, tools, executeTool } from './brain.js';
+import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
 import { addTurn, writeDiaryEntry, history } from './memory.js';
+import { conversationEnded } from './loops.js';
+import { situationLines, cleanSenses } from './situation.js';
+import { noteReply } from './gaps.js';
+import { thinkLimits } from './think.js';
+import { setReaction, shareLabel } from './share.js';
 import { onBuildEvent } from './builder.js';
 import { log, clip } from './util.js';
 import { milestonesSoon } from './milestones.js';
 
 // Live models that refused enableAffectiveDialog (learned at runtime, kept until restart).
 const noAffective = new Set();
+const noLanguage = new Set();
+// Live models that insist on a thinking level (the extended-thinking ones): learned at runtime too.
+const needsThinking = new Set();
+// Live models that refuse "scheduling" on tool answers (close 1007): they get plain answers.
+const noScheduling = new Set();
+const plainAnswers = (model) => noScheduling.has(model) || /thinking/i.test(model);
 const DEBUG = !!process.env.BEAR_DEBUG;
 
 const sessions = new Set();
 
+// A pre-warmed session (the app opened it ahead of time so voice starts at once) is not a conversation
+// until she taps the mic: it is not counted, gets no notes, sends no audio and never speaks.
 export function liveSessions() {
-  return sessions.size;
+  let n = 0;
+  for (const s of sessions) if (s.active) n++;
+  return n;
 }
 
 // Lets the rest of the server whisper to every open conversation (e.g. "the build finished").
 export function noteToSessions(text) {
-  for (const s of sessions) s.note(text);
+  for (const s of sessions) if (s.active) s.note(text);
 }
+
+// How long a warm session waits for her to tap before it is closed. Nothing is billed while it waits: the
+// Live API bills per turn, and a warm session has no turns and receives no audio.
+const WARM_IDLE_MS = 90_000;
+const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // Accepts one server or several (plain HTTP on this computer, HTTPS for her phone on the home Wi-Fi).
 export function attachLive(servers, { isAuthed }) {
@@ -57,7 +77,8 @@ export function attachLive(servers, { isAuthed }) {
   });
 }
 
-class LiveSession {
+// Exported so the voice eval (scripts/talk-eval.mjs --voice) can drive a real session through a stand-in socket.
+export class LiveSession {
   constructor(ws, params) {
     this.ws = ws;
     this.session = null;
@@ -73,9 +94,21 @@ class LiveSession {
     this.bearTx = '';
     this.turns = [];
     this.reconnects = 0;
+    // Deep thoughts running in the background (think_deeply is non-blocking): call id -> { ctl, timer }.
+    this.thinks = new Map();
+    // How she seems, from the camera (a few plain words; only sent when she switched that on).
+    this.senses = '';
+    this.contextAt = Date.now();
     // Off unless config.json sets affectiveDialog: true (gemini-4-live refuses it).
     this.affective = !!config().affectiveDialog && !noAffective.has(config().models.live);
     this.greet = params.get('greet') !== '0';
+    this.active = params.get('warm') !== '1';
+    this.startedAt = Date.now();
+    if (!this.active) {
+      this.warmTimer = setTimeout(() => {
+        if (!this.active && !this.closed) this.ws.close(1000, 'idle');
+      }, WARM_IDLE_MS);
+    }
     sessions.add(this);
     ws.on('message', (data, isBinary) => this.fromClient(data, isBinary));
     ws.on('close', () => this.shutdown());
@@ -97,15 +130,17 @@ class LiveSession {
     const model = c.models.live;
     const cfg = {
       responseModalities: [Modality.AUDIO],
-      systemInstruction: persona('live'),
+      systemInstruction: persona('live', { senses: this.senses }),
       tools: tools('live'),
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.voice } } },
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.voice } }, ...(c.accent && !noLanguage.has(model) ? { languageCode: c.accent } : {}) },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       contextWindowCompression: { slidingWindow: {} },
       sessionResumption: this.handle ? { handle: this.handle } : {},
       realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 700, prefixPaddingMs: 200 } },
     };
+    // think.liveLevel in data/config.json picks it (default LOW, to keep the first word quick).
+    if (needsThinking.has(model) || /thinking/i.test(model)) cfg.thinkingConfig = { thinkingLevel: c.think?.liveLevel || 'LOW' };
     if (this.affective) cfg.enableAffectiveDialog = true;
     this.ready = false;
     let setupTimer;
@@ -132,7 +167,10 @@ class LiveSession {
         }
       }, 6000);
       this.setupTimer = setupTimer;
-      log('live connected', model, `${Date.now() - opened}ms`);
+      log('live connected', model, `${Date.now() - opened}ms`, this.active ? '' : '(warm)');
+      // setupComplete can arrive before connect() resolves; anything queued meanwhile (the greeting, words
+      // she typed) goes out now.
+      this.drain();
     } catch (e) {
       log('live connect failed', e?.message);
       this.send({ type: 'error', message: 'Could not reach the voice service', detail: clip(e?.message, 200) });
@@ -162,6 +200,10 @@ class LiveSession {
     } else if (!this.everReady && this.affective && /unknown|invalid|not supported/i.test(reason + code)) {
       this.affective = false;
     }
+    // A live model that refuses the accent's language code: remember it and carry on without (the persona still asks for the accent).
+    if (/language/i.test(reason) && !noLanguage.has(config().models.live)) noLanguage.add(config().models.live);
+    if (/thinking level must be specified/i.test(reason)) needsThinking.add(config().models.live);
+    if (/scheduling is not supported/i.test(reason)) noScheduling.add(config().models.live);
     // A resumption handle for a session the service no longer knows: start over without it.
     if (/session not found|expired/i.test(reason)) this.handle = null;
     if (this.reconnects++ < 5) {
@@ -182,10 +224,16 @@ class LiveSession {
       this.everReady = true;
       this.reconnects = 0;
       this.send({ type: 'ready', resumed: !first, voice: config().voice });
-      for (const fn of this.queue.splice(0)) fn();
-      if (first && this.greet && !this.handle) this.greeting();
+      if (DEBUG) log('debug live ready', `${Date.now() - this.startedAt}ms`, this.active ? '' : '(warm)');
+      this.drain();
+      if (first && this.greet && !this.handle && this.active) this.greeting();
     }
     const sc = m.serverContent;
+    if (DEBUG) {
+      const other = Object.keys(m).filter((k) => !['serverContent', 'toolCall', 'toolCallCancellation', 'usageMetadata', 'sessionResumptionUpdate', 'setupComplete'].includes(k));
+      const odd = (sc?.modelTurn?.parts || []).filter((p) => !p.inlineData).map((p) => Object.keys(p).join('+'));
+      if (other.length || odd.length) log('debug other', other.join(','), odd.join(','), clip(JSON.stringify(sc?.modelTurn?.parts?.filter((p) => !p.inlineData) || ''), 200));
+    }
     if (sc) {
       for (const p of sc.modelTurn?.parts || []) {
         if (p.inlineData?.data && p.inlineData.mimeType?.startsWith('audio/')) {
@@ -215,13 +263,18 @@ class LiveSession {
         this.settleExpress();
         this.flushTurn();
         this.send({ type: 'turnComplete' });
+        this.refreshContext();
       }
     }
     if (m.toolCall?.functionCalls?.length) {
       if (DEBUG) log('debug toolCall', m.toolCall.functionCalls.map((c) => c.name).join(','));
       this.runTools(m.toolCall.functionCalls);
     }
-    if (DEBUG && m.toolCallCancellation) log('debug toolCallCancellation', JSON.stringify(m.toolCallCancellation));
+    if (m.toolCallCancellation?.ids?.length) {
+      if (DEBUG) log('debug toolCallCancellation', JSON.stringify(m.toolCallCancellation));
+      // She interrupted and the model dropped those calls: stop thinking about them.
+      for (const id of m.toolCallCancellation.ids) this.stopThink(id);
+    }
     if (m.usageMetadata) {
       record('live', config().models.live, m.usageMetadata);
       if (spendToday().sleepy) {
@@ -248,10 +301,18 @@ class LiveSession {
       addTurn('user', u, { via: 'voice', newTurn: true });
       this.turns.push({ role: 'user', text: u });
       milestonesSoon();
+      this.lastHer = u;
     }
     if (b) {
       addTurn('bear', b, { via: 'voice', newTurn: true });
       this.turns.push({ role: 'bear', text: b });
+      if (this.pendingShare) {
+        setReaction(this.pendingShare, b);
+        this.pendingShare = null;
+      }
+      // "I can't do that": what she asked is remembered as something he might learn.
+      if (this.lastHer) noteReply({ her: this.lastHer, bear: b });
+      this.lastHer = '';
     }
     this.userTx = '';
     this.bearTx = '';
@@ -267,6 +328,10 @@ class LiveSession {
   runTools(calls) {
     const fx = (effect) => this.send({ type: 'fx', fx: effect });
     for (const c of calls) {
+      if (c.name === 'think_deeply') {
+        this.startThink(c);
+        continue;
+      }
       if (c.name === 'express') {
         executeTool(c.name, c.args || {}, fx).catch(() => {});
         this.batch.express.push(c);
@@ -288,6 +353,8 @@ class LiveSession {
     const b = this.batch;
     this.batch = { express: [], jobs: [] };
     if (!b.jobs.length) {
+      // Models that wait for every answer (no scheduling) get theirs at once, or they stall.
+      if (plainAnswers(config().models.live)) return this.answerExpress(b.express.map((c) => ({ id: c.id, name: c.name })), 'SILENT');
       for (const c of b.express) {
         const entry = { id: c.id, name: c.name, wake: true, turns: 0 };
         if (this.audioThisTurn) this.answerExpress([entry], 'SILENT');
@@ -301,18 +368,87 @@ class LiveSession {
       if (session !== this.session) return; // reconnected meanwhile: those calls belong to a closed session
       try {
         if (DEBUG) log('debug tool answers', functionResponses.map((r) => r.name).join(','), clip(JSON.stringify(answers.map((r) => r.response)), 160));
-        this.session?.sendToolResponse({ functionResponses });
+        this.answer(this.session, functionResponses);
       } catch (e) {
         log('sendToolResponse failed', e.message);
       }
     });
   }
 
+  // think_deeply runs on its own, outside the turn's batch: the model has already said something like "let me
+  // have a proper think" and the conversation goes on. The answer comes back WHEN_IDLE: if she is talking or
+  // he is mid-sentence, it waits for a pause, then he says it. If she interrupted (the model cancels the
+  // call) or the time runs out, the thinking stops. If Google rotated the connection meanwhile, the call
+  // belongs to a closed session, so the answer arrives as a note instead.
+  startThink(call) {
+    const args = call.args || {};
+    const c = config();
+    this.send({ type: 'tool', name: call.name, args });
+    this.send({ type: 'fx', fx: { type: 'express', mood: 'thinking', action: 'think' } });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), thinkLimits().timeoutMs + 3000);
+    this.thinks.set(call.id, { ctl, timer });
+    const session = this.session;
+    const t0 = Date.now();
+    toolHooks.onCall?.(call.name, args);
+    deepThink(args, { mode: 'live', signal: ctl.signal })
+      .catch((e) => ({ ok: false, error: clip(e.message, 200) }))
+      .then((r) => {
+        const live = this.thinks.get(call.id);
+        clearTimeout(timer);
+        this.thinks.delete(call.id);
+        if (!live || this.closed) return; // cancelled, or she hung up
+        if (DEBUG) log('debug think done', `${Date.now() - t0}ms`, r.ok ? r.model : r.error || r.note);
+        const response = r.ok
+          ? { ok: true, answer: r.answer, ...(r.ask_back ? { ask_back: r.ask_back } : {}), note: 'Your answer to what she asked a moment ago. Say it now in your own words, briefly; if she has moved on, mention it only if it still matters.' }
+          : { ok: false, note: r.note || 'The deep think did not work out. Give her your honest best answer briefly, and offer to think it over later.' };
+        if (session && session === this.session) {
+          try {
+            this.answer(session, [{ id: call.id, name: call.name, response, scheduling: 'WHEN_IDLE' }]);
+            return;
+          } catch (e) {
+            log('think answer failed', e.message);
+          }
+        }
+        if (r.ok) this.note(`Deep-think note (not words from ${c.herName}): you finished thinking about "${clip(args.question, 200)}". Your answer: ${r.answer}${r.ask_back ? ` Then ask: ${r.ask_back}` : ''} Say it now in your own words, briefly.`);
+      });
+  }
+
+  stopThink(id) {
+    const t = this.thinks.get(id);
+    if (!t) return;
+    this.thinks.delete(id);
+    clearTimeout(t.timer);
+    t.ctl.abort();
+  }
+
+  // In a long conversation the "right now" in his instructions grows stale (the hour, her calendar, what she
+  // is waiting on). Every 15 minutes, after one of his turns, a short update is added to the conversation
+  // without asking for a reply (turnComplete: false).
+  refreshContext(now = Date.now()) {
+    if (!this.active || !this.session || now - this.contextAt < 15 * 60_000 || this.thinks.size) return;
+    this.contextAt = now;
+    const c = config();
+    const lines = situationLines({ now, senses: this.senses }).slice(0, 4);
+    try {
+      this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: `[Context update, not words from ${c.herName}; don't reply to it:\n${lines.join('\n')}]` }] }], turnComplete: false });
+    } catch (e) {
+      log('context refresh failed', e.message);
+    }
+  }
+
+  // Sends tool answers; without "scheduling" for live models that refuse it.
+  answer(session, functionResponses) {
+    if (!session) return;
+    const plain = plainAnswers(config().models.live);
+    session.sendToolResponse({ functionResponses: plain ? functionResponses.map(({ scheduling, ...r }) => r) : functionResponses });
+  }
+
   answerExpress(list, scheduling) {
     if (!list.length) return;
     try {
       if (DEBUG) log('debug express answer', scheduling, list.length);
-      this.session?.sendToolResponse({ functionResponses: list.map((e) => ({ id: e.id, name: e.name, response: { ok: true }, scheduling })) });
+      this.answer(this.session, list.map((e) => ({ id: e.id, name: e.name, response: { ok: true }, scheduling })));
     } catch (e) {
       log('express response failed', e.message);
     }
@@ -341,10 +477,31 @@ class LiveSession {
     else this.queue.push(fn);
   }
 
+  drain() {
+    if (!this.ready || !this.session) return;
+    for (const fn of this.queue.splice(0)) {
+      try {
+        fn();
+      } catch (e) {
+        log('live send failed', e.message);
+      }
+    }
+  }
+
+  // She tapped the mic on a pre-warmed session: from now on it is a real conversation.
+  start(greet) {
+    if (this.active) return;
+    this.active = true;
+    clearTimeout(this.warmTimer);
+    this.greet = greet !== false;
+    if (DEBUG) log('debug live start', this.ready ? 'already ready' : 'still connecting', `${Date.now() - this.startedAt}ms after warm-up`);
+    if (this.everReady && this.greet && !this.greeted) this.greeting();
+  }
+
   fromClient(data, isBinary) {
     if (this.closed) return;
     if (isBinary) {
-      if (!this.ready || !this.session) return; // drop audio while (re)connecting
+      if (!this.ready || !this.session || !this.active) return; // drop audio while (re)connecting or warm
       try {
         this.session.sendRealtimeInput({ audio: { data: Buffer.from(data).toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
       } catch {}
@@ -357,7 +514,22 @@ class LiveSession {
       return;
     }
     if (DEBUG && msg.type !== 'video' && msg.type !== 'ping') log('debug client→', msg.type, clip(msg.text || '', 90));
+    if (['text', 'photo'].includes(msg.type)) {
+      this.start(false);
+      const shared = SHARED_ID.exec(String(msg.text || ''));
+      if (shared) {
+        this.pendingShare = shared[1];
+        addTurn('user', shareLabel(shared[1]), { via: 'voice', newTurn: true });
+      }
+    }
     switch (msg.type) {
+      case 'start':
+        if (msg.senses) this.senses = cleanSenses(msg.senses);
+        this.start(msg.greet);
+        break;
+      case 'senses':
+        this.senses = cleanSenses(msg.text);
+        break;
       case 'text':
         if (!msg.text?.trim()) return;
         this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text).slice(0, 4000) }] }], turnComplete: true }));
@@ -371,7 +543,7 @@ class LiveSession {
                 role: 'user',
                 parts: [
                   { inlineData: { mimeType: msg.mime || 'image/jpeg', data: msg.data } },
-                  { text: msg.text ? String(msg.text).slice(0, 1000) : '(She is showing you this through her camera.)' },
+                  { text: msg.text ? String(msg.text).slice(0, 4000) : '(She is showing you this through her camera.)' },
                 ],
               },
             ],
@@ -407,6 +579,7 @@ class LiveSession {
   }
 
   greeting() {
+    this.greeted = true;
     const c = config();
     const h = history();
     const last = h.at(-1);
@@ -415,19 +588,25 @@ class LiveSession {
       const mins = (Date.now() - Date.parse(last.at)) / 60000;
       since = mins < 10 ? 'again after a short break' : mins < 180 ? `again after about ${Math.round(mins / 10) * 10} minutes` : mins < 60 * 36 ? `again after ${Math.round(mins / 60)} hours` : `again after ${Math.round(mins / 1440)} days`;
     }
-    this.note(`App note (not words from ${c.herName}): she just opened you ${since}. Greet her in one or two short sentences${last ? ', maybe picking up something from before' : ' and introduce yourself'}.`);
+    const seen = this.senses ? ` How she seems right now (from the camera, a hint only): ${this.senses}` : '';
+    this.note(`App note (not words from ${c.herName}): she just opened you ${since}. Greet her in one or two short sentences${last ? ', maybe picking up something from before or one thing you meant to do today' : ' and introduce yourself'}.${seen}`);
   }
 
   shutdown() {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.setupTimer);
+    clearTimeout(this.warmTimer);
     sessions.delete(this);
     this.flushTurn();
     try {
       this.session?.close();
     } catch {}
+    for (const id of [...this.thinks.keys()]) this.stopThink(id);
     const turns = this.turns;
     if (turns.length >= 4) writeDiaryEntry(turns).catch((e) => log('diary failed', e.message));
+    // Anything she is waiting on ("my interview is Thursday") becomes a follow-up he asks about later, and
+    // he looks back on the conversation (life map, self-review: reflect.js).
+    if (turns.some((t) => t.role === 'user')) conversationEnded().catch((e) => log('conversation end failed', clip(e.message, 120)));
   }
 }

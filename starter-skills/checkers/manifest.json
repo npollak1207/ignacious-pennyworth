@@ -1,0 +1,27 @@
+{
+  "name": "Draughts",
+  "icon": "gamepad",
+  "description": "A proper game of draughts against him, gentle, fair or fierce, with his commentary as you play.",
+  "kind": "app",
+  "color": "#3d5c4a",
+  "starterVersion": 2,
+  "roomLabel": "Draughts board",
+  "tools": [{"name": "summary", "description": "How the games have gone: her wins, his wins and draws, and the level.", "parameters": {"type": "object", "properties": {}}}],
+  "toolTests": [
+    {"tool": "summary", "input": {}, "storage": {"stats": {"gentle": {"w": 2, "l": 1, "d": 0}, "fair": {"w": 1, "l": 3, "d": 1}}, "level": "fair"}, "expect": "her wins 3, his wins 4, draws 1"},
+    {"tool": "summary", "input": {}, "storage": {}, "expect": "no games"}
+  ],
+  "tests": [
+    { "name": "opens on her move", "steps": [{ "expectText": "Your move" }, { "expectVisible": "#board .pc.w" }, { "check": "document.querySelectorAll('#board .pc.w').length === 12 && document.querySelectorAll('#board .pc.b').length === 12" }] },
+    { "name": "she moves and he answers", "steps": [{ "tap": "[data-sq='42']" }, { "tap": "[data-sq='33']" }, { "check": "window.__test.board()[33] === 'w' && window.__test.turn() === 'w' && window.__test.board().filter(Boolean).length === 24" }] },
+    { "name": "a capture is compulsory and taken", "steps": [
+      { "check": "(window.__test.set((function(){var b=new Array(64).fill(null);b[42]='w';b[33]='b';b[1]='b';b[62]='w';return b;})(),'w'), true)" },
+      { "tap": "[data-sq='62']" },
+      { "check": "!document.querySelector('[data-sq=\"62\"] .pc.sel')" },
+      { "tap": "[data-sq='42']" },
+      { "tap": "[data-sq='24']" },
+      { "check": "window.__test.board()[33] === null && window.__test.board()[24] === 'w'" }
+    ] },
+    { "name": "new game sets the board again", "steps": [{ "tap": "[data-sq='42']" }, { "tap": "[data-sq='33']" }, { "wait": 300 }, { "tap": "#new" }, { "check": "window.__test.board()[42] === 'w' && window.__test.board()[33] === null && window.__test.turn() === 'w'" }] }
+  ]
+}

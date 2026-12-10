@@ -1,0 +1,67 @@
+{
+  "name": "Crazy Eights",
+  "icon": "dice",
+  "description": "A match of Crazy Eights against him, first to 100. Match the suit or the number; eights are wild.",
+  "kind": "app",
+  "color": "#8c3d38",
+  "starterVersion": 1,
+  "roomLabel": "Deck of cards",
+  "tests": [
+    {
+      "name": "deals seven each",
+      "steps": [
+        {
+          "expectText": "Your turn"
+        },
+        {
+          "check": "document.querySelectorAll('#hand .card').length === 7 && window.__test.state().hands.b.length === 7 && window.__test.state().pile.length === 1"
+        }
+      ]
+    },
+    {
+      "name": "she draws from the stock",
+      "steps": [
+        {
+          "tap": "#stock"
+        },
+        {
+          "check": "document.querySelectorAll('#hand .card').length === 8"
+        }
+      ]
+    },
+    {
+      "name": "a matching card goes on the pile and he answers",
+      "steps": [
+        {
+          "check": "window.__test.set({ hands: { w: ['7H', '2C'], b: ['9S', 'KD', '3D'] }, pile: ['7S'], suit: 'S', stock: ['4C', '5C', '6C', '9C', '10C'] })"
+        },
+        {
+          "tap": "#hand [data-card='7H']"
+        },
+        {
+          "check": "(function () { var s = window.__test.state(); return s.pile.indexOf('7H') >= 0 && s.hands.w.length === 1 && s.turn === 'w'; })()"
+        }
+      ]
+    },
+    {
+      "name": "an eight lets her name the suit",
+      "steps": [
+        {
+          "check": "window.__test.set({ hands: { w: ['8C', '4D'], b: ['9S', 'KS', '3S'] }, pile: ['9H'], suit: 'H', stock: ['2D', '5H', '6S'] })"
+        },
+        {
+          "tap": "#hand [data-card='8C']"
+        },
+        {
+          "expectVisible": ".suit-pick"
+        },
+        {
+          "tap": ".suit-pick [data-suit='D']"
+        },
+        {
+          "check": "(function () { var s = window.__test.state(); return s.pile.indexOf('8C') >= 0 && s.hands.w.length === 1; })()"
+        }
+      ]
+    }
+  ]
+}

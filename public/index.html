@@ -12,13 +12,16 @@
 <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
+<canvas id="world" aria-hidden="true"></canvas>
 <div id="app" class="sky-day">
+  <span class="wx-label3d" id="wxLabel3d" aria-hidden="true"></span>
   <div class="wall" aria-hidden="true"><i class="dado"></i></div>
 
   <header class="top">
     <div class="who">
       <h1 id="bearName">Ignacious<small>Pennyworth III</small></h1>
       <p id="status" class="status" aria-live="polite">Tap to talk</p>
+      <p class="see-hint hidden" id="seeHint" title="The camera is on for eye contact, on this phone only"><span data-icon="eye"></span>He can see you</p>
     </div>
     <nav class="tools">
       <button class="icon" id="btnShelf" aria-label="Skills" title="Skills"><span data-icon="grid"></span><b class="badge hidden" id="shelfBadge"></b></button>
@@ -156,7 +159,7 @@
   <div class="sheet-card">
     <div class="grab"></div>
     <header class="sheet-head"><h2><span data-bn>Ignacious</span>’s journal</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
-    <div class="seg" role="tablist"><button data-tab="mem" class="on">Remembers</button><button data-tab="taste">Taste</button><button data-tab="diary">Diary</button><button data-tab="chat">Chats</button><button data-tab="plans">Planned</button></div>
+    <div class="seg" role="tablist"><button data-tab="mem" class="on">Remembers</button><button data-tab="knows">Knows</button><button data-tab="taste">Taste</button><button data-tab="diary">Diary</button><button data-tab="chat">Chats</button><button data-tab="plans">Planned</button><button data-tab="shared">Shared</button></div>
     <div id="journalBody" class="journal"></div>
   </div>
 </section>
@@ -189,8 +192,14 @@
         <legend>Hands-free on this device</legend>
         <label class="switch"><input type="checkbox" id="wakeToggle"><span class="sw"></span><span class="lbl">Listen for “Hey <span data-bn>Ignacious</span>” while the app is open</span></label>
         <p class="fine" id="wakeInfo">Recognised on this device; nothing leaves it until he wakes up.</p>
-        <span class="row"><button type="button" class="ghost" id="wakeTrain"><span data-icon="ear"></span>Teach it my voice</button></span>
+        <span class="row"><button type="button" class="ghost" id="wakeTrain"><span data-icon="ear"></span>Teach it my voice</button><button type="button" class="ghost hidden" id="wakeTest"><span data-icon="play"></span>Try it</button></span>
         <div class="wake-train hidden" id="wakeTrainBox"></div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Eye contact on this device</legend>
+        <label class="switch"><input type="checkbox" id="seeToggle"><span class="sw"></span><span class="lbl">He can see you, on this phone only</span></label>
+        <p class="fine" id="seeInfo">The front camera is read on this phone while the app is open: no picture is kept or sent anywhere.</p>
       </fieldset>
 
       <fieldset class="group">
@@ -203,6 +212,11 @@
       </fieldset>
 
       <fieldset class="group">
+        <legend>His room</legend>
+        <span class="row"><button type="button" class="ghost" id="btnDecorSettings"><span data-icon="palette"></span>Decorate his room</button></span>
+      </fieldset>
+
+      <fieldset class="group">
         <legend>On <span data-bn>Ignacious</span>’s own</legend>
         <label class="switch"><input type="checkbox" name="pMorning"><span class="sw"></span><span class="lbl">A good-morning hello</span><input name="pMorningAt" type="time" class="inline-time" aria-label="Morning hello time"></label>
         <label class="switch"><input type="checkbox" name="pBedtime"><span class="sw"></span><span class="lbl">Offer a bedtime story</span><input name="pBedtimeAt" type="time" class="inline-time" aria-label="Bedtime story time"></label>
@@ -210,12 +224,30 @@
         <label class="switch"><input type="checkbox" name="pIdeas"><span class="sw"></span><span class="lbl">A weekly idea for something to build</span></label>
         <label class="switch"><input type="checkbox" name="pOutfits"><span class="sw"></span><span class="lbl">Dress for the seasons</span></label>
         <label class="switch"><input type="checkbox" name="selfRepair"><span class="sw"></span><span class="lbl">Repair his own apps when they break (still needs approval)</span></label>
+        <label class="switch"><input type="checkbox" name="sketches"><span class="sw"></span><span class="lbl">Sketch designs for bigger apps before building</span></label>
       </fieldset>
 
       <fieldset class="group">
         <legend>Notifications on this device</legend>
         <p class="fine" id="pushInfo"></p>
         <span class="row"><button type="button" class="ghost" id="pushOn"><span data-icon="bell"></span>Turn on</button><button type="button" class="ghost" id="pushTest">Send a test</button></span>
+      </fieldset>
+
+      <fieldset class="group" id="calGroup">
+        <legend>Her calendar</legend>
+        <label id="calUrlLabel">Secret address in iCal format<input id="calUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://calendar.google.com/…/basic.ics"></label>
+        <span class="row"><button type="button" class="ghost" id="calConnect"><span data-icon="calendar"></span>Connect</button><button type="button" class="ghost hidden" id="calRemove"><span data-icon="trash"></span>Disconnect</button></span>
+        <p class="fine" id="calInfo"></p>
+        <label class="switch"><input type="checkbox" id="calHeadsUps"><span class="sw"></span><span class="lbl">A heads-up before things start</span><select id="calHeadsUpMin" class="inline-time" aria-label="How long before"></select></label>
+        <label class="switch"><input type="checkbox" id="calFollowUps"><span class="sw"></span><span class="lbl">Ask afterwards how the big things went</span></label>
+        <label class="switch"><input type="checkbox" id="calMorning"><span class="sw"></span><span class="lbl">Mention the day’s plans in the morning hello</span></label>
+      </fieldset>
+
+      <fieldset class="group" id="pkGroup">
+        <legend>Unlock with fingerprint</legend>
+        <p class="fine" id="pkInfo"></p>
+        <div id="pkList"></div>
+        <span class="row"><button type="button" class="ghost hidden" id="pkAdd"><span data-icon="lock"></span>Add a passkey for this device</button></span>
       </fieldset>
 
       <fieldset class="group">
@@ -233,8 +265,16 @@
       </fieldset>
 
       <fieldset class="group">
-        <legend>Display</legend>
-        <label class="switch"><input type="checkbox" id="furToggle"><span class="sw"></span><span class="lbl">Fur texture (turn off on slow phones)</span></label>
+        <legend>Display on this device</legend>
+        <label>Graphics
+          <select id="graphicsSel">
+            <option value="auto">3D, adjusts to the device</option>
+            <option value="full">3D, full detail</option>
+            <option value="light">3D, lighter (cooler, saves battery)</option>
+            <option value="flat">Flat drawing</option>
+          </select>
+        </label>
+        <label class="switch"><input type="checkbox" id="furToggle"><span class="sw"></span><span class="lbl">Fur (turn off if it ever stutters)</span></label>
       </fieldset>
 
       <div class="save-row"><button class="primary" type="submit">Save</button></div>
@@ -249,11 +289,23 @@
     <div class="grab"></div>
     <header class="sheet-head"><h2><span data-bn>Ignacious</span>’s wardrobe</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
     <div class="wardrobe" id="wardrobeGrid"></div>
+    <button type="button" class="ghost dc-open" id="btnDecorate"><span data-icon="palette"></span>Decorate his room</button>
     <form id="outfitForm" class="teach">
       <h3>Something new to wear</h3>
       <textarea id="outfitIdea" rows="2" maxlength="400" data-bn-tpl="Describe it for {n}: a tweed waistcoat, a burgundy bow tie…" placeholder="Describe it for Ignacious: a tweed waistcoat, a burgundy bow tie…"></textarea>
       <div class="teach-row"><span class="fine grow">He designs it himself, in about a minute.</span><button class="primary" type="submit">Design it</button></div>
     </form>
+  </div>
+</section>
+
+<!-- Decorate his room: the room stays in view (and changes live) behind it -->
+<section class="sheet decor-sheet" id="sheetDecor" aria-label="Decorate his room" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <header class="sheet-head"><h2>Decorate his room</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
+    <div class="dc-tabs" id="decorTabs" role="tablist" aria-label="What to change"></div>
+    <div class="dc-body" id="decorBody"></div>
+    <div class="dc-foot"><button type="button" class="ghost" id="decorReset">Put it back</button><button type="button" class="primary" id="decorKeep">Keep it</button></div>
   </div>
 </section>
 
@@ -266,6 +318,8 @@
     <p class="fine">Say the secret word and he’ll let you in.</p>
     <input id="lockPass" type="password" placeholder="Secret word" autocomplete="current-password" aria-label="Secret word">
     <button class="primary" type="submit">Come in</button>
+    <button type="button" class="ghost hidden" id="lockPasskey"></button>
+    <p class="fine hidden" id="lockHint"></p>
   </form>
 </div>
 

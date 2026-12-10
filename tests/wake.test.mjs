@@ -117,3 +117,26 @@ test('wakes on the trained phrase, not on another phrase, a hum or silence', () 
   hum.feed(new Float32Array(SR * 2));
   assert.equal(hum.fired.length, 0, 'woke on a hum or silence');
 });
+
+test('training reports where each take is in the stream (the speech model cuts its templates there)', () => {
+  const w = new Wake({}, () => {});
+  const got = [];
+  w.training = (feats, info) => got.push(info);
+  const x = speak(HEY, 91);
+  for (let i = 0; i + 160 <= x.length; i += 160) w.push(x.subarray(i, i + 160));
+  assert.equal(got.length, 1);
+  // speak() pads 0.35 s before and after the phrase
+  const pad = SR * 0.35;
+  assert.ok(Math.abs(got[0].start - pad) < SR * 0.08, `start ${got[0].start}`);
+  assert.ok(Math.abs(got[0].end - (x.length - pad)) < SR * 0.1, `end ${got[0].end} of ${x.length}`);
+  // the audio of the take can be cut back out of the last seconds
+  const cut = w.cut(got[0].start, got[0].end);
+  assert.equal(cut.length, got[0].end - got[0].start);
+  assert.ok(cut.some((v) => Math.abs(v) > 0.05));
+});
+
+test('without a speech model the simple matcher is the one listening', () => {
+  const { w } = listener(train([11, 12, 13]));
+  assert.equal(w.mode, 'simple');
+  assert.equal(w.ready, true);
+});

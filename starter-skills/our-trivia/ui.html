@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Our Trivia</title>
+<style>
+  .bk-page { gap: 16px; }
+  .scoreline { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+  .side { display: flex; flex-direction: column; gap: 2px; }
+  .side.right { text-align: right; }
+  .side b { font: 600 28px/1 var(--bk-serif); }
+  .side span { font-size: 13px; color: var(--bk-ink-2); }
+  .dots { display: flex; gap: 6px; justify-content: center; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--bk-line-2); transition: background .3s; }
+  .dots i.now { background: var(--bk-ink); }
+  .dots i.done { background: var(--bk-brass-2); }
+  .qcard { display: flex; flex-direction: column; gap: 16px; padding: 22px 18px; position: relative; overflow: hidden; }
+  .qcard::before { content: ''; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(circle, var(--bk-brass-soft), transparent 70%); }
+  .qnum { font: 600 12.5px/1 var(--bk-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--bk-brass-ink); position: relative; }
+  .q { font: 600 24px/1.25 var(--bk-serif); margin: 0; position: relative; text-wrap: pretty; }
+  .choices { display: flex; flex-direction: column; gap: 10px; }
+  .choice { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--bk-line-2); background: var(--bk-paper); text-align: left; font: 500 16.5px/1.3 var(--bk-sans); position: relative; transition: border-color .2s, background .25s, transform .12s; }
+  .choice:active { transform: scale(.99); }
+  .choice .key { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--bk-paper-2); font: 600 14px var(--bk-serif); color: var(--bk-ink-2); }
+  .choice .txt { flex: 1; }
+  .choice.right { border-color: var(--bk-forest); background: var(--bk-forest-soft); }
+  .choice.right .key { background: var(--bk-forest); color: #fff; }
+  .choice.wrong { border-color: var(--bk-oxblood); background: var(--bk-oxblood-soft); }
+  .choice.wrong .key { background: var(--bk-oxblood); color: #fff; }
+  .choice.dim { opacity: .55; }
+  .choice .his { display: inline-flex; align-items: center; gap: 4px; font: 600 13px var(--bk-sans); color: var(--bk-forest); background: #fff; border: 1px solid var(--bk-line); border-radius: 999px; padding: 3px 8px 3px 5px; animation: bk-pop .35s var(--bk-ease); }
+  .choice .his svg { width: 14px; height: 14px; }
+  .note { font: italic 16px/1.45 var(--bk-serif); color: var(--bk-ink-2); min-height: 23px; margin: 0; }
+  .intro { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .intro .lead { font: 18px/1.5 var(--bk-serif); color: var(--bk-ink-2); }
+  .intro .best { font-size: 14px; color: var(--bk-ink-3); }
+  .crest { width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; background: var(--bk-brass-soft); color: var(--bk-brass); }
+  .crest svg { width: 40px; height: 40px; }
+  .final { text-align: center; align-items: center; display: flex; flex-direction: column; gap: 12px; }
+  .final .big { display: flex; gap: 26px; justify-content: center; }
+  .final .big div { display: flex; flex-direction: column; gap: 2px; }
+  .final .big b { font: 600 44px/1 var(--bk-serif); }
+  .final .big span { font-size: 13px; color: var(--bk-ink-2); }
+  .soft { font-size: 14px; color: var(--bk-ink-3); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body class="bk">
+<main class="bk-page">
+  <header class="bk-header">
+    <span class="bk-eyebrow" id="eyebrow">A quiz for two</span>
+    <h1 class="bk-title">Our Trivia</h1>
+  </header>
+
+  <section class="bk-card intro" id="intro">
+    <span class="crest" id="crest"></span>
+    <p class="lead" id="lead">Questions about us, made from the things I remember. You answer, then I try to remember too.</p>
+    <p class="best" id="best"></p>
+    <button class="bk-btn primary" id="start" type="button">Start a round</button>
+    <p class="soft hidden" id="few"></p>
+  </section>
+
+  <section id="play" class="bk-stack hidden">
+    <div class="scoreline" aria-live="polite">
+      <div class="side"><b id="youScore">0</b><span id="youName">You</span></div>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+      <div class="side right"><b id="himScore">0</b><span>My memory</span></div>
+    </div>
+    <article class="bk-card qcard">
+      <span class="qnum" id="qnum">Question 1</span>
+      <h2 class="q" id="q"></h2>
+      <div class="choices" id="choices" role="group" aria-label="Choices"></div>
+      <p class="note" id="note" aria-live="polite"></p>
+    </article>
+    <button class="bk-btn primary block hidden" id="next" type="button">Next question</button>
+  </section>
+
+  <section class="bk-card final hidden" id="final">
+    <span class="crest" id="finalCrest"></span>
+    <h2 id="finalTitle"></h2>
+    <div class="big"><div><b id="finalYou">0</b><span id="finalYouName">You</span></div><div><b id="finalHim">0</b><span>My memory</span></div></div>
+    <p class="bk-muted" id="finalText"></p>
+    <button class="bk-btn primary" id="again" type="button">Another round</button>
+  </section>
+</main>
+
+<script id="rules">
+// Our Trivia, as pure functions (tests load this script on its own).
+var Trivia = (function () {
+  // Cleans questions from the server: 2 to 4 distinct choices and a valid answer, or it is dropped.
+  function clean(list) {
+    return (Array.isArray(list) ? list : []).filter(function (x) {
+      return x && typeof x.q === 'string' && Array.isArray(x.choices) && x.choices.length >= 2 && x.choices.length <= 4 && new Set(x.choices).size === x.choices.length && x.answer >= 0 && x.answer < x.choices.length;
+    });
+  }
+  // His memory: right about `skill` of the time (a little better on questions about himself).
+  function hisPick(q, rnd, skill) {
+    var p = skill == null ? 0.7 : skill;
+    if (rnd() < p) return q.answer;
+    var wrong = q.choices.map(function (_, i) { return i; }).filter(function (i) { return i !== q.answer; });
+    return wrong[Math.floor(rnd() * wrong.length)];
+  }
+  function verdict(you, him, total) {
+    if (you === total) return 'perfect';
+    if (you > him) return 'you';
+    if (him > you) return 'him';
+    return 'tie';
+  }
+  return { clean: clean, hisPick: hisPick, verdict: verdict };
+})();
+</script>
+
+<script>
+(function () {
+  var T = Trivia;
+  var nick = bear.nickname || 'Bear';
+  var her = (bear.user && bear.user.name) || 'You';
+  var $ = function (s) { return document.querySelector(s); };
+  var PAW = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="12" cy="15.5" rx="4.6" ry="3.8"/><circle cx="6.2" cy="10.6" r="1.9"/><circle cx="9.6" cy="7.4" r="1.9"/><circle cx="14.4" cy="7.4" r="1.9"/><circle cx="17.8" cy="10.6" r="1.9"/></svg>';
+  var BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17.5h14M6.5 17.5c0-4.6 2.3-8 5.5-8s5.5 3.4 5.5 8"/><path d="M12 9.5V7.5M10.5 7.5h3"/><path d="M4 20.5h16"/></svg>';
+  // Used when his memories cannot be read (she said not now): gentle questions about him.
+  var ABOUT_ME = [
+    { q: 'What does ' + nick + ' drink on a rainy afternoon?', choices: ['Tea', 'Lemonade', 'Cocoa', 'Coffee'], answer: 0, note: 'Tea, naturally. With a biscuit if nobody is looking.' },
+    { q: 'What colour is ' + nick + '’s scarf?', choices: ['Forest green', 'Navy', 'Mustard', 'Red'], answer: 0, note: 'Forest green, hand-knitted.' },
+    { q: 'Where does ' + nick + ' keep everything he learns?', choices: ['On the shelf in his room', 'Under the bed', 'In a teapot', 'In his pocket'], answer: 0, note: 'Every new skill becomes a little keepsake on the shelf.' },
+    { q: 'What does ' + nick + ' wear when he is building something?', choices: ['Little brass spectacles', 'A hard hat', 'Wellies', 'A bow tie'], answer: 0, note: 'The spectacles help, or so he claims.' },
+    { q: 'What is ' + nick + '’s favourite treat?', choices: ['Honey', 'Marmite', 'Jelly babies', 'Toast'], answer: 0, note: 'Honey, every time.' },
+  ];
+  var LINES = {
+    start: ['Right, let us see how well we know each other.', 'Quiz time. No peeking at my diary.', 'Questions at the ready. Good luck to us both.'],
+    right: ['Quite right.', 'Spot on.', 'You remembered!', 'Correct, of course.'],
+    wrong: ['Not quite, but a lovely guess.', 'Close. I shall let you off.', 'Ah, not that one.'],
+    hisRight: ['And I remembered too.', 'Got that one, I am pleased to say.'],
+    hisWrong: ['I had that wrong, would you believe.', 'My memory let me down there.'],
+    perfect: ['Every single one. You know us better than I do. Brilliant.'],
+    youWin: ['You win this round. Better memory than a bear, clearly.', 'Well played, you beat my memory fair and square.'],
+    himWin: ['My memory takes this one. Only just, mind.', 'A win for my memory. Do not tell anyone.'],
+    tie: ['Honours even. We are a well-matched pair.', 'A tie! That seems about right for us.'],
+  };
+  var talk = { last: 0, aloud: 0, used: {} };
+  function say(text, opts) {
+    opts = opts || {};
+    if (!opts.force && Date.now() - talk.last < 2500) return;
+    talk.last = Date.now();
+    var aloud = !!opts.aloud && talk.aloud < 2;
+    if (aloud) talk.aloud++;
+    bear.say(text, { aloud: aloud });
+    if (opts.react) bear.react(opts.react);
+  }
+  function line(kind) {
+    var pool = LINES[kind], f = pool.filter(function (l) { return !talk.used[l]; });
+    var l = bear.random.pick(f.length ? f : pool);
+    talk.used[l] = 1;
+    return l;
+  }
+
+  var S = null;
+  var best = null;
+  var played = 0;
+
+  function show(id) { ['intro', 'play', 'final'].forEach(function (x) { $('#' + x).classList.toggle('hidden', x !== id); }); }
+
+  async function start() {
+    var btn = $('#start');
+    btn.disabled = true;
+    $('#again').disabled = true;
+    btn.textContent = 'Thinking of questions…';
+    var res = null;
+    try { res = await bear.memories.quiz({ count: 6, fresh: played > 0 }); } catch (e) { res = null; }
+    var qs = T.clean(res && res.questions);
+    var few = !res || res.few || res.source === 'starter';
+    if (qs.length < 3) { qs = bear.random.shuffle(ABOUT_ME).map(function (q) { return shuffleChoices(q); }); few = true; }
+    btn.disabled = false;
+    $('#again').disabled = false;
+    btn.textContent = 'Start a round';
+    S = { qs: qs.slice(0, 6), i: 0, you: 0, him: 0, picked: null, his: null, answered: 0, done: false, few: few };
+    played++;
+    talk.aloud = played > 1 ? 1 : 0;
+    show('play');
+    $('#youName').textContent = her === 'You' ? 'You' : her;
+    renderQ();
+    say(few ? 'I am still getting to know you, so today it is mostly questions about me. The more we talk, the more they will be about us.' : line('start'), { aloud: played === 1, force: true, react: 'wave' });
+  }
+
+  function shuffleChoices(q) {
+    var idx = bear.random.shuffle(q.choices.map(function (_, i) { return i; }));
+    return { q: q.q, choices: idx.map(function (i) { return q.choices[i]; }), answer: idx.indexOf(q.answer), note: q.note };
+  }
+
+  function renderQ() {
+    var q = S.qs[S.i];
+    $('#qnum').textContent = 'Question ' + (S.i + 1) + ' of ' + S.qs.length;
+    $('#q').textContent = q.q;
+    $('#note').textContent = '';
+    $('#dots').innerHTML = S.qs.map(function (_, i) { return '<i class="' + (i < S.i ? 'done' : i === S.i ? 'now' : '') + '"></i>'; }).join('');
+    $('#choices').innerHTML = q.choices.map(function (c, i) { return '<button type="button" class="choice" data-i="' + i + '"><span class="key">' + 'ABCD'[i] + '</span><span class="txt">' + bear.ui.esc(c) + '</span></button>'; }).join('');
+    $('#next').classList.add('hidden');
+    $('#youScore').textContent = S.you;
+    $('#himScore').textContent = S.him;
+  }
+
+  function answer(i) {
+    if (!S || S.picked != null) return;
+    var q = S.qs[S.i];
+    S.picked = i;
+    S.answered++;
+    var right = i === q.answer;
+    if (right) S.you++;
+    bear.sound.play(right ? 'success' : 'fail');
+    var buttons = document.querySelectorAll('#choices .choice');
+    buttons.forEach(function (b, k) {
+      b.disabled = true;
+      b.classList.add(k === q.answer ? 'right' : k === i ? 'wrong' : 'dim');
+      b.setAttribute('aria-label', q.choices[k] + (k === q.answer ? ', the right answer' : k === i ? ', your answer' : ''));
+    });
+    $('#youScore').textContent = S.you;
+    say(line(right ? 'right' : 'wrong'), { force: true, react: right ? 'happy' : 'shy' });
+    // Then he answers from memory.
+    setTimeout(function () {
+      var h = T.hisPick(q, bear.random, S.few ? 0.85 : 0.7);
+      S.his = h;
+      if (h === q.answer) S.him++;
+      var target = buttons[h];
+      if (target) target.insertAdjacentHTML('beforeend', '<span class="his">' + PAW + bear.ui.esc(nick) + '</span>');
+      $('#himScore').textContent = S.him;
+      $('#note').textContent = q.note || (h === q.answer ? line('hisRight') : line('hisWrong'));
+      bear.sound.play('pop');
+      bear.react(h === q.answer ? 'proud' : 'shrug');
+      $('#next').textContent = S.i === S.qs.length - 1 ? 'See how we did' : 'Next question';
+      $('#next').classList.remove('hidden');
+      save();
+    }, bear.test ? 30 : 900);
+  }
+
+  function next() {
+    if (!S || S.picked == null) return;
+    if (S.i < S.qs.length - 1) {
+      S.i++;
+      S.picked = null;
+      S.his = null;
+      bear.sound.play('tap');
+      renderQ();
+      return;
+    }
+    finish();
+  }
+
+  function finish() {
+    S.done = true;
+    var n = S.qs.length;
+    var v = T.verdict(S.you, S.him, n);
+    $('#finalCrest').innerHTML = BELL;
+    $('#finalTitle').textContent = v === 'perfect' ? 'A perfect round, ' + her + '!' : v === 'you' ? 'You win the round' : v === 'him' ? 'My memory wins' : 'Honours even';
+    $('#finalYou').textContent = S.you;
+    $('#finalHim').textContent = S.him;
+    $('#finalYouName').textContent = her === 'You' ? 'You' : her;
+    $('#finalText').textContent = 'Out of ' + n + '. ' + (S.few ? 'The more we talk, the more these will be about us.' : 'Every question came from something we have talked about.');
+    show('final');
+    var kind = v === 'perfect' ? 'perfect' : v === 'you' ? 'youWin' : v === 'him' ? 'himWin' : 'tie';
+    say(line(kind), { aloud: true, force: true, react: v === 'him' ? 'giggle' : 'clap' });
+    bear.sound.play(v === 'him' ? 'chime' : 'win');
+    if (v === 'perfect' || v === 'you') bear.ui.confetti();
+    if (!best || S.you / n > best.you / best.of) best = { you: S.you, of: n, at: bear.date.today() };
+    bear.storage.set('best', best);
+    save();
+  }
+
+  function save() { bear.storage.set('last', { you: S.you, him: S.him, of: S.qs.length, done: S.done, at: bear.date.today() }); }
+
+  $('#start').addEventListener('click', start);
+  $('#again').addEventListener('click', start);
+  $('#next').addEventListener('click', next);
+  $('#choices').addEventListener('click', function (e) { var b = e.target.closest('.choice'); if (b) answer(+b.dataset.i); });
+
+  window.__test = { state: function () { return S ? { i: S.i, you: S.you, him: S.him, answered: S.answered, done: S.done, total: S.qs.length } : null; } };
+
+  (async function load() {
+    $('#eyebrow').textContent = 'A quiz with ' + nick;
+    $('#crest').innerHTML = BELL;
+    $('#lead').textContent = 'Questions about the two of us, made from things I remember. You answer first, then I try to remember too.';
+    best = await bear.storage.get('best', null);
+    if (best && best.of) $('#best').textContent = 'Your best so far: ' + best.you + ' out of ' + best.of + '.';
+    show('intro');
+  })();
+})();
+</script>
+</body>
+</html>

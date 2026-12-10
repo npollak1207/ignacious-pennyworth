@@ -19,6 +19,7 @@ export const QUIET_CONFIG = {
   budget: { dailyUsd: 0, perBuildUsd: 0.05 },
   proactive: { morning: false, checkins: false, ideas: false, outfits: false, bedtime: false, morningAt: '08:30' },
   keepAwake: false,
+  starters: false, // no starter games are installed into test worlds (they would fill the room)
 };
 
 let current = null;

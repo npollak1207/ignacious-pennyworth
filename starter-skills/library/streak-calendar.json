@@ -1,0 +1,68 @@
+{
+  "name": "streak-calendar",
+  "title": "Streak Calendar",
+  "description": "A month calendar that marks the days something was done, shows the current streak and lets her tick days off, for habit trackers, journals and logs.",
+  "tags": [
+    "calendar",
+    "habit",
+    "streak"
+  ],
+  "api": "bear.lib.streakCalendar(el, { days = [], month = today's 'YYYY-MM', editable = true, label = 'days', onToggle(dayKey, done) }) -> { set(days), month(key), streak() }\n- days: an array of local 'YYYY-MM-DD' keys that are done (use bear.date keys). Days after today cannot be ticked.\n- Shows a header with the month, previous/next buttons and \"N day streak\"; each day is a button.bl-streak-calendar-day[data-day=key] with class \"done\".\n- onToggle fires after a tap with the new state; save it yourself (the calendar only draws).",
+  "css": ".bl-streak-calendar{display:flex;flex-direction:column;gap:8px}\n.bl-streak-calendar-head{display:flex;align-items:center;gap:6px}\n.bl-streak-calendar-head h3{flex:1;margin:0;font:600 17px var(--bk-serif,serif);color:var(--bk-ink,#241d18)}\n.bl-streak-calendar-nav{appearance:none;border:1px solid var(--bk-line,rgba(36,29,24,.1));background:var(--bk-paper,#fbf8f3);width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--bk-ink-2,#5b5047);cursor:pointer}\n.bl-streak-calendar-nav svg{width:16px;height:16px}\n.bl-streak-calendar-streak{font:600 12.5px var(--bk-sans,sans-serif);color:var(--bk-brass-ink,#7d5c2c);background:var(--bk-brass-soft,#f1e6d3);padding:4px 10px;border-radius:999px;white-space:nowrap}\n.bl-streak-calendar-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}\n.bl-streak-calendar-dow{text-align:center;font:600 10.5px var(--bk-sans,sans-serif);letter-spacing:.06em;text-transform:uppercase;color:var(--bk-ink-3,#6f655b);padding-bottom:2px}\n.bl-streak-calendar-day{appearance:none;border:0;aspect-ratio:1;min-height:36px;border-radius:12px;background:var(--bk-paper-2,#f4eee5);color:var(--bk-ink-2,#5b5047);font:500 13.5px var(--bk-sans,sans-serif);cursor:pointer;transition:background .15s,color .15s,transform .15s}\n.bl-streak-calendar-day:active{transform:scale(.92)}\n.bl-streak-calendar-day.done{background:var(--bk-forest,#3d5c4a);color:#fbf8f3}\n.bl-streak-calendar-day.today{box-shadow:inset 0 0 0 2px var(--bk-brass,#9f7a43)}\n.bl-streak-calendar-day.future{opacity:.4;cursor:default}\n.bl-streak-calendar-day:disabled{cursor:default}",
+  "js": "bear.lib.streakCalendar = function (el, opts) {\n  opts = opts || {};\n  var D = bear.date;\n  var done = new Set(opts.days || []);\n  var today = D.today();\n  var shown = String(opts.month || today).slice(0, 7);\n  var editable = opts.editable !== false;\n  var label = opts.label || 'days';\n  el.classList.add('bl-streak-calendar');\n  function pad(n) { return (n < 10 ? '0' : '') + n; }\n  function streak() { return D.streak(Array.from(done), today); }\n  function draw() {\n    var y = +shown.slice(0, 4), m = +shown.slice(5, 7);\n    var first = new Date(y, m - 1, 1);\n    var count = new Date(y, m, 0).getDate();\n    var lead = (first.getDay() + 6) % 7;\n    var title = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });\n    var s = streak();\n    var h = '<div class=\"bl-streak-calendar-head\"><button type=\"button\" class=\"bl-streak-calendar-nav\" data-nav=\"-1\" aria-label=\"Previous month\">' + bear.ui.icon('arrow-left', 16) + '</button><h3>' + bear.ui.esc(title) + '</h3><span class=\"bl-streak-calendar-streak\">' + s + ' day streak</span><button type=\"button\" class=\"bl-streak-calendar-nav\" data-nav=\"1\" aria-label=\"Next month\">' + bear.ui.icon('chevron-right', 16) + '</button></div><div class=\"bl-streak-calendar-grid\">';\n    ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach(function (d) { h += '<span class=\"bl-streak-calendar-dow\" aria-hidden=\"true\">' + d + '</span>'; });\n    for (var i = 0; i < lead; i++) h += '<span></span>';\n    for (var d = 1; d <= count; d++) {\n      var key = shown + '-' + pad(d);\n      var fut = key > today;\n      var cls = 'bl-streak-calendar-day' + (done.has(key) ? ' done' : '') + (key === today ? ' today' : '') + (fut ? ' future' : '');\n      h += '<button type=\"button\" class=\"' + cls + '\" data-day=\"' + key + '\" aria-pressed=\"' + done.has(key) + '\" aria-label=\"' + bear.ui.esc(D.label(key, 'day')) + (done.has(key) ? ', done' : '') + '\"' + (fut || !editable ? ' disabled' : '') + '>' + d + '</button>';\n    }\n    el.innerHTML = h + '</div>';\n  }\n  el.addEventListener('click', function (e) {\n    var nav = e.target.closest('[data-nav]');\n    if (nav) {\n      var y = +shown.slice(0, 4), m = +shown.slice(5, 7) + (+nav.dataset.nav);\n      if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }\n      shown = y + '-' + pad(m);\n      draw();\n      return;\n    }\n    var b = e.target.closest('.bl-streak-calendar-day');\n    if (!b || b.disabled) return;\n    var key = b.dataset.day;\n    var now = !done.has(key);\n    if (now) done.add(key); else done.delete(key);\n    draw();\n    try { bear.sound.play(now ? 'pop' : 'tap'); } catch (err) {}\n    if (opts.onToggle) opts.onToggle(key, now);\n  });\n  draw();\n  return {\n    set: function (days) { done = new Set(days || []); draw(); },\n    month: function (key) { shown = String(key).slice(0, 7); draw(); },\n    streak: streak,\n  };\n};",
+  "tests": [
+    {
+      "name": "ticking today starts a streak and reports the toggle",
+      "html": "<div id=\"c\"></div><p id=\"out\"></p><script>var T = bear.date.today(); window.C = bear.lib.streakCalendar(document.getElementById('c'), { days: [bear.date.add(T, -1), bear.date.add(T, -2)], onToggle: function (k, d) { document.getElementById('out').textContent = (d ? 'done ' : 'undone ') + (k === T ? 'today' : k); } });</script>",
+      "steps": [
+        {
+          "expectText": "day streak"
+        },
+        {
+          "check": "document.querySelectorAll('.bl-streak-calendar-day.today').length === 1"
+        },
+        {
+          "tap": ".bl-streak-calendar-day.today"
+        },
+        {
+          "expectText": "done today"
+        },
+        {
+          "check": "C.streak() === 3"
+        },
+        {
+          "expectText": "3 day streak"
+        },
+        {
+          "tap": ".bl-streak-calendar-day.today"
+        },
+        {
+          "expectText": "undone today"
+        }
+      ]
+    },
+    {
+      "name": "months can be paged and future days are not tappable",
+      "html": "<div id=\"c\"></div><script>window.C = bear.lib.streakCalendar(document.getElementById('c'), { month: '2026-02', days: ['2026-02-03'] });</script>",
+      "steps": [
+        {
+          "expectText": "2026"
+        },
+        {
+          "check": "document.querySelectorAll('.bl-streak-calendar-day').length === 28 && document.querySelector('[data-day=\"2026-02-03\"]').classList.contains('done')"
+        },
+        {
+          "tap": "[data-nav='1']"
+        },
+        {
+          "check": "document.querySelectorAll('.bl-streak-calendar-day').length === 31"
+        },
+        {
+          "check": "(C.month('2099-01'), document.querySelector('[data-day=\"2099-01-05\"]').disabled === true)"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

@@ -294,6 +294,7 @@ export class Bear {
   // Dress the bear: { head, neck, body, back } SVG fragments in the bear's own coordinates. A neck piece
   // replaces the knitted scarf. null takes everything off.
   setOutfit(outfit) {
+    if (outfit && typeof outfit === 'object' && 'slots' in outfit) outfit = outfit.slots;
     this.outfit = outfit && typeof outfit === 'object' ? outfit : null;
     const doc = this.svg.ownerDocument;
     for (const slot of OUTFIT_SLOTS) {

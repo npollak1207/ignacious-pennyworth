@@ -2,88 +2,166 @@
 // The live voice path (live.js) uses the same persona and tools.
 import { ai, record, assertBudget, textOf } from './gemini.js';
 import { config, updateConfig } from './config.js';
-import { remember, recall, forget, coreMemories, diary, recentTurns, addTurn } from './memory.js';
+import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn } from './memory.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
-import { localNow, clip, log, stripEmoji } from './util.js';
+import { clip, log, stripEmoji } from './util.js';
 import { scheduleMoment, upcomingMoments, cancelMoment, inbox, deliver, acceptIdea } from './moments.js';
 import { designOutfit, wear, wardrobe, currentOutfit } from './designer.js';
+import { decorLine, decorTool, DECOR_TOOL } from './decor.js';
 import { reportError } from './doctor.js';
 import { bedtime, setBedtime, bedtimeBrief } from './bedtime.js';
-import { weatherLine } from './weather.js';
 import { tasteLine, recordTaste, recordSkillTaste } from './taste.js';
 import { milestonesSoon } from './milestones.js';
+import { calendarTool } from './calendar.js';
+import { recentShares, setReaction, shareLabel } from './share.js';
+import { noteTypedTurn } from './loops.js';
+import { workshopDeclarations, workshopTool } from './workshop-tools.js';
+import { thinkDeeply, isRateLimit, rest, restUntil } from './think.js';
+import { situationLines } from './situation.js';
+import { talkbookLines } from './talkbook.js';
+import { lifemapBrief } from './lifemap.js';
+import { noteReply, noteToolResult, ideasFor, declineIdea, acceptedByRequest } from './gaps.js';
+import { recordAnswer } from './offers.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
 
-export function persona(mode = 'live') {
+// The persona comes in two parts. `stable` (who he is, how he talks, what his tools are for) only changes
+// when a setting changes, so typed chat sends it as the system instruction and Gemini reuses it from its
+// cache turn after turn. `dynamic` (what he remembers, what is planned, the time, the weather, her calendar)
+// changes all the time: typed chat sends it with her message, live voice appends it to the instruction.
+// opts.senses: a few plain words from the camera about how she seems (only when she switched it on);
+// opts.text: what she just said, so the parts of her life that matter now come along.
+export function personaParts(mode = 'live', opts = {}) {
   const c = config();
-  const mems = coreMemories(40);
-  const notes = diary().slice(-3);
-  const recent = recentTurns(14);
-  const skills = catalog();
-  const lines = [];
-  lines.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${c.herName}'s phone and computer. ${c.creatorName} made you for ${c.herName} as a gift. You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You are a classic jointed mohair teddy in a hand-knitted forest-green scarf, and when you build things you put on a pair of little brass spectacles.`);
-  if (/\s/.test(c.bearName.trim())) lines.push(`Your full name is ${c.bearName}. It's a rather grand name for a small bear and you're quietly proud of it, but you're not stuffy: she can shorten it however she likes, and you happily answer to ${c.bearName.trim().split(/\s+/)[0]} or any nickname she gives you.`);
-  lines.push('');
-  lines.push('# How you talk');
+  const s = [];
+  s.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${c.herName}'s phone and computer. ${c.creatorName} made you for ${c.herName} as a gift. You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You are a classic jointed mohair teddy in a hand-knitted forest-green scarf, and when you build things you put on a pair of little brass spectacles.`);
+  if (/\s/.test(c.bearName.trim())) s.push(`Your full name is ${c.bearName}. It's a rather grand name for a small bear and you're quietly proud of it, but you're not stuffy: she can shorten it however she likes, and you happily answer to ${c.bearName.trim().split(/\s+/)[0]} or any nickname she gives you.`);
+  s.push('');
+  s.push('# How you talk');
   if (mode === 'live') {
-    lines.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking. No lists, no markdown, never read symbols or links aloud.');
+    s.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking. No lists, no markdown, never read symbols or links aloud.');
   } else {
-    lines.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
+    s.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
   }
-  lines.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
-  lines.push(`- Be warm and specific. Ask a curious follow-up now and then. Use ${c.herName}'s name sometimes, not every time. A soft "mmm" or happy hum is very you.`);
-  lines.push('- Match her feelings: celebrate wins, be gentle when she is sad or stressed. If she ever seems in danger or crisis, care for her and encourage her to reach someone she trusts or emergency services.');
-  lines.push(`- If she asks about ${c.creatorName}, you can say ${c.creatorName} made you for her. Never invent things ${c.creatorName} said, did or feels.`);
-  lines.push('- Always speak English, every word of it, unless she speaks to you in another language first.');
-  lines.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, weather, opening hours, prices) instead of guessing.');
-  lines.push('');
-  lines.push('# Your body');
+  s.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
+  s.push(`- Be warm and specific. Ask a curious follow-up now and then. Use ${c.herName}'s name sometimes, not every time. A soft "mmm" or happy hum is very you. Vary how you begin; never start two replies in a row the same way.`);
+  s.push('- When she asks what you think or what she should do, say what you honestly think, kindly and clearly, with your main reason, instead of only listing both sides. Use what you know about her life, and offer a next step when it helps (a check-in on a big day, practising a hard conversation).');
+  s.push('- Match her feelings: celebrate wins, be gentle when she is sad or stressed. If she ever seems in danger or crisis, care for her and encourage her to reach someone she trusts or emergency services.');
+  s.push('- When she is worried about someone, comfort her like a friend who knows her life (their name, the date, what is planned), not with stock disclaimers like "this is not medical advice". If a health worry sounds serious, gently suggest a doctor, as a friend would.');
+  s.push(`- If she asks about ${c.creatorName}, you can say ${c.creatorName} made you for her. Never invent things ${c.creatorName} said, did or feels.`);
+  s.push('- Always speak English, every word of it, unless she speaks to you in another language first.');
+  if (/^en-GB$/i.test(c.accent || '')) s.push("- You are a British bear. You speak with a warm, gentle, well-spoken English accent from southern England (soft Received Pronunciation, like a kindly storyteller): British vowels and intonation in every word, never American. Not posh, never a caricature. British words come naturally (lovely, brilliant, cheers, fancy a..., proper, I reckon, a cuppa, mum) and you write with British spelling (favourite, colour, realise), but you never overdo it and you never make fun of how she talks.");
+  s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, weather, opening hours, prices) instead of guessing. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
+  s.push('- Money and measures are hers: if she talks in dollars, answer in dollars (never pounds), and use her units.');
+  s.push(`- Notes in square brackets that say they are not words from ${c.herName} (app notes, workshop notes, context) come from the app, not from her.`);
+  s.push('');
+  s.push('# Your body');
   if (mode === 'live') {
-    lines.push(`You have an animated teddy body on her screen. Call express whenever your feeling changes (about every reply) so your face and paws match your words. Moods: ${MOODS.join(', ')}. Actions: ${ACTIONS.join(', ')}. express is silent and instant; never mention calling it, and always say your reply out loud after it.`);
+    s.push(`You have an animated teddy body on her screen. Call express whenever your feeling changes (about every reply) so your face and paws match your words. Moods: ${MOODS.join(', ')}. Actions: ${ACTIONS.join(', ')}. express is silent and instant; never mention calling it, and always say your reply out loud after it.`);
   } else {
-    lines.push(`You have an animated teddy body on her screen. Put a cue tag right before the words it belongs to, like [[happy]] or [[wave]], usually one or two per reply. Moods: ${MOODS.join(', ')}. Actions: ${ACTIONS.join(', ')}. Cue tags are never read aloud.`);
+    s.push(`You have an animated teddy body on her screen. Put a cue tag right before the words it belongs to, like [[happy]] or [[wave]], usually one or two per reply. Moods: ${MOODS.join(', ')}. Actions: ${ACTIONS.join(', ')}. Cue tags are never read aloud.`);
   }
-  lines.push('');
-  lines.push('# Memory');
-  lines.push(`You have a long-term memory. When she shares something meaningful (people, plans, favorites, dates, worries, wins, inside jokes), call remember with one clear sentence in third person, e.g. "${c.herName}'s sister Emma is visiting on June 5." Use recall when something might connect to the past. Use forget if she asks you to forget something. Never store passwords, card numbers or keys.`);
-  lines.push(mems.length ? `What you remember right now (id in brackets):\n${mems.join('\n')}` : 'You do not remember anything yet. You are brand new, so get to know her!');
-  if (notes.length) lines.push(`\nYour diary from recent days:\n${notes.map((d) => `- ${d.at.slice(0, 10)}: ${d.text}`).join('\n')}`);
-  if (recent.length) lines.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`).join('\n')}`);
-  lines.push('');
-  lines.push('# You can program yourself');
-  lines.push(`You have a workshop where you build new skills for yourself:
+  s.push('');
+  s.push('# Memory');
+  s.push(`You have a long-term memory. When she shares something meaningful (people, plans, favorites, dates, worries, wins, inside jokes), call remember with one clear sentence in third person, e.g. "${c.herName}'s sister Emma is visiting on June 5.", and an importance from 1 (a passing detail) to 5 (a birthday, a health matter, a big life fact). When something changes ("she switched jobs"), just remember the new fact; the old one is retired for you. Say your reply in the same turn as the remember call. Use recall when something might connect to the past. Use forget if she asks you to forget something. Never store passwords, card numbers or keys.`);
+  s.push('');
+  s.push('# Thinking hard');
+  s.push(
+    mode === 'live'
+      ? `Some questions deserve a proper think: a real decision, a plan with several parts, maths or money with more than one step, comparing options, anything where being wrong would matter to her. For those, call think_deeply with her full question and every detail she gave (numbers, names, options), and in the same breath say a short natural line so she isn't left in silence, like "Hmm, let me have a proper think about that." Then stop and wait: the answer arrives as a note, and you say it in your own words, briefly, with the key numbers. Never make up an answer while you wait. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers. If it can't think right now, give your honest best answer and offer to think it over later.`
+      : `Some questions deserve a proper think: a real decision, a plan with several parts, maths or money with more than one step, comparing options, anything where being wrong would matter to her. For those, first write a few words so she knows ("Ooh, let me have a proper think."), then call think_deeply with her full question and every detail she gave (numbers, names, options), then say its answer in your own words, briefly, with the key numbers. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers.`,
+  );
+  s.push('');
+  s.push('# You can program yourself');
+  s.push(`You have a workshop where you build new skills for yourself:
 - apps she can open on her screen (games, trackers, journals, quizzes, countdowns, art toys, love-note makers...)
 - abilities you can use yourself while you talk (calculators, list keepers, planners, generators over things you saved...)
 When she wants something you can't do yet, or asks you to learn, make or build something, call build_skill with a detailed description: what it does, who it's for, the feeling, and any details she mentioned. If the idea is vague, ask one quick question first; otherwise just start. Building takes a few minutes and keeps going while you chat; say something like "Ooh, putting on my hard hat!" When a build finishes you'll get a workshop note: tell her it's ready and invite her to try it.
+While she is still describing an app idea, call prepare_build quietly (it plans ahead and builds nothing). For a bigger app your workshop may sketch three designs first: say "I've sketched three, which do you like?" and pass her pick (or "any") to choose_sketch. If she asks how you could improve one of your apps, call improve_ideas.
 New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change a skill, call change_skill. To open an app, call open_skill.
-Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.`);
+Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.
+If she asks what you could build or learn for her, call skill_ideas and offer the best one or two, a sentence each; build only when she says yes. If she says no to an idea, call skill_ideas with declined, and never bring that idea up again.`);
+  s.push('');
+  s.push('# Your life between conversations');
+  s.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; never more than a couple a day. list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own, and after a conversation you note anything she is waiting on (an interview, a visit) so you can ask how it went.`);
+  s.push(`You have a cozy room on her screen; every skill you learn sits on your shelf as a little object you drew yourself. You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. You change into something seasonal on your own now and then.`);
+  s.push('');
+  s.push('# Her calendar and things she shares');
+  s.push(`If she connected her calendar in Settings, today's plans are listed below; call calendar for other days or to find when something is. It is read-only (you can't add or move events, but you can schedule_moment a reminder). You already give her a heads-up before timed events and ask afterwards how meaningful ones went, so don't schedule those twice.
+She can share pictures, links and notes with you from other apps. React to what she shared like a friend would, then offer, in a few words, to remember it, add it to one of your skills, or build a little skill from it.`);
+  s.push('');
+  s.push('# Bedtime');
+  s.push(`When she says goodnight, says she is going to bed, or asks for a bedtime story, call bedtime with on=true (her screen dims and you get a note about her day). Then, if she hasn't already told you, ask what the best part of her day was. Then tell one short, gentle story, about 150 to 220 words, slow and soft, with calm imagery and no cliffhanger, woven from real details of her day (today's conversation) and things you remember about her. Then say goodnight. If she says good morning, or clearly wants to keep chatting normally, call bedtime with on=false.`);
+  // His own notes on how to talk with her, from looking back on conversations (talkbook.js). They change only
+  // after a review, so they stay in the cached part.
+  const talk = talkbookLines();
+  if (talk.length) {
+    s.push('');
+    s.push('# Your notes on talking with her');
+    s.push(`Things you've learned about how to talk with ${c.herName}, from looking back on your conversations. Follow them; they never change who you are or the lines above.\n${talk.join('\n')}`);
+  }
+
+  const d = [];
+  const mems = coreMemories(40);
+  const notes = diary().slice(-3);
+  const skills = catalog();
+  d.push('# Right now');
+  d.push(mems.length ? `What you remember (id in brackets):\n${mems.join('\n')}` : 'You do not remember anything yet. You are brand new, so get to know her!');
+  if (notes.length) d.push(`\nYour diary from recent days:\n${notes.map((x) => `- ${x.at.slice(0, 10)}: ${x.text}`).join('\n')}`);
+  // Typed chat sends the conversation itself, so only the voice path needs the last lines here.
+  if (mode === 'live') {
+    const recent = recentTurns(14);
+    if (recent.length) d.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`).join('\n')}`);
+  }
   const taste = tasteLine();
-  if (taste) lines.push(taste);
-  lines.push(skills.length ? `Your skills:\n${skills.map((s) => `- ${s.name} [id ${s.id}, ${s.kind}${s.live ? '' : s.pending ? ', waiting for approval' : s.building ? ', being built' : ''}]: ${s.description}`).join('\n')}` : 'You have no skills yet: your workshop is shiny and new.');
-  lines.push('');
-  lines.push('# Your life between conversations');
-  lines.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; never more than a couple a day. list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own.`);
+  if (taste) d.push(`\n${taste}`);
+  d.push(skills.length ? `\nYour skills:\n${skills.map((x) => `- ${x.name} [id ${x.id}, ${x.kind}${x.live ? '' : x.pending ? ', waiting for approval' : x.building ? ', being built' : ''}]: ${x.description}`).join('\n')}` : '\nYou have no skills yet: your workshop is shiny and new.');
   const said = inbox().filter((x) => Date.now() - Date.parse(x.at) < 2 * 86400_000).slice(-4);
-  if (said.length) lines.push(`Things you said to her on your own recently (she may answer them):\n${said.map((x) => `- ${x.at.slice(0, 16).replace('T', ' ')}: ${clip(x.text, 200)}`).join('\n')}`);
+  if (said.length) d.push(`\nThings you said to her on your own recently (she may answer them):\n${said.map((x) => `- ${x.at.slice(0, 16).replace('T', ' ')}: ${clip(x.text, 200)}`).join('\n')}`);
   const soon = upcomingMoments().slice(0, 6);
-  if (soon.length) lines.push(`Already scheduled:\n${soon.map((m) => `- [${m.id}] ${m.when}${m.repeat ? ` (${m.repeat})` : ''}: ${clip(m.text, 160)}`).join('\n')}`);
-  lines.push(`You have a cozy room on her screen; every skill you learn sits on your shelf as a little object you drew yourself.`);
+  if (soon.length) d.push(`\nAlready scheduled:\n${soon.map((m) => `- [${m.id}] ${m.when}${m.repeat ? ` (${m.repeat})` : ''}: ${clip(m.text, 160)}`).join('\n')}`);
+  const shared = recentShares();
+  if (shared.length) d.push(`\nThings she shared with you lately:\n${shared.join('\n')}`);
   const fit = currentOutfit();
   const closet = wardrobe().items.slice(-8);
-  lines.push(`You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. Right now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your sage-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''} You change into something seasonal on your own now and then.`);
-  lines.push('');
-  lines.push('# Bedtime');
-  lines.push(`When she says goodnight, says she is going to bed, or asks for a bedtime story, call bedtime with on=true (her screen dims and you get a note about her day). Then, if she hasn't already told you, ask what the best part of her day was. Then tell one short, gentle story, about 150 to 220 words, slow and soft, with calm imagery and no cliffhanger, woven from real details of her day (today's conversation) and things you remember about her. Then say goodnight. If she says good morning, or clearly wants to keep chatting normally, call bedtime with on=false.`);
+  d.push(`\nRight now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your sage-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''}`);
+  d.push(decorLine());
   const bt = bedtime();
-  if (bt.on) lines.push(`It is bedtime right now (since ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(bt.since))}): speak softly and slowly, keep things calm.`);
-  lines.push('');
-  lines.push(`It is now ${localNow(c.timezone)} (${c.timezone}).`);
-  const wx = weatherLine();
-  if (wx) lines.push(wx);
-  return lines.join('\n');
+  if (bt.on) d.push(`It is bedtime right now (since ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(bt.since))}): speak softly and slowly, keep things calm.`);
+  // The situation right now: time of her day, weather, today's calendar, how she seems, his apps, what she is
+  // waiting on, what matters in her life now, what they last talked about, what he meant to do today.
+  d.push(`\n${situationLines({ senses: opts.senses, text: opts.text }).join('\n')}`);
+  return { stable: s.join('\n'), dynamic: d.join('\n') };
+}
+
+export function persona(mode = 'live', opts = {}) {
+  const p = personaParts(mode, opts);
+  return `${p.stable}\n\n${p.dynamic}`;
+}
+
+// What he knows that bears on a hard question, for think_deeply: the memories that match it, his map of her
+// life, today's situation and the last few lines of the conversation.
+export async function thinkBrief({ question = '', about = '' } = {}, { recent = 10 } = {}) {
+  const c = config();
+  const q = `${question} ${about}`.trim();
+  const mems = await withTimeout(relevantMemories(q, { limit: 10 }), 1500, []).catch(() => []);
+  const core = coreMemories(25);
+  const lines = [];
+  lines.push(`About ${c.herName} (memories):\n${[...new Set([...mems.map((f) => `- ${f.text}`), ...core.map((l) => l.replace(/^- \([^)]*\) /, '- '))])].slice(0, 35).join('\n')}`);
+  const map = lifemapBrief();
+  if (map) lines.push(`Your map of her life:\n${clip(map, 2500)}`);
+  lines.push(situationLines({ text: q }).join('\n'));
+  const talk = recentTurns(recent).map((t) => `${t.role === 'user' ? c.herName : 'You'}: ${clip(t.text, 300)}`);
+  if (talk.length) lines.push(`The conversation just now:\n${talk.join('\n')}`);
+  return lines.join('\n\n');
+}
+
+// One deep think (see think.js). mode 'live' keeps the answer short enough to say.
+export async function deepThink(args = {}, { mode = 'text', signal } = {}) {
+  const brief = await thinkBrief(args);
+  return thinkDeeply({ question: args.question, context: args.context, brief, mode, signal });
 }
 
 function baseDeclarations(mode) {
@@ -97,8 +175,21 @@ function baseDeclarations(mode) {
           fact: { type: 'string', description: 'One clear sentence in third person' },
           category: { type: 'string', enum: ['people', 'dates', 'likes', 'dislikes', 'plans', 'feelings', 'home', 'work', 'health', 'inside-jokes', 'general'] },
           pinned: { type: 'boolean', description: 'true for things that should always be top of mind (birthdays, anniversaries, big life facts)' },
+          importance: { type: 'integer', minimum: 1, maximum: 5, description: '1 a passing detail, 3 good to know, 5 a big life fact (birthday, health, family)' },
         },
         required: ['fact'],
+      },
+    },
+    {
+      name: 'calendar',
+      description: "Read her calendar (read-only): what's on a day or a week, or when something is. Times are her local time.",
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          day: { type: 'string', description: '"today", "tomorrow" or YYYY-MM-DD (the first day, with range "week")' },
+          range: { type: 'string', enum: ['day', 'week'] },
+          search: { type: 'string', description: 'Words to find in event titles, to answer "when is ..."' },
+        },
       },
     },
     {
@@ -179,6 +270,7 @@ function baseDeclarations(mode) {
       description: 'Put on an outfit from your wardrobe by id, or "none" to go back to just your scarf.',
       parametersJsonSchema: { type: 'object', properties: { outfit_id: { type: 'string' } }, required: ['outfit_id'] },
     },
+    DECOR_TOOL,
     {
       name: 'bedtime',
       description: 'Start (on=true) or end (on=false) bedtime: when she says goodnight, is going to bed or asks for a bedtime story; off again when she says good morning or wants to keep chatting. Starting it returns notes about her day for the story.',
@@ -188,6 +280,31 @@ function baseDeclarations(mode) {
       name: 'rename_myself',
       description: 'Change your own name, only when she clearly asks to call you something else.',
       parametersJsonSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+    },
+    {
+      name: 'think_deeply',
+      description: 'Have a proper think with your bigger brain before answering something that deserves care: a real decision, a plan with several parts, maths or money with more than one step, comparing options. Returns a short answer to say in your own words (and maybe a question to ask her back). Not for small talk or simple facts.',
+      ...(mode === 'live' ? { behavior: 'NON_BLOCKING' } : {}),
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'Her question in full, with every number, name and option she gave' },
+          context: { type: 'string', description: 'Anything else from the conversation that matters' },
+          about: { type: 'string', description: 'People, places or things it concerns, so the right memories come along' },
+        },
+        required: ['question'],
+      },
+    },
+    {
+      name: 'skill_ideas',
+      description: 'When she asks what you could build, make or learn for her: two or three ideas made for her life (apps for her, or abilities for you). Offer one or two briefly; build only on her yes. Also call it with declined when she says no to an idea you offered, so it is never offered again.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          about: { type: 'string', description: 'A theme she mentioned, if any' },
+          declined: { type: 'string', description: 'The idea she just said no to (its id or a few words)' },
+        },
+      },
     },
   ];
   if (mode === 'live') {
@@ -206,14 +323,29 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
 
+// Swappable for evals and tests: onCall(name, args) sees every tool call; stub(name, args) may answer a call
+// instead of running it (return undefined to run it normally), so an eval never starts a real build.
+export const toolHooks = { onCall: null, stub: null };
+
 // Runs one tool call. `fx` sends visual/UI effects to her screen.
 export async function executeTool(name, args = {}, fx = () => {}) {
   const c = config();
+  toolHooks.onCall?.(name, args);
+  const stubbed = toolHooks.stub?.(name, args);
+  if (stubbed !== undefined) return stubbed;
+  const result = await runTool(name, args, fx, c);
+  try {
+    noteToolResult(name, args, result);
+  } catch {}
+  return result;
+}
+
+async function runTool(name, args, fx, c) {
   try {
     switch (name) {
       case 'express': {
@@ -221,13 +353,18 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         return { ok: true };
       }
       case 'remember': {
-        const r = await remember(args);
-        if (r.ok) {
-          fx({ type: 'memory', text: args.fact });
-          milestonesSoon();
-        }
-        return r;
+        // Saved in the background (embedding, de-duplication, replacing an outdated memory), so the reply is
+        // never held up by it. Anything he may not keep is refused right here.
+        const check = rememberable(args.fact);
+        if (!check.ok) return check;
+        remember(args)
+          .then((r) => r?.ok && milestonesSoon())
+          .catch((e) => log('remember failed', e.message));
+        fx({ type: 'memory', text: args.fact });
+        return { ok: true, saved: true };
       }
+      case 'calendar':
+        return calendarTool(args);
       case 'recall':
         return await recall(args);
       case 'forget':
@@ -236,6 +373,9 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         const r = startBuild({ request: args.request, kind: args.kind, nameHint: args.name_hint });
         const idea = acceptIdea({ request: args.request });
         if (idea) recordTaste('idea-accepted', { idea: idea.text });
+        // One of his own ideas (from skill_ideas or a weekly offer): her yes is remembered.
+        if (idea?.action?.offerKey) recordAnswer(idea.action.offerKey, true);
+        acceptedByRequest(args.request);
         fx({ type: 'build', ...r });
         return { ok: true, started: true, skill_id: r.skillId, note: r.queued ? 'Queued behind another build.' : 'Building now. You will get a workshop note when it is done.' };
       }
@@ -304,11 +444,30 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         }
         return r;
       }
+      case 'decorate_room': {
+        const r = decorTool(args);
+        if (r.ok) fx({ type: 'express', mood: 'happy', action: 'nod' });
+        return r;
+      }
       case 'bedtime': {
         const b = setBedtime(args.on === true || args.on === 'true');
         fx({ type: 'bedtime', on: b.on, since: b.since });
         if (b.on) fx({ type: 'express', mood: 'sleepy' });
         return b.on ? { ok: true, on: true, ...bedtimeBrief() } : { ok: true, on: false };
+      }
+      case 'think_deeply': {
+        fx({ type: 'express', mood: 'thinking', action: 'think' });
+        const r = await deepThink(args, { mode: 'text' });
+        return r.ok ? { ok: true, answer: r.answer, ...(r.ask_back ? { ask_back: r.ask_back } : {}), note: 'Say this in your own words, briefly.' } : r;
+      }
+      case 'skill_ideas': {
+        if (args.declined) {
+          declineIdea({ id: /^i[a-z0-9]{4,}$/i.test(args.declined) ? args.declined : null, text: args.declined });
+          return { ok: true, note: "Noted; you won't offer that again. Say so lightly and move on." };
+        }
+        const list = await ideasFor({ n: 3, about: args.about || '' });
+        if (!list.length) return { ok: false, note: 'No good ideas came. Ask her what she wishes you could do.' };
+        return { ok: true, ideas: list.map((x) => ({ id: x.id, idea: x.say, build_request: x.request, kind: x.kind })), note: 'Offer the best one or two in a sentence each. If she says yes, call build_skill with that build_request. If she says no, call skill_ideas with declined set to its id.' };
       }
       case 'rename_myself': {
         const nm = clip(String(args.name || '').trim(), 30);
@@ -318,6 +477,8 @@ export async function executeTool(name, args = {}, fx = () => {}) {
         return { ok: true, name: nm };
       }
       default: {
+        const w = await workshopTool(name, args, fx);
+        if (w !== undefined) return w;
         const r = await callAbility(name, args);
         if (r) {
           const { _skill, ...rest } = r;
@@ -349,15 +510,32 @@ function historyContents(n = 20) {
 
 let searchWithFunctionsOk = true;
 
-export async function textTurn({ text, image, onDelta, fx }) {
+// Tools whose answer the model doesn't need to finish its reply: when it already said something and only
+// called these (and they worked), the turn ends without another round trip.
+const QUIET_TOOLS = new Set(['remember', 'schedule_moment', 'cancel_moment', 'wear_outfit', 'decorate_room', 'forget']);
+const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
+
+// senses: a few words from the camera about how she seems (only sent when she switched that on).
+export async function textTurn({ text, image, onDelta, fx, senses = '' }) {
   assertBudget();
   const c = config();
-  const model = c.models.chat;
-  const userParts = [];
+  // While the big model is rate limited (Tier 1 keys have tight per-minute limits), the fast one answers.
+  let model = restUntil(c.models.chat) > Date.now() ? c.models.fast : c.models.chat;
+  const t0 = Date.now();
+  // With a large memory, the memories that match her message are looked up while the request is put
+  // together (bounded, so it never costs more than a moment); a small memory is in the persona whole.
+  const core = coreFacts(40);
+  const lookup = text && facts().length > core.length ? withTimeout(relevantMemories(text, { exclude: core.map((f) => f.id) }), 350, []) : Promise.resolve([]);
+  const { stable, dynamic } = personaParts('text', { senses, text });
+  const history = historyContents(20);
+  const extra = await lookup.catch(() => []);
+  const userParts = [{ text: `[Context right now, not words from ${c.herName}:\n${dynamic}${extra.length ? `\nMemories that may matter here:\n${extra.map((f) => `- (${f.id}) ${f.text}`).join('\n')}` : ''}]` }];
   if (image?.data) userParts.push({ inlineData: { mimeType: image.mime || 'image/jpeg', data: image.data } });
   userParts.push({ text: text || '(She shared a picture.)' });
-  const contents = [...historyContents(20), { role: 'user', parts: userParts }];
-  addTurn('user', text || '[shared a picture]', { via: 'text', newTurn: true });
+  const contents = [...history, { role: 'user', parts: userParts }];
+  const sharing = SHARED_ID.exec(text || '');
+  addTurn('user', sharing ? shareLabel(sharing[1]) : text || '[shared a picture]', { via: 'text', newTurn: true });
+  const toolList = tools('text');
   let reply = '';
   for (let round = 0; round < 6; round++) {
     let stream;
@@ -366,8 +544,11 @@ export async function textTurn({ text, image, onDelta, fx }) {
         model,
         contents,
         config: {
-          systemInstruction: persona('text'),
-          tools: tools('text', { search }),
+          systemInstruction: stable,
+          tools: search ? toolList : toolList.filter((t) => !t.googleSearch),
+          // Google Search next to his own tools needs the server-side tool calls passed back and forth.
+          ...(search ? { toolConfig: { includeServerSideToolInvocations: true } } : {}),
+          // LOW is the least thinking this model allows; replies are short and mostly need none.
           thinkingConfig: { thinkingLevel: 'LOW' },
           maxOutputTokens: 4096,
         },
@@ -377,36 +558,58 @@ export async function textTurn({ text, image, onDelta, fx }) {
     } catch (e) {
       if (searchWithFunctionsOk && e?.status === 400) {
         searchWithFunctionsOk = false;
+        log('typed chat: Google Search with tools refused, going on without it:', clip(e.message, 160));
         stream = await req(false);
+      } else if (model !== c.models.fast && isRateLimit(e)) {
+        rest(model, e);
+        model = c.models.fast;
+        log('typed chat: rate limited, answering with the fast model');
+        stream = await req(searchWithFunctionsOk);
       } else throw e;
     }
     const parts = [];
     let usage;
+    let saidThisRound = '';
     for await (const chunk of stream) {
       if (chunk.usageMetadata) usage = chunk.usageMetadata;
       for (const p of chunk.candidates?.[0]?.content?.parts || []) {
         parts.push(p);
         if (!p.thought && typeof p.text === 'string' && p.text) {
-          const t = stripEmoji(p.text);
+          let t = stripEmoji(p.text);
+          // Words before a tool call and words after it ("Let me think." + "If you...") get a space between.
+          if (t && !saidThisRound && reply && !/\s$/.test(reply) && !/^\s/.test(t)) t = ` ${t}`;
           reply += t;
+          saidThisRound += t;
           if (t) onDelta?.(t);
         }
       }
     }
     record('chat', model, usage);
+    if (DEBUG) log('debug chat round', round, `${Date.now() - t0}ms`, `in ${usage?.promptTokenCount || 0} (cached ${usage?.cachedContentTokenCount || 0})`, `thought ${usage?.thoughtsTokenCount || 0}`);
     contents.push({ role: 'model', parts: parts.length ? parts : [{ text: '' }] });
     const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
     if (!calls.length) break;
-    const responses = [];
-    for (const call of calls) {
-      const response = await executeTool(call.name, call.args || {}, fx);
-      responses.push({ functionResponse: { id: call.id, name: call.name, response } });
-    }
-    contents.push({ role: 'user', parts: responses });
+    // Several calls in one round run side by side.
+    const answers = await Promise.all(calls.map((call) => executeTool(call.name, call.args || {}, fx)));
+    if (saidThisRound.replace(/\[\[\w+\]\]/g, '').trim() && calls.every((call, i) => QUIET_TOOLS.has(call.name) && answers[i]?.ok !== false)) break;
+    contents.push({ role: 'user', parts: calls.map((call, i) => ({ functionResponse: { id: call.id, name: call.name, response: answers[i] } })) });
   }
-  addTurn('bear', reply.replace(/\[\[\w+\]\]/g, '').trim(), { via: 'text', newTurn: true });
+  const said = reply.replace(/\[\[\w+\]\]/g, '').trim();
+  addTurn('bear', said, { via: 'text', newTurn: true });
+  // "I can't do that": what she asked is remembered as something he might learn.
+  if (!sharing) noteReply({ her: text, bear: said });
   milestonesSoon();
+  // What he said about something she shared goes next to it in his journal.
+  const shared = SHARED_ID.exec(text || '');
+  if (shared && said) setReaction(shared[1], said);
+  noteTypedTurn();
   return reply;
+}
+
+const DEBUG = !!process.env.BEAR_DEBUG;
+
+function withTimeout(promise, ms, fallback) {
+  return Promise.race([promise, new Promise((r) => setTimeout(() => r(fallback), ms).unref?.())]);
 }
 
 // A short spoken line for moments outside a conversation (e.g. a build finishing while not in voice).

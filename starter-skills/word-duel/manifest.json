@@ -1,0 +1,30 @@
+{
+  "name": "Word Duel",
+  "icon": "puzzle",
+  "description": "One hidden five-letter word, one shared board, six tries between the two of you. Whoever finds it wins the round.",
+  "kind": "app",
+  "color": "#9f7a43",
+  "starterVersion": 2,
+  "roomLabel": "Letter tiles",
+  "tools": [{"name": "summary", "description": "How the word rounds have gone: rounds each has won, and the level.", "parameters": {"type": "object", "properties": {}}}],
+  "toolTests": [
+    {"tool": "summary", "input": {}, "storage": {"tally": {"her": 4, "bear": 2}, "level": "gentle"}, "expect": "her 4, his 2"},
+    {"tool": "summary", "input": {}, "storage": {}, "expect": "no rounds"}
+  ],
+  "tests": [
+    { "name": "opens ready for her guess", "steps": [{ "expectText": "Your turn" }, { "check": "document.querySelectorAll('#grid .tile').length === 30 && document.querySelectorAll('#kb [data-key]').length === 28" }] },
+    { "name": "a typed guess goes on the board and he answers", "steps": [
+      { "press": "c" }, { "press": "r" }, { "press": "a" }, { "press": "n" }, { "press": "e" }, { "press": "Enter" },
+      { "check": "window.__test.over() || (window.__test.rows().length === 2 && window.__test.rows()[1].by === 'b' && window.__test.turn() === 'w')" }
+    ] },
+    { "name": "the on-screen keyboard works", "steps": [
+      { "tap": "[data-key='s']" }, { "tap": "[data-key='l']" }, { "tap": "[data-key='a']" }, { "tap": "[data-key='t']" }, { "tap": "[data-key='e']" }, { "tap": "[data-key='enter']" },
+      { "check": "window.__test.rows().length >= 1 && window.__test.rows()[0].word === 'slate'" }
+    ] },
+    { "name": "an unknown word is refused kindly", "steps": [
+      { "press": "x" }, { "press": "q" }, { "press": "z" }, { "press": "x" }, { "press": "q" }, { "press": "Enter" },
+      { "expectSaid": "that one" },
+      { "check": "window.__test.rows().length === 0" }
+    ] }
+  ]
+}

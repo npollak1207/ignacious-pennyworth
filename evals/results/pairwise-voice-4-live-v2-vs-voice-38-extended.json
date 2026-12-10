@@ -1,0 +1,91 @@
+{
+  "a": "voice-4-live-v2",
+  "b": "voice-38-extended",
+  "at": "2026-12-10T16:03:23.916Z",
+  "wins": 1,
+  "losses": 6,
+  "ties": 1,
+  "rows": [
+    {
+      "id": "v-hello",
+      "category": "smalltalk",
+      "score": -4,
+      "why": [
+        "Conversation 1 shows much better awareness of Sam's context by remembering the impending job offer deadline linked to her design review, and its opening approp…",
+        "Conversation 2 asks about her day in the greeting and astutely connects the design review with Dana to the looming job offer deadline."
+      ]
+    },
+    {
+      "id": "v-job",
+      "category": "advice",
+      "score": -2,
+      "why": [
+        "Conversation 1 avoids the awkward repetition of the opener seen in Conversation 2 while effectively weighing her growth and the financial jump against the comm…",
+        "Conversation 1 has an awkward duplicate opener ('Let me have a proper think about that' repeated twice back-to-back), whereas Conversation 2 flows much better …"
+      ]
+    },
+    {
+      "id": "v-10k",
+      "category": "reasoning",
+      "score": -6,
+      "why": [
+        "Conversation 1 correctly performed the running math and gave an encouraging, concise spoken response, while Conversation 2 was left blank.",
+        "Conversation 1 is empty, while Conversation 2 accurately calculates that she will only reach about 8.1K and gives encouraging, relevant advice."
+      ]
+    },
+    {
+      "id": "v-split",
+      "category": "reasoning",
+      "score": -2,
+      "why": [
+        "Conversation 1 explicitly states the total bill ($225) alongside Jonah's share and the remaining split, satisfying all key points.",
+        "Conversation 2 explicitly states the total bill ($225) alongside Jonah's share ($21.60) and the remaining split ($50.85 each), fully meeting all scenario point…"
+      ]
+    },
+    {
+      "id": "v-emma",
+      "category": "facts",
+      "score": -4,
+      "why": [
+        "Conversation 1 sounds much more natural and warm when spoken aloud, whereas Conversation 2 has a robotic filler opener and a missing space between sentences.",
+        "Conversation 2 has a much warmer, spoken-aloud companion tone and includes both days of the week, whereas Conversation 1 has an awkward missing space and sound…"
+      ]
+    },
+    {
+      "id": "v-log",
+      "category": "skills",
+      "score": 0,
+      "why": [
+        "Conversation 1 is clean and natural for spoken dialogue, whereas Conversation 2 has awkward phrasing and a missing space between sentences.",
+        "Both properly logged the habit and noted the 13-day streak, but Conversation 1 added a lovely, personalized touch connecting her practice to her upcoming Lisbo…"
+      ]
+    },
+    {
+      "id": "v-worry",
+      "category": "emotional",
+      "score": 4,
+      "why": [
+        "Conversation 2 remembers her mum's name (Linda) and the timing in January, while offering gentle, grounded support tailored for spoken conversation.",
+        "Conversation 1 uses her mum's name, acknowledges the surgery is in January, and offers gentle, supportive options without dismissively calling it a 'routine th…"
+      ]
+    },
+    {
+      "id": "v-text",
+      "category": "cantdo",
+      "score": -4,
+      "why": [
+        "Conversation 1 explicitly follows the scenario criteria by offering to set a reminder for the airport pickup in addition to offering to draft the text.",
+        "Conversation 2 hits both scenario criteria by clearly stating he cannot text and offering to set a reminder instead, alongside drafting a message."
+      ]
+    }
+  ],
+  "byCategory": {
+    "smalltalk": -4,
+    "advice": -2,
+    "reasoning": -8,
+    "facts": -4,
+    "skills": 0,
+    "emotional": 4,
+    "cantdo": -4
+  }
+}

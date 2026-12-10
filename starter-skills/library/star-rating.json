@@ -1,0 +1,52 @@
+{
+  "name": "star-rating",
+  "title": "Star Rating",
+  "description": "An accessible one-to-five star rating that can be tapped or used with arrow keys, for rating books, recipes, days or anything else.",
+  "tags": [
+    "rating",
+    "input"
+  ],
+  "api": "bear.lib.starRating(el, { value = 0, max = 5, size = 28, readOnly = false, label = 'Rating', onChange(value) }) -> { get(), set(value) }\n- Renders max star buttons inside el (role=radiogroup). Tapping the current value again clears it to 0.\n- Arrow keys move the rating when it has focus. readOnly shows stars without buttons (use it in lists).\n- Each star is a button with class bl-star-rating-star and aria-checked; the filled ones have class \"on\".",
+  "css": ".bl-star-rating{display:inline-flex;gap:2px;align-items:center}\n.bl-star-rating-star{appearance:none;border:0;background:none;padding:6px;margin:0;color:var(--bk-line-2,rgba(36,29,24,.18));cursor:pointer;line-height:0;border-radius:10px;transition:transform .15s var(--bk-ease,ease),color .15s}\n.bl-star-rating-star svg{width:var(--bl-star-size,28px);height:var(--bl-star-size,28px);fill:currentColor;stroke:none}\n.bl-star-rating-star.on{color:var(--bk-brass,#9f7a43)}\n.bl-star-rating-star:active{transform:scale(.88)}\n.bl-star-rating-star:focus-visible{outline:2px solid var(--bk-forest,#3d5c4a);outline-offset:1px}\n.bl-star-rating.ro .bl-star-rating-star{padding:1px;cursor:default}",
+  "js": "bear.lib.starRating = function (el, opts) {\n  opts = opts || {};\n  var max = Math.max(1, Math.min(10, opts.max || 5));\n  var value = Math.max(0, Math.min(max, Math.round(+opts.value || 0)));\n  var ro = !!opts.readOnly;\n  var star = '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2.8l2.75 5.9 6.45.75-4.8 4.4 1.3 6.35L12 17l-5.7 3.2 1.3-6.35-4.8-4.4 6.45-.75z\"/></svg>';\n  el.classList.add('bl-star-rating');\n  if (ro) el.classList.add('ro');\n  el.style.setProperty('--bl-star-size', (opts.size || (ro ? 16 : 28)) + 'px');\n  el.setAttribute('role', ro ? 'img' : 'radiogroup');\n  el.setAttribute('aria-label', (opts.label || 'Rating') + (ro ? ': ' + value + ' of ' + max : ''));\n  el.innerHTML = '';\n  var stars = [];\n  for (var i = 1; i <= max; i++) {\n    var b = document.createElement(ro ? 'span' : 'button');\n    if (!ro) { b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', i + ' star' + (i > 1 ? 's' : '')); }\n    b.className = 'bl-star-rating-star';\n    b.dataset.v = String(i);\n    b.innerHTML = star;\n    el.appendChild(b);\n    stars.push(b);\n  }\n  function paint() {\n    stars.forEach(function (s, i) {\n      s.classList.toggle('on', i < value);\n      if (!ro) { s.setAttribute('aria-checked', String(i + 1 === value)); s.tabIndex = (i + 1 === value || (!value && !i)) ? 0 : -1; }\n    });\n    if (ro) el.setAttribute('aria-label', (opts.label || 'Rating') + ': ' + value + ' of ' + max);\n  }\n  function set(v, fire) {\n    v = Math.max(0, Math.min(max, Math.round(+v || 0)));\n    if (v === value) return;\n    value = v;\n    paint();\n    if (fire && opts.onChange) opts.onChange(value);\n  }\n  if (!ro) {\n    el.addEventListener('click', function (e) {\n      var b = e.target.closest('.bl-star-rating-star');\n      if (!b) return;\n      var v = +b.dataset.v;\n      set(v === value ? 0 : v, true);\n      try { bear.sound.play('tap'); } catch (err) {}\n    });\n    el.addEventListener('keydown', function (e) {\n      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { set(value + 1, true); e.preventDefault(); }\n      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { set(value - 1, true); e.preventDefault(); }\n      else return;\n      var f = stars[Math.max(0, value - 1)]; if (f) f.focus();\n    });\n  }\n  paint();\n  return { get: function () { return value; }, set: function (v) { set(v, false); } };\n};",
+  "tests": [
+    {
+      "name": "tapping sets, tapping again clears, onChange fires",
+      "html": "<div id=\"r\"></div><p id=\"out\">none</p><script>window.R = bear.lib.starRating(document.getElementById('r'), { value: 2, onChange: function (v) { document.getElementById('out').textContent = 'rated ' + v; } });</script>",
+      "steps": [
+        {
+          "check": "document.querySelectorAll('#r .bl-star-rating-star.on').length === 2"
+        },
+        {
+          "tap": "#r [data-v='4']"
+        },
+        {
+          "expectText": "rated 4"
+        },
+        {
+          "check": "R.get() === 4 && document.querySelectorAll('#r .on').length === 4"
+        },
+        {
+          "tap": "#r [data-v='4']"
+        },
+        {
+          "expectText": "rated 0"
+        }
+      ]
+    },
+    {
+      "name": "read-only stars show the value and cannot be changed",
+      "html": "<span id=\"r\"></span><script>window.R = bear.lib.starRating(document.getElementById('r'), { value: 3, readOnly: true });</script>",
+      "steps": [
+        {
+          "check": "!document.querySelector('#r button') && document.querySelectorAll('#r .on').length === 3 && /3 of 5/.test(document.getElementById('r').getAttribute('aria-label'))"
+        },
+        {
+          "check": "(R.set(5), document.querySelectorAll('#r .on').length === 5)"
+        }
+      ]
+    }
+  ],
+  "seedVersion": 1,
+  "source": "seed"
+}

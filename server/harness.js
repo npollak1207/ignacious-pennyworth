@@ -2,9 +2,17 @@
 // size (Pixel 9: 412x915), runs the tests the bear wrote for it, checks the basics (no errors, nothing
 // blank, nothing wider than the screen), takes screenshots the bear then looks at, and runs ability
 // tests inside the QuickJS sandbox.
+//
+// Speed: Chrome stays warm between runs (warmUp() starts it when a build begins), every UI test gets its
+// own tab and they run side by side, inline scripts are syntax-checked before Chrome is involved, and a
+// run only repeats the half (UI or abilities) whose files changed since the last run.
+// Debugging: a failed step comes back with a snapshot of the page's DOM and the console, and every run
+// measures contrast, tiny text, unnamed buttons and anything in the host's top-right corner.
 import fs from 'node:fs';
+import vm from 'node:vm';
+import crypto from 'node:crypto';
 import puppeteer from 'puppeteer-core';
-import { runTool, listDefinedTools } from './sandbox.js';
+import { runTool, runToolWithDoors, listDefinedTools } from './sandbox.js';
 import { log, sleep, clip } from './util.js';
 
 const CHROME_CANDIDATES = [
@@ -45,11 +53,97 @@ export async function closeBrowser() {
   browserPromise = null;
   await b?.close().catch(() => {});
 }
+// Starts Chrome ahead of time so the first test run does not wait for it.
+export function warmUp() {
+  if (!chromePath()) return;
+  browser().catch((e) => log('chrome warm-up failed', e.message));
+}
+
 process.on('exit', () => {
   browserPromise?.then((b) => b.process()?.kill('SIGKILL')).catch(() => {});
 });
 
 const PHONE = { width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true };
+const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1 };
+const PARALLEL = 4;
+
+// Inline <script> blocks that would not even parse, with the line number in ui.html.
+export function scriptSyntaxErrors(ui) {
+  const out = [];
+  if (!ui) return out;
+  const re = /<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(ui))) {
+    const attrs = m[1] || '';
+    if (/\bsrc\s*=/.test(attrs) || /type\s*=\s*["']?(?!text\/javascript|application\/javascript)[\w/+-]+/i.test(attrs)) continue;
+    const startLine = ui.slice(0, m.index + m[0].indexOf('>') + 1).split('\n').length;
+    try {
+      new vm.Script(m[2], { filename: 'ui.html' });
+    } catch (e) {
+      if (!(e instanceof SyntaxError) && e?.name !== 'SyntaxError') continue;
+      const at = /ui\.html:(\d+)/.exec(String(e.stack || ''));
+      const line = at ? startLine + +at[1] - 1 : startLine;
+      const text = ui.split('\n')[line - 1] || '';
+      out.push(`ui.html line ${line}: ${e.message} (near: ${text.trim().slice(0, 120)})`);
+    }
+  }
+  return out;
+}
+
+const hash = (...parts) => crypto.createHash('sha1').update(parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p ?? null))).join('\u0000')).digest('hex');
+
+// Runs in the page: an outline of what is on screen, for debugging a failed step.
+function domOutline() {
+  const out = [];
+  let budget = 3200;
+  const walk = (el, depth) => {
+    if (budget <= 0 || depth > 9) return;
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const vis = cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 0 && r.height > 0;
+    if (!vis && !el.id) return;
+    const id = el.id ? '#' + el.id : '';
+    const cls = el.classList && el.classList.length ? '.' + [...el.classList].slice(0, 3).join('.') : '';
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).filter(Boolean).join(' ').slice(0, 50);
+    const extra = [vis ? '' : 'hidden', el.disabled ? 'disabled' : '', el.getAttribute && el.getAttribute('aria-pressed') ? 'pressed=' + el.getAttribute('aria-pressed') : '', el.value && typeof el.value === 'string' ? 'value="' + el.value.slice(0, 30) + '"' : ''].filter(Boolean).join(' ');
+    const line = '  '.repeat(depth) + el.tagName.toLowerCase() + id + cls + (own ? ' "' + own + '"' : '') + (extra ? ' [' + extra + ']' : '');
+    out.push(line);
+    budget -= line.length;
+    if (!vis) return;
+    for (const c of el.children) if (!/^(SCRIPT|STYLE|svg|SVG|PATH|path)$/.test(c.tagName)) walk(c, depth + 1);
+  };
+  if (document.body) walk(document.body, 0);
+  return out.join('\n');
+}
+
+// Runs in the page: contrast, tiny text, unnamed buttons, the host's corner, things off the right edge.
+function pageAudit() {
+  const num = (s) => (String(s).match(/[\d.]+/g) || []).map(Number);
+  const lum = (c) => { const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.backgroundImage && cs.backgroundImage !== 'none') return null; const c = num(cs.backgroundColor); if (c.length >= 3 && (c[3] === undefined || c[3] > 0.6)) return c; } return [255, 255, 255]; };
+  const visible = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.1; };
+  const low = [];
+  let tiny = 0;
+  for (const e of document.body.querySelectorAll('*')) {
+    if (!visible(e) || /^(SCRIPT|STYLE)$/.test(e.tagName)) continue;
+    const text = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').trim();
+    if (!text) continue;
+    const cs = getComputedStyle(e);
+    const size = parseFloat(cs.fontSize);
+    if (size < 13) tiny++;
+    const bg = bgOf(e);
+    const fg = num(cs.color);
+    if (!bg || fg.length < 3) continue;
+    const a = lum(fg), b = lum(bg);
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const big = size >= 24 || (size >= 18.6 && +cs.fontWeight >= 600);
+    if (ratio < (big ? 3 : 4.5)) low.push('"' + text.slice(0, 30) + '" ' + ratio.toFixed(1) + ':1');
+  }
+  const unnamed = [...document.querySelectorAll('button, [role=button], a[href]')].filter((e) => visible(e) && !(e.innerText || '').trim() && !e.getAttribute('aria-label') && !e.getAttribute('title') && !e.getAttribute('aria-labelledby')).length;
+  const corner = [...document.querySelectorAll('button, a, input, select, textarea, [role=button], [onclick]')].filter((e) => { if (!visible(e)) return false; const r = e.getBoundingClientRect(); return r.right > innerWidth - 64 && r.top < 120 && r.bottom > 0; }).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '')).slice(0, 4);
+  const offRight = [...document.body.querySelectorAll('*')].filter((e) => visible(e) && e.getBoundingClientRect().right > innerWidth + 2 && getComputedStyle(e).position !== 'fixed').slice(0, 3).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''));
+  return { lowContrast: low.slice(0, 6), lowContrastCount: low.length, tinyText: tiny, unnamedButtons: unnamed, corner, offRight };
+}
 
 // ---------- static checks on the source ----------
 export function staticChecks(files) {
@@ -85,7 +179,8 @@ export function staticChecks(files) {
     if (/\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b/.test(ui)) problems.push('ui.html uses browser storage, which throws in the sandbox; use bear.storage instead');
     if (/\b(fetch\s*\(|XMLHttpRequest|WebSocket\s*\(|EventSource\s*\()/.test(ui)) problems.push('ui.html makes network requests, which are blocked; use bear.ask or an ability instead');
     if (/\beval\s*\(|new Function\s*\(/.test(ui)) problems.push('ui.html uses eval/new Function, which the security policy blocks');
-    if (/\balert\s*\(|\bconfirm\s*\(|\bprompt\s*\(/.test(ui)) problems.push('ui.html uses alert/confirm/prompt; build the dialog in the page instead');
+    // window.alert/confirm/prompt are blocked in the frame; bear.ui.confirm / bear.ui.ask (method calls) are fine.
+    if (/(?<![.\w$])(?:window\.)?(alert|confirm|prompt)\s*\(/.test(ui.replace(/(?:window\.)(alert|confirm|prompt)/g, ' $1'))) problems.push('ui.html uses alert/confirm/prompt; use bear.ui.confirm / bear.ui.ask instead');
   }
   if (tools && /\b(require|import)\s*\(|\bimport\s+[\w{*]/.test(tools)) problems.push('tools.js cannot import anything; it runs alone in a sandbox');
   return { problems, warn, manifest };
@@ -154,45 +249,78 @@ async function runStep(page, step) {
   return { ok: false, detail: `unknown step ${JSON.stringify(step).slice(0, 80)}` };
 }
 
-export async function testSkill({ frameUrl, files }) {
+// Runs the whole bench. `prev` is the previous report of this build: an unchanged half is not rerun.
+// `desktop` adds a 1280x800 screenshot (for the visual critique). `resolveDoors(kind, args)` answers
+// ctx.fetch / ctx.call during ability tests.
+export async function testSkill({ frameUrl, files, prev = null, desktop = false, resolveDoors = null }) {
   const started = Date.now();
-  const report = { pass: false, problems: [], warnings: [], tests: [], toolTests: [], console: [], shots: {}, bridgeCalls: [], ms: 0 };
+  const report = { pass: false, problems: [], warnings: [], tests: [], toolTests: [], console: [], shots: {}, bridgeCalls: [], ms: 0, reused: [] };
   const { problems, warn, manifest } = staticChecks(files);
   report.problems.push(...problems);
   report.warnings.push(...warn);
+  const syntax = scriptSyntaxErrors(files['ui.html']);
+  for (const e of syntax) report.problems.push(`A script in ui.html does not parse: ${e}`);
+  report.hashes = {
+    tools: hash(files['tools.js'], manifest?.tools, manifest?.toolTests),
+    ui: hash(files['ui.html'], manifest?.tests, frameUrl && frameUrl.replace(/[?&]t=[^&]+/, '')),
+  };
 
   // Ability tests run in the QuickJS sandbox.
-  if (manifest && files['tools.js'] && ['ability', 'both'].includes(manifest.kind)) {
-    const defined = await listDefinedTools(files['tools.js']);
-    if (!defined.ok) report.problems.push(`tools.js does not run: ${defined.error}`);
-    else {
-      for (const t of manifest.tools || []) if (!defined.names.includes(t.name)) report.problems.push(`manifest declares tool "${t.name}" but tools.js does not define tools.${t.name}`);
-      for (const tt of (manifest.toolTests || []).slice(0, 12)) {
-        const ctx = { now: new Date().toISOString(), timezone: 'America/Chicago', localTime: new Date().toLocaleString('en-US'), user: { name: 'Tester' }, storage: tt.storage || {} };
-        const r = await runTool(files['tools.js'], tt.tool, tt.input || {}, ctx);
-        let ok = r.ok;
-        let detail = r.ok ? clip(JSON.stringify(r.result), 300) : r.error;
-        if (ok && tt.expect !== undefined) {
-          const want = String(tt.expect).toLowerCase();
-          if (!JSON.stringify(r.result).toLowerCase().includes(want)) {
-            ok = false;
-            detail = `result ${clip(JSON.stringify(r.result), 200)} does not contain ${JSON.stringify(tt.expect)}`;
+  if (manifest && files['tools.js'] && (['ability', 'both'].includes(manifest.kind) || (manifest.tools || []).length)) {
+    if (prev && prev.hashes?.tools === report.hashes.tools && prev.toolTests) {
+      report.toolTests = prev.toolTests;
+      report.toolProblems = prev.toolProblems || [];
+      report.problems.push(...report.toolProblems);
+      report.reused.push('abilities');
+    } else {
+      const before = report.problems.length;
+      const defined = await listDefinedTools(files['tools.js']);
+      if (!defined.ok) report.problems.push(`tools.js does not run: ${defined.error}`);
+      else {
+        for (const t of manifest.tools || []) if (!defined.names.includes(t.name)) report.problems.push(`manifest declares tool "${t.name}" but tools.js does not define tools.${t.name}`);
+        const runs = (manifest.toolTests || []).slice(0, 12).map(async (tt) => {
+          const ctx = { now: new Date().toISOString(), timezone: 'America/Chicago', localTime: new Date().toLocaleString('en-US'), user: { name: 'Tester' }, storage: tt.storage || {} };
+          const r = await runToolWithDoors(files['tools.js'], tt.tool, tt.input || {}, ctx, { resolve: resolveDoors });
+          let ok = r.ok;
+          let detail = r.ok ? clip(JSON.stringify(r.result), 300) : r.error;
+          if (ok && tt.expect !== undefined) {
+            const want = String(tt.expect).toLowerCase();
+            if (!JSON.stringify(r.result).toLowerCase().includes(want)) {
+              ok = false;
+              detail = `result ${clip(JSON.stringify(r.result), 240)} does not contain ${JSON.stringify(tt.expect)}`;
+            }
           }
-        }
-        report.toolTests.push({ tool: tt.tool, input: tt.input, ok, detail });
+          return { tool: tt.tool, input: tt.input, ok, detail };
+        });
+        // The summary line he reads at the start of a conversation: one short plain line, also with nothing saved.
+        if ((manifest.tools || []).some((t) => t.name === 'summary') && defined.names.includes('summary')) runs.push(...checkSummary(files['tools.js'], manifest));
+        report.toolTests = await Promise.all(runs);
       }
+      report.toolProblems = report.problems.slice(before);
     }
   }
 
-  // UI tests in headless Chrome.
-  if (manifest && files['ui.html'] && ['app', 'both'].includes(manifest.kind) && frameUrl) {
+  // UI tests in headless Chrome: one tab per test, side by side.
+  const wantsUi = manifest && files['ui.html'] && ['app', 'both'].includes(manifest.kind) && frameUrl;
+  if (wantsUi && syntax.length) {
+    report.tests.push({ name: 'page scripts parse', ok: false, steps: 0, detail: syntax[0] });
+  } else if (wantsUi && prev && prev.hashes?.ui === report.hashes.ui && prev.uiResult && !desktop === !prev.uiResult.desktop) {
+    Object.assign(report, { tests: prev.uiResult.tests, console: prev.uiResult.console, layout: prev.uiResult.layout, audit: prev.uiResult.audit, dom: prev.uiResult.dom });
+    report.shots = prev.uiResult.shots || {};
+    report.problems.push(...(prev.uiResult.problems || []));
+    report.warnings.push(...(prev.uiResult.warnings || []));
+    report.reused.push('ui');
+  } else if (wantsUi) {
+    const uiProblems = [];
+    const uiWarnings = [];
     let ctx;
     try {
       const b = await browser();
       ctx = await b.createBrowserContext();
       const tests = (manifest.tests || []).slice(0, 8);
       const runs = tests.length ? tests : [{ name: 'opens', steps: [] }];
-      for (let i = 0; i < runs.length; i++) {
+      const results = new Array(runs.length);
+      const one = async (i) => {
         const test = runs[i];
         const page = await ctx.newPage();
         await page.setViewport(PHONE);
@@ -201,11 +329,13 @@ export async function testSkill({ frameUrl, files }) {
           const type = m.type();
           if (type === 'error' || type === 'warn' || type === 'warning') errors.push(`${type}: ${clip(m.text(), 300)}`);
         });
-        page.on('pageerror', (e) => errors.push(`uncaught: ${clip(e.message, 300)}`));
+        page.on('pageerror', (e) => errors.push(`uncaught: ${clip(e.message, 300)}${e.stack ? ` @ ${clip(String(e.stack).split('\n').slice(1, 3).join(' ').trim(), 160)}` : ''}`));
         const result = { name: clip(test.name || `test ${i + 1}`, 80), ok: true, steps: 0, detail: '' };
         try {
+          // A test may start with saved data ("storage": {...}), e.g. data shaped like an older version's.
+          if (test.storage && typeof test.storage === 'object') await seedStorage(page, test.storage);
           await page.goto(frameUrl, { waitUntil: 'load', timeout: 10000 });
-          await sleep(700);
+          await sleep(500);
           if (i === 0) {
             const m = await page.evaluate(() => {
               const els = [...document.body.querySelectorAll('*')].filter((e) => {
@@ -222,9 +352,17 @@ export async function testSkill({ frameUrl, files }) {
               return { visible: els.length, text, overflow, canvas: !!document.querySelector('canvas'), smallTargets: small };
             });
             report.layout = m;
-            if (m.visible < 2 && !m.canvas) report.problems.push('The page looks blank on load');
-            if (m.overflow > 4) report.problems.push(`The page is ${m.overflow}px wider than a 412px phone screen (horizontal scrolling)`);
-            if (m.smallTargets) report.warnings.push(`${m.smallTargets} buttons/inputs are smaller than 32px; make tap targets at least 44px`);
+            if (m.visible < 2 && !m.canvas) uiProblems.push('The page looks blank on load');
+            if (m.overflow > 4) uiProblems.push(`The page is ${m.overflow}px wider than a 412px phone screen (horizontal scrolling)`);
+            if (m.smallTargets) uiWarnings.push(`${m.smallTargets} buttons/inputs are smaller than 32px; make tap targets at least 44px`);
+            const audit = await page.evaluate(pageAudit).catch(() => null);
+            if (audit) {
+              report.audit = audit;
+              if (audit.corner.length) uiWarnings.push(`Controls sit under the host's close and talk buttons (top-right 64x120): ${audit.corner.join(', ')}; move them`);
+              if (audit.lowContrastCount) uiWarnings.push(`${audit.lowContrastCount} text elements have low contrast, e.g. ${audit.lowContrast.slice(0, 3).join('; ')}`);
+              if (audit.tinyText > 2) uiWarnings.push(`${audit.tinyText} text elements are smaller than 13px`);
+              if (audit.unnamedButtons) uiWarnings.push(`${audit.unnamedButtons} icon buttons have no aria-label`);
+            }
             report.shots.start = await page.screenshot({ type: 'png', encoding: 'base64' });
           }
           for (const step of test.steps || []) {
@@ -236,8 +374,9 @@ export async function testSkill({ frameUrl, files }) {
               break;
             }
           }
-          await sleep(250);
-          if (i === runs.length - 1 || !result.ok) report.shots.end = await page.screenshot({ type: 'png', encoding: 'base64' });
+          await sleep(200);
+          if (!result.ok && !report.dom) report.dom = { test: result.name, outline: await page.evaluate(domOutline).catch(() => '') };
+          if (!result.ok || i === runs.length - 1) result.shot = await page.screenshot({ type: 'png', encoding: 'base64' });
           const calls = await page.evaluate(() => (window.__bearTest ? window.__bearTest.calls.slice(-20) : [])).catch(() => []);
           report.bridgeCalls.push(...calls.map((c) => `${c.method}(${clip(JSON.stringify(c.args), 100)})`));
         } catch (e) {
@@ -246,26 +385,322 @@ export async function testSkill({ frameUrl, files }) {
         }
         const real = errors.filter((e) => !/favicon|DevTools/.test(e));
         if (real.length) {
-          report.console.push(...real.slice(0, 10).map((e) => `[${result.name}] ${e}`));
+          result.console = real.slice(0, 10).map((e) => `[${result.name}] ${e}`);
           if (real.some((e) => e.startsWith('uncaught') || e.startsWith('error'))) {
             result.ok = false;
             result.detail ||= `errors in the console: ${clip(real[0], 200)}`;
           }
         }
-        report.tests.push(result);
+        results[i] = result;
         await page.close().catch(() => {});
+      };
+      const queue = runs.map((_, i) => i);
+      const workers = Array.from({ length: Math.min(PARALLEL, runs.length) }, async () => {
+        while (queue.length) await one(queue.shift());
+      });
+      const desk = desktop
+        ? (async () => {
+            const page = await ctx.newPage();
+            await page.setViewport(DESKTOP);
+            await page.goto(frameUrl, { waitUntil: 'load', timeout: 10000 }).catch(() => {});
+            await sleep(600);
+            report.shots.desktop = await page.screenshot({ type: 'png', encoding: 'base64' }).catch(() => null);
+            await page.close().catch(() => {});
+          })()
+        : null;
+      await Promise.all([...workers, desk]);
+      for (const r of results) {
+        if (r.console) report.console.push(...r.console);
+        if (r.shot) report.shots.end = r.shot; // last failing (or last) test's end state
+        delete r.shot;
+        delete r.console;
+        report.tests.push(r);
       }
+      const firstBad = results.findIndex((r) => !r.ok);
+      if (firstBad >= 0) report.failedShotOf = results[firstBad].name;
     } catch (e) {
-      report.problems.push(`The test bench failed: ${clip(e.message, 300)}`);
+      uiProblems.push(`The test bench failed: ${clip(e.message, 300)}`);
     } finally {
       await ctx?.close().catch(() => {});
     }
+    report.problems.push(...uiProblems);
+    report.warnings.push(...uiWarnings);
+    report.uiResult = { tests: report.tests, console: report.console, layout: report.layout, audit: report.audit, dom: report.dom, shots: report.shots, problems: uiProblems, warnings: uiWarnings, desktop };
   }
 
   report.bridgeCalls = [...new Set(report.bridgeCalls)].slice(0, 20);
   report.pass = report.problems.length === 0 && report.tests.every((t) => t.ok) && report.toolTests.every((t) => t.ok);
   report.ms = Date.now() - started;
   return report;
+}
+
+// The test-mode bridge starts its in-memory storage from window.__bearSeed (test frames only).
+async function seedStorage(page, storage) {
+  await page.evaluateOnNewDocument((s) => {
+    window.__bearSeed = s;
+  }, storage);
+}
+
+function watchErrors(page, errors) {
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`error: ${clip(m.text(), 300)}`);
+  });
+  page.on('pageerror', (e) => errors.push(`uncaught: ${clip(e.message, 300)}`));
+}
+
+// Opens a version with some saved data and reports what happened, for the data-safety check (datasafe.js):
+// errors, a blank page, which of `values` are on screen (visible) or anywhere in the page (present, including
+// form fields), and the storage as the page left it (a migration). Nothing here leaves this computer.
+export async function probeWithData({ frameUrl, storage, values = [], waitMs = 900 }) {
+  const b = await browser();
+  const ctx = await b.createBrowserContext();
+  try {
+    const page = await ctx.newPage();
+    await page.setViewport(PHONE);
+    const errors = [];
+    watchErrors(page, errors);
+    await seedStorage(page, storage || {});
+    await page.goto(frameUrl, { waitUntil: 'load', timeout: 10000 });
+    await sleep(waitMs);
+    const r = await page.evaluate((values) => {
+      const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const inner = norm(document.body ? document.body.innerText : '');
+      const all = norm(document.body ? document.body.textContent : '') + ' ' + [...document.querySelectorAll('input, textarea, select')].map((e) => norm(e.value)).join(' ');
+      const has = (hay, v) => { const n = norm(v); return !!n && (hay.includes(n) || (n.length > 18 && hay.includes(n.slice(0, 14)))); };
+      const els = [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; }).length;
+      const t = window.__bearTest;
+      return {
+        visible: values.map((v) => has(inner, v)),
+        present: values.map((v) => has(all, v)),
+        blank: els < 2 && !document.querySelector('canvas'),
+        storage: t ? JSON.parse(JSON.stringify(t.mem)) : null,
+        writes: t ? t.calls.filter((c) => c.method === 'storage.set' || c.method === 'storage.remove').length : 0,
+      };
+    }, values);
+    return { ...r, errors: errors.filter((e) => !/favicon|DevTools/.test(e)) };
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
+// Runs in the page: what the AI tester sees. Every control gets a number (data-tref) it can act on; headings
+// and short texts give context. Returns { outline, controls, sig } (sig changes when the screen changes).
+function agentView() {
+  for (const e of document.querySelectorAll('[data-tref]')) e.removeAttribute('data-tref');
+  const SEL = 'button, a[href], input, select, textarea, summary, label[for], [role=button], [role=tab], [role=checkbox], [role=switch], [role=link], [role=menuitem], [role=option], [onclick], [tabindex]:not([tabindex="-1"]), [data-action]';
+  const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05; };
+  const lines = [];
+  let n = 0;
+  let budget = 3800;
+  const own = (el) => [...el.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 70);
+  const walk = (el, depth) => {
+    if (budget <= 0 || depth > 12) return;
+    if (/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) return;
+    if (!vis(el)) return;
+    const tag = el.tagName.toLowerCase();
+    const pointer = getComputedStyle(el).cursor === 'pointer' && !(el.parentElement && getComputedStyle(el.parentElement).cursor === 'pointer');
+    const isCtl = el.matches(SEL) || (pointer && !/^(svg|path|html|body)$/.test(tag));
+    let line = '';
+    if (isCtl) {
+      n++;
+      el.setAttribute('data-tref', String(n));
+      const r = el.getBoundingClientRect();
+      const label = (el.getAttribute('aria-label') || (el.innerText || '').replace(/\s+/g, ' ').trim() || el.getAttribute('placeholder') || el.getAttribute('title') || '').slice(0, 60);
+      const bits = [];
+      if (el.type && /^(INPUT|BUTTON)$/.test(el.tagName)) bits.push(`type=${el.type}`);
+      if (el.disabled) bits.push('disabled');
+      if (el.checked) bits.push('checked');
+      for (const a of ['aria-pressed', 'aria-selected', 'aria-checked', 'aria-expanded']) if (el.getAttribute(a)) bits.push(`${a.slice(5)}=${el.getAttribute(a)}`);
+      if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && el.value) bits.push(`value="${String(el.value).slice(0, 40)}"`);
+      if (el.tagName === 'SELECT') bits.push(`options: ${[...el.options].map((o) => o.text).slice(0, 8).join(' | ')}`);
+      if (r.top > innerHeight) bits.push('below');
+      line = `[${n}] ${tag}${el.id ? '#' + el.id : ''}${label ? ` "${label}"` : ''}${bits.length ? ` (${bits.join(', ')})` : ''}`;
+    } else {
+      const t = own(el);
+      if (t && (t.length > 1 || /^H\d$/.test(el.tagName))) line = `${tag} "${t}"`;
+      else if (el.getAttribute('role') === 'dialog' || el.classList.contains('bk-sheet')) line = `${tag} (dialog)`;
+      else if (tag === 'canvas') line = 'canvas (a drawing area)';
+    }
+    if (line) {
+      const s = '  '.repeat(Math.min(depth, 6)) + line;
+      lines.push(s);
+      budget -= s.length;
+    }
+    if (isCtl && !/^(LABEL|FORM|DETAILS)$/.test(el.tagName)) return;
+    for (const c of el.children) walk(c, line ? depth + 1 : depth);
+  };
+  if (document.body) walk(document.body, 0);
+  const text = document.body ? document.body.innerText : '';
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+  return { outline: lines.join('\n'), controls: n, sig: `${h}:${document.querySelectorAll('*').length}:${[...document.querySelectorAll('input,textarea')].map((e) => e.value).join('|').length}` };
+}
+
+// A phone-sized tab the AI tester drives (tester.js): observe() the screen, act() on it. Synthetic data only.
+// A skill's "summary" ability (read by situation.js at the start of a conversation) run with nothing saved and
+// with its tests' saved data: it must return one plain line under 160 characters and never reach out.
+export function checkSummary(code, manifest) {
+  const stores = [{}, ...(manifest.toolTests || []).filter((tt) => tt.tool === 'summary' && tt.storage && typeof tt.storage === 'object' && Object.keys(tt.storage).length).map((tt) => tt.storage).slice(0, 2)];
+  return stores.map(async (storage) => {
+    const ctx = { now: new Date().toISOString(), timezone: 'America/Chicago', localTime: new Date().toLocaleString('en-US'), user: { name: 'Tester' }, storage: JSON.parse(JSON.stringify(storage)) };
+    const r = await runToolWithDoors(code, 'summary', {}, ctx, { resolve: async () => ({ ok: false, error: 'summary must not use the internet or other skills' }) });
+    const line = r.ok ? (typeof r.result === 'string' ? r.result : (r.result?.text ?? r.result?.summary)) : null;
+    const what = Object.keys(storage).length ? 'with saved data' : 'with nothing saved';
+    const bad = !r.ok ? `summary failed ${what}: ${r.error}` : typeof line !== 'string' ? `summary ${what} must return { text: "..." }, got ${clip(JSON.stringify(r.result), 120)}` : line.length > 200 || /\n/.test(line.trim()) ? `summary ${what} must be one line under 160 characters (got ${line.length})` : '';
+    return { tool: 'summary', input: {}, ok: !bad, detail: bad || clip(line, 200), check: 'summary' };
+  });
+}
+
+const PICKER_TYPES = /^(date|time|datetime-local|month|week|color|range)$/;
+
+// Runs in the page: turns what the tester asked for ("March 14", "7:30 pm", "2026-05-02") into the value
+// format the field takes, sets it and fires input/change. Returns the value set, or '' if it would not take.
+function setPicker(e, want) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseDay = (t) => {
+    const iso = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
+    if (iso) return `${iso[1]}-${pad(iso[2])}-${pad(iso[3])}`;
+    const d = new Date(t.replace(/(\d+)(st|nd|rd|th)\b/g, '$1'));
+    if (!isNaN(d)) {
+      if (!/\d{4}/.test(t)) d.setFullYear(new Date().getFullYear());
+      return ymd(d);
+    }
+    return /tomorrow/i.test(t) ? ymd(new Date(Date.now() + 864e5)) : ymd(new Date());
+  };
+  const parseTime = (t) => {
+    const m = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i.exec(t);
+    if (!m) return '09:00';
+    let h = +m[1] % 24;
+    if (m[3] && /pm/i.test(m[3]) && h < 12) h += 12;
+    if (m[3] && /am/i.test(m[3]) && h === 12) h = 0;
+    return `${pad(h)}:${pad(+(m[2] || 0) % 60)}`;
+  };
+  const t = String(want || '').trim();
+  let v = '';
+  if (e.type === 'date') v = parseDay(t);
+  else if (e.type === 'time') v = parseTime(t);
+  else if (e.type === 'datetime-local') v = `${parseDay(t)}T${/\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}/i.test(t) ? parseTime(t.replace(/\d{4}-\d{1,2}-\d{1,2}/, '')) : '09:00'}`;
+  else if (e.type === 'month') v = parseDay(t).slice(0, 7);
+  else if (e.type === 'week') v = /^\d{4}-W\d{2}$/.test(t) ? t : '';
+  else if (e.type === 'color') v = /^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : '';
+  else if (e.type === 'range') {
+    const n = parseFloat(t);
+    if (!isNaN(n)) v = String(Math.min(+(e.max || 100), Math.max(+(e.min || 0), n)));
+  }
+  if (!v) return '';
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  e.focus();
+  setter.call(e, v);
+  e.dispatchEvent(new Event('input', { bubbles: true }));
+  e.dispatchEvent(new Event('change', { bubbles: true }));
+  return e.value || '';
+}
+
+export async function openDriver({ frameUrl, storage = null, viewport = PHONE }) {
+  const b = await browser();
+  const ctx = await b.createBrowserContext();
+  const page = await ctx.newPage();
+  await page.setViewport(viewport);
+  const errors = [];
+  watchErrors(page, errors);
+  if (storage) await seedStorage(page, storage);
+  await page.goto(frameUrl, { waitUntil: 'load', timeout: 10000 });
+  await sleep(450);
+  let lastSig = '';
+  const calls = () => page.evaluate(() => (window.__bearTest ? window.__bearTest.calls.length : 0)).catch(() => 0);
+  return {
+    async observe() {
+      const v = await page.evaluate(agentView);
+      lastSig = v.sig;
+      return v;
+    },
+    async act(a) {
+      const before = lastSig || (await page.evaluate(agentView)).sig;
+      const c0 = await calls();
+      let r = { ok: true, detail: '' };
+      try {
+        const el = a.ref != null ? await page.$(`[data-tref="${+a.ref}"]`) : null;
+        if (a.do === 'tap') {
+          if (!el) return { ok: false, detail: `there is no control [${a.ref}] on the screen any more` };
+          await el.click({ delay: 20 });
+        } else if (a.do === 'type') {
+          if (!el) return { ok: false, detail: `there is no field [${a.ref}] on the screen any more` };
+          const tag = await el.evaluate((e) => e.tagName);
+          if (tag === 'SELECT') {
+            const ok = await el.evaluate((e, want) => { const o = [...e.options].find((x) => x.text.toLowerCase().includes(String(want).toLowerCase()) || x.value === want); if (!o) return false; e.value = o.value; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; }, String(a.text || ''));
+            if (!ok) r = { ok: false, detail: `no option like "${clip(a.text, 40)}"` };
+          } else if (await el.evaluate((e, re) => e.tagName === 'INPUT' && new RegExp(re).test(e.type), PICKER_TYPES.source).catch(() => false)) {
+            // Date, time, colour and slider fields take a picked value, not keystrokes, just as her phone's picker does.
+            const set = await el.evaluate(setPicker, String(a.text ?? ''));
+            r = set ? { ok: true, detail: `set to ${set}` } : { ok: false, detail: `could not set "${clip(a.text, 40)}" in that field` };
+          } else {
+            await el.click({ count: 3 }).catch(() => {});
+            await el.type(String(a.text ?? '').slice(0, 160), { delay: 3 });
+          }
+        } else if (a.do === 'press') {
+          await page.keyboard.press(/^(Enter|Escape|Tab|Backspace|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space)$/.test(a.key) ? a.key : 'Enter');
+        } else if (a.do === 'scroll') {
+          await page.evaluate((up) => scrollBy(0, (up ? -1 : 1) * innerHeight * 0.7), a.dir === 'up');
+        } else if (a.do === 'wait') {
+          await sleep(900);
+        } else return { ok: false, detail: `unknown action ${clip(JSON.stringify(a), 60)}` };
+      } catch (e) {
+        return { ok: false, detail: clip(e.message, 160) };
+      }
+      await sleep(320);
+      const after = await page.evaluate(agentView).catch(() => ({ sig: before }));
+      lastSig = after.sig;
+      r.changed = after.sig !== before || (await calls()) !== c0;
+      return r;
+    },
+    errors: () => errors.splice(0).filter((e) => !/favicon|DevTools/.test(e)),
+    shot: () => page.screenshot({ type: 'png', encoding: 'base64' }).catch(() => null),
+    close: () => ctx.close().catch(() => {}),
+  };
+}
+
+// Runs a library component's own tests (library.js): the component on a bare kit page, steps as in UI tests.
+export async function testComponentPage({ html, tests }) {
+  const b = await browser();
+  const ctx = await b.createBrowserContext();
+  const out = [];
+  try {
+    for (const t of (tests || []).slice(0, 6)) {
+      const page = await ctx.newPage();
+      await page.setViewport(PHONE);
+      const errors = [];
+      watchErrors(page, errors);
+      const r = { name: clip(t.name || 'test', 80), ok: true, detail: '' };
+      try {
+        await page.setContent(html(t), { waitUntil: 'load', timeout: 10000 });
+        await sleep(200);
+        let i = 0;
+        for (const step of t.steps || []) {
+          i++;
+          const s = await runStep(page, step);
+          if (!s.ok) {
+            r.ok = false;
+            r.detail = `step ${i} ${clip(JSON.stringify(step), 100)}: ${s.detail}`;
+            break;
+          }
+        }
+      } catch (e) {
+        r.ok = false;
+        r.detail = clip(e.message, 200);
+      }
+      const real = errors.filter((e) => !/favicon|DevTools/.test(e));
+      if (real.length && r.ok) {
+        r.ok = false;
+        r.detail = `errors in the console: ${clip(real[0], 200)}`;
+      }
+      out.push(r);
+      await page.close().catch(() => {});
+    }
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+  return { pass: out.length > 0 && out.every((x) => x.ok), tests: out };
 }
 
 // Shrinks a generated picture to a small WebP using Chrome's canvas (no image library needed).

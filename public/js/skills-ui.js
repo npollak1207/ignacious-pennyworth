@@ -3,6 +3,18 @@
 import { $, esc, api, toast, openSheet, closeSheet, ago } from './ui.js';
 import { icon, guessIcon } from './icons.js';
 
+const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
+const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
+
+// Styles for the live workshop, quick tweaks and the consent bars (kept apart from app.css).
+if (!document.querySelector('link[data-workshop-live]')) {
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = '/css/workshop-live.css';
+  l.dataset.workshopLive = '1';
+  document.head.appendChild(l);
+}
+
 export class Skills {
   constructor(app) {
     this.app = app;
@@ -125,12 +137,19 @@ export class Skills {
     try {
       detail = await api(`/api/skills/${s.id}?v=${n}`);
     } catch {}
-    const tools = detail?.manifest?.tools || [];
+    // An app's own "summary" is read at the start of a conversation, not called while talking, so it is not listed.
+    const tools = (detail?.manifest?.tools || []).filter((t) => s.kind !== 'app' && t?.name !== 'summary');
+    let access = null;
+    try {
+      access = await api(`/api/skills/${s.id}/access?v=${n}`);
+    } catch {}
     const canOpen = ['app', 'both'].includes(s.kind) && s.frames?.[n];
     body.innerHTML = `
       ${v?.shot ? `<img class="info-shot" src="${esc(v.shot)}" alt="">` : ''}
       <p class="info-desc">${esc(s.description || '')}</p>
       ${tools.length ? `<p class="files">${icon('chat')}<span>${esc(this.app.nick)} can use this while talking: ${tools.map((t) => `<b>${esc(t.name.replace(/_/g, ' '))}</b>`).join(', ')}</span></p>` : ''}
+      ${access?.describeAll?.length ? `<p class="files access">${icon(access.needs ? 'lock' : 'check-circle')}<span>${access.needs ? `Asks to ${access.describe.map(esc).join(', ')}.` : `Allowed to ${access.describeAll.map(esc).join(', ')}.`}</span><button class="ghost small" data-act="${access.needs ? 'allow' : 'revoke'}">${access.needs ? 'Allow' : 'Revoke'}</button></p>` : ''}
+      ${s.starter ? `<p class="files">${icon('sparkle')}<span>${esc(this.app.nick)} made this one all by himself.</span></p>` : ''}
       <div class="info-actions">
         ${canOpen ? `<button class="primary" data-act="open">Open</button>` : ''}
         ${s.pending ? `<button class="ghost" data-act="keep">Keep v${s.pending}</button><button class="ghost" data-act="reject">Discard v${s.pending}</button>` : ''}
@@ -154,6 +173,14 @@ export class Skills {
       this.open(s, n);
     });
     body.querySelector('[data-act=keep]')?.addEventListener('click', () => this.approve(s, s.pending));
+    body.querySelector('[data-act=allow]')?.addEventListener('click', async () => {
+      await api(`/api/skills/${s.id}/grant`, { version: n }).catch((e) => toast(e.message));
+      this.showInfo(s.id);
+    });
+    body.querySelector('[data-act=revoke]')?.addEventListener('click', async () => {
+      await api(`/api/skills/${s.id}/revoke`, {}).catch((e) => toast(e.message));
+      this.showInfo(s.id);
+    });
     body.querySelector('[data-act=reject]')?.addEventListener('click', () => this.reject(s, s.pending));
     body.querySelector('[data-act=remove]')?.addEventListener('click', async () => {
       if (body.dataset.confirm !== s.id) {
@@ -216,15 +243,42 @@ export class Skills {
     this.current = { skill: s, version, at: Date.now() };
     this.askBudget = 25;
     this.errorsSent = 0;
+    this.spoken = { n: 0, last: 0, lines: new Set() };
+    this.clearBars();
     $('#runner').hidden = false;
-    $('#runnerFrame').src = url;
+    this.setFrame(url);
     document.body.classList.add('app-open');
-    const trying = version !== s.live;
+    this.showReview(version !== s.live ? `Trying ${s.name}${s.live ? ` v${version}` : ''}. Keep it?` : null);
+    api(`/api/skills/${s.id}/used`, {}).catch(() => {});
+    api(`/api/skills/${s.id}/opened`, { version }).catch(() => {});
+    if (!fromBear) this.app.note(`App note: she opened ${s.name}${version !== s.live ? ' (trying the new version)' : ''}. Stay quiet unless she talks to you. For a small change she asks for while it is open, use tweak_skill.`);
+  }
+
+  setFrame(url) {
+    const f = $('#runnerFrame');
+    if (f.getAttribute('src') === url) return;
+    f.classList.add('swapping');
+    f.onload = () => f.classList.remove('swapping');
+    f.src = url;
+  }
+
+  showReview(text, { undo = false } = {}) {
+    const trying = !!text;
     document.body.classList.toggle('reviewing', trying);
     $('#reviewBar').classList.toggle('hidden', !trying);
-    $('#reviewText').textContent = trying ? `Trying ${s.name}${s.live ? ` v${version}` : ''}. Keep it?` : '';
-    api(`/api/skills/${s.id}/used`, {}).catch(() => {});
-    if (!fromBear) this.app.note(`App note: she opened ${s.name}${trying ? ' (trying the new version)' : ''}. Stay quiet unless she talks to you.`);
+    $('#reviewText').textContent = text || '';
+    let u = $('#rbUndo');
+    if (undo && !u) {
+      u = document.createElement('button');
+      u.className = 'ghost';
+      u.id = 'rbUndo';
+      u.innerHTML = `${icon('undo')}Undo`;
+      u.onclick = () => this.undo();
+      $('#reviewBar .rb-btns').prepend(u);
+    }
+    if (u) u.hidden = !undo;
+    const rej = $('#rbReject');
+    if (rej) rej.hidden = undo;
   }
 
   close({ fromBear, quiet } = {}) {
@@ -232,7 +286,13 @@ export class Skills {
     const s = this.current.skill;
     const ms = Date.now() - (this.current.at || Date.now());
     if (ms > 3000) api(`/api/skills/${s.id}/usage`, { ms }).catch(() => {});
+    // Anonymous counts of how the app was used this visit (no text, no values); see server/signals.js.
+    if (ms > 3000) api(`/api/skills/${s.id}/signals`, { ms, version: this.current.version, signals: this.current.signals || null }).catch(() => {});
+    api(`/api/skills/${s.id}/closed`, {}).catch(() => {});
     this.current = null;
+    this.clearBars();
+    for (const w of this.waiting || []) w(null);
+    this.waiting = [];
     $('#runner').hidden = true;
     $('#runnerFrame').src = 'about:blank';
     document.body.classList.remove('app-open', 'reviewing');
@@ -247,46 +307,156 @@ export class Skills {
     this.approve(skill, version);
   }
 
-  // "Not this one": one optional tap to say why, so he learns what she likes.
-  discard() {
+  async undo() {
     if (!this.current) return;
-    const bar = $('#reviewBar');
-    if (bar.querySelector('.why')) return;
-    const { skill, version } = this.current;
-    const why = document.createElement('div');
-    why.className = 'why';
-    const reasons = ['Too busy', 'Not my style', 'Too hard', 'Not useful', 'Something else'];
-    why.innerHTML = `${reasons.map((r) => `<button type="button">${esc(r)}</button>`).join('')}<button type="button" data-skip>Skip</button>`;
-    bar.querySelector('#reviewText').textContent = 'What wasn’t right? (optional)';
-    bar.querySelector('.rb-btns').classList.add('hidden');
-    bar.appendChild(why);
-    for (const b of why.querySelectorAll('button')) {
-      b.onclick = () => {
-        why.remove();
-        bar.querySelector('.rb-btns').classList.remove('hidden');
-        this.close({ quiet: true });
-        this.reject(skill, version, b.dataset.skip !== undefined ? undefined : b.textContent);
-      };
+    try {
+      const r = await api(`/api/skills/${this.current.skill.id}/undo`, {});
+      toast(r.say || 'Put back the way it was');
+    } catch (e) {
+      toast(e.message);
     }
   }
 
-  askChange() {
-    if (!this.current) return;
-    const bar = $('#reviewBar');
-    if (bar.querySelector('form')) return;
-    const { skill } = this.current;
-    const form = document.createElement('form');
-    form.className = 'change-form';
-    form.style.width = '100%';
-    form.innerHTML = `<input placeholder="What should change?" maxlength="1500" style="background:#fff"><button class="primary">Send</button>`;
-    bar.appendChild(form);
-    form.querySelector('input').focus();
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const text = form.querySelector('input').value.trim();
-      form.remove();
-      if (text) this.change(skill, text);
-    };
+  // Quick tweaks arrive as build events (see quick.js): swap the open frame to the new version and back.
+  onTweak(ev) {
+    const cur = this.current;
+    if (ev.type === 'tweak_escalated' && ev.build) {
+      toast('That one needs the workshop; I have started on it');
+      return;
+    }
+    if (!cur || cur.skill.id !== ev.skill) return;
+    const runner = $('#runner');
+    if (ev.type === 'tweak_start') {
+      runner.classList.add('tweaking');
+      this.app.bear.act?.('think');
+      return;
+    }
+    runner.classList.remove('tweaking');
+    if (ev.type === 'tweak' && ev.frame) {
+      cur.version = ev.version;
+      cur.tweak = ev.version;
+      this.setFrame(ev.frame);
+      this.app.caption('bear', ev.summary || 'There we are.');
+      this.showReview(`v${ev.version}: ${ev.summary || 'a quick change'}`, { undo: true });
+    } else if (ev.type === 'tweak_verified' && cur.version === ev.version) {
+      $('#reviewText').textContent = `v${ev.version} passed its tests. Keep it?`;
+    } else if ((ev.type === 'tweak_reverted' || ev.type === 'tweak_undone') && cur.version === ev.version && ev.frame) {
+      cur.version = ev.back;
+      cur.tweak = null;
+      this.setFrame(ev.frame);
+      const s = this.map.get(ev.skill) || cur.skill;
+      this.showReview(ev.back !== s.live ? `Back to v${ev.back}. Keep it?` : null);
+      if (ev.type === 'tweak_reverted') toast(ev.build ? 'That change did not pass its tests; I am doing it properly in the workshop' : 'That change did not pass its tests, so I put it back');
+    }
+  }
+
+  // ---------- consent and pickers (small bars over the app) ----------
+  clearBars() {
+    for (const b of document.querySelectorAll('#runner .host-bar')) b.remove();
+  }
+
+  // A bar with a message and buttons; resolves with the chosen key (or null when the app closes).
+  bar(text, buttons, { cls = '' } = {}) {
+    return new Promise((resolve) => {
+      const el = document.createElement('div');
+      el.className = `host-bar ${cls}`;
+      el.setAttribute('role', 'dialog');
+      el.innerHTML = `<p>${text}</p><div class="hb-btns">${buttons.map(([k, label, kind]) => `<button type="button" class="${kind || 'ghost'}" data-k="${esc(k)}">${esc(label)}</button>`).join('')}</div>`;
+      const done = (k) => {
+        el.remove();
+        this.waiting = (this.waiting || []).filter((w) => w !== done);
+        resolve(k);
+      };
+      (this.waiting ||= []).push(done);
+      for (const b of el.querySelectorAll('button')) b.onclick = () => done(b.dataset.k);
+      $('#runner').appendChild(el);
+      el.querySelector('button.primary')?.focus();
+    });
+  }
+
+  // Asks her once to allow what a skill declared (internet sites, other skills, memories).
+  async askAccess(sid) {
+    let info;
+    try {
+      info = await api(`/api/skills/${sid}/access`);
+    } catch {
+      return false;
+    }
+    if (!info.needs) return true;
+    const s = this.map.get(sid);
+    const k = await this.bar(`<b>${esc(s?.name || 'This app')}</b> would like to ${info.describe.map(esc).join(', and ')}.`, [
+      ['no', 'Not now'],
+      ['yes', 'Allow', 'primary'],
+    ]);
+    if (k !== 'yes') return false;
+    await api(`/api/skills/${sid}/grant`, { version: this.current?.version });
+    this.app.note(`App note: she allowed ${s?.name || sid} to ${info.describe.join(', ')}.`);
+    return true;
+  }
+
+  // Picks or takes a picture, shrunk to `max` pixels; null if she cancels.
+  pickPhoto({ camera = false, max = 1024 } = {}) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      if (camera) input.capture = 'environment';
+      let settled = false;
+      const finish = (v) => {
+        if (settled) return;
+        settled = true;
+        this.clearBars();
+        resolve(v);
+      };
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return finish(null);
+        try {
+          const bmp = await createImageBitmap(file);
+          const k = Math.min(1, (+max || 1024) / Math.max(bmp.width, bmp.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(bmp.width * k);
+          c.height = Math.round(bmp.height * k);
+          c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+          finish({ dataUrl: c.toDataURL('image/jpeg', 0.86), width: c.width, height: c.height });
+        } catch {
+          finish(null);
+        }
+      };
+      input.oncancel = () => finish(null);
+      // The tap inside the app usually lets the picker open straight away; if not, one more tap here does.
+      try {
+        input.click();
+      } catch {}
+      this.bar(camera ? 'Take or choose a picture' : 'Choose a picture', [
+        ['no', 'Cancel'],
+        ['pick', camera ? 'Camera' : 'Choose', 'primary'],
+      ]).then((k) => {
+        if (k === 'pick') {
+          input.click();
+          this.bar('Waiting for the picture…', [['no', 'Cancel']]).then((k2) => k2 === 'no' && finish(null));
+        } else finish(null);
+      });
+    });
+  }
+
+  // Spoken lines are rationed (the speech models have small daily quotas): a few per visit, never the same
+  // line twice, never in quick succession, not while a live voice chat is on. Everything else stays silent text.
+  async sayAloud(sid, text) {
+    const sp = this.spoken;
+    const now = Date.now();
+    if (!sp || this.app.session?.on || sp.n >= 4 || now - sp.last < 6000 || sp.lines.has(text)) return false;
+    sp.n++;
+    sp.last = now;
+    sp.lines.add(text);
+    try {
+      const r = await api(`/api/skills/${sid}/say`, { text });
+      if (!r?.data || this.current?.skill.id !== sid) return false;
+      await this.app.audio.playEncoded(r.data);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Send the skill's saved data to its open frame (after the bear changed it by voice).
@@ -315,15 +485,41 @@ export class Skills {
     if (d.id) frame.contentWindow?.postMessage({ __bear: 1, id: d.id, result, error }, '*');
   }
 
+  // Calls that may need her OK first: ask once, then try again.
+  async withAccess(sid, fn) {
+    try {
+      const r = await fn();
+      if (r?.needsApproval && (await this.askAccess(sid))) return fn();
+      return r;
+    } catch (e) {
+      if (e.status === 403 && e.data?.needsApproval && (await this.askAccess(sid))) return fn();
+      throw e;
+    }
+  }
+
   async handle(method, args) {
     const sid = this.current.skill.id;
     const app = this.app;
     switch (method) {
       case 'ready':
         return true;
-      case 'say':
-        app.say(String(args[0] || '').slice(0, 400), args[1]);
+      case 'say': {
+        const text = String(args[0] || '').slice(0, 400).trim();
+        if (!text) return false;
+        if (args[1]) app.bear.setMood(String(args[1]));
+        app.caption('bear', text);
+        if (args[2]?.aloud) return this.sayAloud(sid, text);
         return true;
+      }
+      case 'react': {
+        const x = args[0];
+        const name = typeof x === 'string' ? x : '';
+        const mood = (x && typeof x === 'object' && x.mood) || (MOODS.includes(name) ? name : null);
+        const action = (x && typeof x === 'object' && x.action) || (ACTIONS.includes(name) ? name : null);
+        if (mood && MOODS.includes(mood)) app.bear.setMood(mood, 5000);
+        if (action && ACTIONS.includes(action)) app.bear.act(action);
+        return true;
+      }
       case 'mood':
         app.bear.setMood(String(args[0]));
         return true;
@@ -355,13 +551,52 @@ export class Skills {
         const r = await api(`/api/skills/${sid}/ask`, { prompt: args[0], system: args[1]?.system });
         return r.text;
       }
+      case 'ai': {
+        if (this.askBudget-- <= 0) throw new Error('This app has asked enough questions for now');
+        const r = await api(`/api/skills/${sid}/ai`, args[0] || {});
+        return args[0]?.json ? r.json : r.text;
+      }
       case 'tool':
-        return await api(`/api/skills/${sid}/tool`, { name: args[0], input: args[1] });
-      case 'error':
-        console.warn(`[${sid}]`, args[0]);
-        // The bear's doctor collects these; a live app that keeps failing gets a fixed version built.
-        if ((this.errorsSent = (this.errorsSent || 0) + 1) <= 6) api(`/api/skills/${sid}/report`, { message: String(args[0] || ''), version: this.current?.version }).catch(() => {});
+        return await this.withAccess(sid, () => api(`/api/skills/${sid}/run`, { name: args[0], input: args[1], version: this.current?.version }));
+      case 'skills.call':
+        return await this.withAccess(sid, () => api(`/api/skills/${sid}/call`, { skill: args[0], tool: args[1], input: args[2] }));
+      case 'notify':
+        return await api(`/api/skills/${sid}/notify`, { text: args[0] });
+      case 'schedule.add':
+        return await api(`/api/skills/${sid}/schedule`, { op: 'add', when: args[0], text: args[1], repeat: args[2]?.repeat });
+      case 'schedule.list':
+        return (await api(`/api/skills/${sid}/schedule`, { op: 'list' })).items;
+      case 'schedule.cancel':
+        return await api(`/api/skills/${sid}/schedule`, { op: 'cancel', id: args[0] });
+      case 'photo':
+        return await this.pickPhoto(args[0] || {});
+      case 'remember': {
+        const text = String(args[0] || '').trim().slice(0, 300);
+        if (!text) return { remembered: false };
+        const k = await this.bar(`Shall I keep this in my memory? <i>“${esc(text)}”</i>`, [
+          ['no', 'No thanks'],
+          ['yes', 'Keep it', 'primary'],
+        ]);
+        if (k !== 'yes') return { remembered: false };
+        const r = await api(`/api/skills/${sid}/remember`, { text });
+        if (r.remembered) app.fx?.({ type: 'memory', text });
+        return { remembered: !!r.remembered };
+      }
+      case 'memories.quiz':
+        return await this.withAccess(sid, () => api(`/api/skills/${sid}/quiz`, args[0] || {}));
+      case 'signals':
+        // The latest running totals for this visit; sent to the server when she closes the app.
+        if (args[0] && typeof args[0] === 'object') this.current.signals = args[0];
         return;
+      case 'error': {
+        const extra = args[1] && typeof args[1] === 'object' ? args[1] : {};
+        console.warn(`[${sid}]`, args[0], extra);
+        const where = extra.line ? ` (ui.html line ${extra.line}${extra.col ? `:${extra.col}` : ''})` : '';
+        const msg = `${String(args[0] || '')}${where}${extra.stack ? `\n${String(extra.stack).slice(0, 500)}` : ''}`;
+        // The bear's doctor collects these; a live app that keeps failing gets a fixed version built.
+        if ((this.errorsSent = (this.errorsSent || 0) + 1) <= 6) api(`/api/skills/${sid}/report`, { message: msg, version: this.current?.version }).catch(() => {});
+        return;
+      }
       default:
         throw new Error(`Unknown bridge call ${method}`);
     }
