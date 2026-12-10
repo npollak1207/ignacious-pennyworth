@@ -419,13 +419,13 @@ function setupPage() {
 <p>Two minutes, once. Your phone needs to trust the little home certificate so the microphone works.</p>
 <p><a class="btn" href="/ca.crt">1. Download the home certificate</a></p>
 <h2>Android (Pixel)</h2>
-<ol><li>Open <b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b>.</li><li>Tap <b>Install anyway</b> and pick <b>Ignacious-home.crt</b> from Downloads.</li></ol>
+<ol><li>Open <b>Settings → Security &amp; privacy → More security &amp; privacy → Encryption &amp; credentials → Install a certificate → CA certificate</b> (or search Settings for “CA certificate”).</li><li>Tap <b>Install anyway</b> and pick <b>Ignacious-home.crt</b> from Downloads.</li></ol>
 <h2>iPhone</h2>
 <ol><li>After downloading, open <b>Settings</b> and tap <b>Profile Downloaded</b>, then <b>Install</b>.</li><li>Then <b>Settings → General → About → Certificate Trust Settings</b> and switch on <b>Ignacious home</b>.</li></ol>
 <h2>2. Open the bear</h2>
 ${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
 <p>Then use <b>Add to Home screen</b> (Chrome menu ⋮, or Safari's Share button) so it opens like an app and can send you notifications.</p>
-<p class="note">This certificate only works for this computer on your home network (it is limited to .local names and home network addresses), so it can't be used to look at any other website.</p>
+<p class="note">This certificate only works for this computer on your home network (it is limited to .local names and home network addresses), so it can't be used to impersonate or listen in on any other website.</p>
 </body></html>`;
 }
 
