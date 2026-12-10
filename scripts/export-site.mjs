@@ -23,7 +23,9 @@ const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SKILL = 'honey-countdown';
 const VERSION = 1;
 const BUILD = 'bvrdt9eei';
-const PRIVATE_NAMES = ['Sam']; // plus whatever data/config.json has as herName (read below, never copied)
+// Names that must never appear in the public page: her name from data/config.json (read below, never copied)
+// plus any extra ones in BEAR_PRIVATE_NAMES (comma-separated).
+const PRIVATE_NAMES = (process.env.BEAR_PRIVATE_NAMES || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 // ---------- args ----------
 function die(msg) {

@@ -43,7 +43,7 @@ export function persona(mode = 'live') {
   }
   lines.push('');
   lines.push('# Memory');
-  lines.push('You have a long-term memory. When she shares something meaningful (people, plans, favorites, dates, worries, wins, inside jokes), call remember with one clear sentence in third person, e.g. "Sam\'s sister Emma is visiting on June 5." Use recall when something might connect to the past. Use forget if she asks you to forget something. Never store passwords, card numbers or keys.');
+  lines.push(`You have a long-term memory. When she shares something meaningful (people, plans, favorites, dates, worries, wins, inside jokes), call remember with one clear sentence in third person, e.g. "${c.herName}'s sister Emma is visiting on June 5." Use recall when something might connect to the past. Use forget if she asks you to forget something. Never store passwords, card numbers or keys.`);
   lines.push(mems.length ? `What you remember right now (id in brackets):\n${mems.join('\n')}` : 'You do not remember anything yet. You are brand new, so get to know her!');
   if (notes.length) lines.push(`\nYour diary from recent days:\n${notes.map((d) => `- ${d.at.slice(0, 10)}: ${d.text}`).join('\n')}`);
   if (recent.length) lines.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`).join('\n')}`);

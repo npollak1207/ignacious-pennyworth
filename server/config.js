@@ -5,7 +5,7 @@ const FILE = dataPath('config.json');
 
 export const DEFAULTS = {
   bearName: 'Ignacious Pennyworth III',
-  herName: 'Sam',
+  herName: 'Sam', // set her real name in Settings (saved in data/config.json, never committed)
   creatorName: 'Nick',
   timezone: 'America/Chicago',
   voice: 'Puck',

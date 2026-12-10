@@ -1,6 +1,6 @@
 # Ignacious Pennyworth III
 
-A teddy bear who lives on Sam's phone. He talks out loud in real time, remembers what matters to her, and
+A teddy bear who lives on my girlfriend's phone. He talks out loud in real time, remembers what matters to her, and
 **programs his own new skills**: she asks for something ("make me a game where I catch honey drops"), and he
 writes it, paints its pictures, tests it in a real browser, looks at the screenshots, fixes what he sees, and
 hands it to her to try. Nothing he builds goes live until she taps **Keep it**.
