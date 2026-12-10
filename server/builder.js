@@ -243,6 +243,7 @@ kind is "app", "ability" or "both".
       "parameters": { "type": "object", "properties": { "date": { "type": "string", "description": "YYYY-MM-DD" } }, "required": ["date"] } }
   ],
   "toolTests": [ { "tool": "days_until", "input": { "date": "2030-01-01" }, "expect": "days" } ],
+  "schedules": [ { "tool": "daily_check", "at": "09:00" } ],   // optional, abilities only (see below)
   "tests": [                          // apps: each test reloads the page fresh, then runs steps in order
     { "name": "start and score", "steps": [
       { "tap": "#start" }, { "wait": 400 }, { "expectVisible": "#game" },
@@ -282,6 +283,7 @@ Runs in a tiny sandboxed JavaScript engine (QuickJS), synchronously, with a 1.5 
 Define handlers on the provided object:
   tools.days_until = function (input, ctx) { ...; return { days: 12, sentence: "12 days to go!" }; };
 ctx = { now (ISO string), timezone, localTime, user: { name }, storage } where storage is a plain object you may change; it is saved after the call and shared with ui.html's bear.storage. Return small JSON that ${c.bearName} can read and say out loud (include a ready-made sentence).
+Daily checks (optional): list an ability in "schedules" with a local time ("at": "HH:MM") and ${c.bearName} runs it once a day on his own. If it returns { notify: "one short sentence in your own voice" }, he tells her (out loud if she's talking to him, otherwise as a notification); return { notify: "" } or nothing when there is nothing worth saying. Use this only when it truly helps her (a countdown reaching a week away, a streak about to break, a reminder she set in the app), never every day for the sake of it, and give the ability a toolTest too.
 
 # How you work
 1. In one or two sentences, say what you will make and how it will feel.
