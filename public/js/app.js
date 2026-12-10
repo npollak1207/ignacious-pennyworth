@@ -63,13 +63,33 @@ app.setStatus = (text, holdMs = 0) => {
   if (holdMs) statusLock = Date.now() + holdMs;
 };
 let bubbleTimer;
+// The conversation card shows her words and his whole reply. A long reply scrolls inside the card and stays
+// pinned to his latest words while he speaks, unless she has scrolled back up to reread something.
+let cardPinned = true;
+const chatCard = () => $('#chatCard');
+chatCard()?.addEventListener(
+  'scroll',
+  () => {
+    const c = chatCard();
+    cardPinned = c.scrollHeight - c.scrollTop - c.clientHeight < 28;
+    c.classList.toggle('faded', c.scrollTop > 4);
+  },
+  { passive: true },
+);
 app.caption = (who, text, { append = false } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
   el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
+  $('#bubble').classList.toggle('empty', !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim());
+  if (who === 'her' && !append) cardPinned = true;
+  requestAnimationFrame(() => {
+    const c = chatCard();
+    if (c && cardPinned) c.scrollTop = c.scrollHeight;
+  });
   if (document.body.classList.contains('app-open') && who === 'bear') {
     $('#bubble').classList.add('show');
     clearTimeout(bubbleTimer);
-    bubbleTimer = setTimeout(() => $('#bubble').classList.remove('show'), 6000);
+    // long enough to read: about a second per 20 characters, between 6 and 30 seconds
+    bubbleTimer = setTimeout(() => $('#bubble').classList.remove('show'), Math.min(30000, Math.max(6000, el.textContent.length * 50)));
   }
   app.pip?.caption(who === 'bear' ? el.textContent : '');
 };
@@ -598,8 +618,24 @@ async function boot() {
     e.preventDefault();
     const v = $('#typeInput').value;
     $('#typeInput').value = '';
+    fitTyping();
     app.send(v);
   };
+  // The typing box grows with what she writes (up to five lines, then it scrolls), so she can see all of it.
+  // Enter sends; Shift+Enter starts a new line.
+  const fitTyping = () => {
+    const t = $('#typeInput');
+    t.style.height = 'auto';
+    t.style.height = `${Math.min(t.scrollHeight, 5 * 22 + 18)}px`;
+    t.classList.toggle('scrolls', t.scrollHeight > 5 * 22 + 18);
+  };
+  $('#typeInput').addEventListener('input', fitTyping);
+  $('#typeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $('#typeBar').requestSubmit();
+    }
+  });
   $('#photoChip').onclick = () => setPhoto(null);
   $('#btnCam').onclick = () => (app.cam ? stopCamera() : startCamera());
   $('#camVideo').ondblclick = () => {

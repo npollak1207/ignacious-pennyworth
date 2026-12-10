@@ -106,6 +106,8 @@ export class Props {
     // a wooden hanger on a brass wire, with his spare scarf folded over the bar
     const hanger = new THREE.Group();
     hanger.position.set(0, 0.0, 0.0172);
+    // it rests against the dado rail and leans out over it (hanging flat, the scarf passed through the rail)
+    hanger.rotation.x = -0.2;
     const wire = tube(
       [
         [0, -0.0035, -0.0045],

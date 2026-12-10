@@ -247,7 +247,9 @@ export class Mouth {
     const tg = new THREE.BufferGeometry();
     tg.setAttribute('position', new THREE.BufferAttribute(this.tPos, 3).setUsage(THREE.DynamicDrawUsage));
     tg.setAttribute('normal', new THREE.BufferAttribute(this.tNrm, 3).setUsage(THREE.DynamicDrawUsage));
-    tg.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.tSI, 4));
+    // BufferAttribute (not Uint16BufferAttribute, which copies the array) so the bone indices written by update()
+    // reach the GPU; with a copy every stitch stayed bound to the root bone and the mouth didn't follow his head.
+    tg.setAttribute('skinIndex', new THREE.BufferAttribute(this.tSI, 4));
     tg.setAttribute('skinWeight', new THREE.BufferAttribute(this.tSW, 4).setUsage(THREE.DynamicDrawUsage));
     tg.setIndex(tIdx);
     tg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.3, 0.1), 0.2);
@@ -274,7 +276,7 @@ export class Mouth {
     ig.setAttribute('position', new THREE.BufferAttribute(this.iPos, 3).setUsage(THREE.DynamicDrawUsage));
     ig.setAttribute('normal', new THREE.BufferAttribute(this.iNrm, 3).setUsage(THREE.DynamicDrawUsage));
     ig.setAttribute('color', new THREE.BufferAttribute(this.iCol, 3).setUsage(THREE.DynamicDrawUsage));
-    ig.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.iSI, 4));
+    ig.setAttribute('skinIndex', new THREE.BufferAttribute(this.iSI, 4));
     ig.setAttribute('skinWeight', new THREE.BufferAttribute(this.iSW, 4).setUsage(THREE.DynamicDrawUsage));
     ig.setIndex(iIdx);
     this.inner = new THREE.SkinnedMesh(ig, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, color: 0xffffff }));

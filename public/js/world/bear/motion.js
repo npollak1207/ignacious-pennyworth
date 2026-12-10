@@ -171,7 +171,8 @@ export const CHOREO = {
     const u = keys(p, [[0, 0], [0.1, -0.12], [0.3, 1], [0.7, 1], [1, 0]]);
     const up = Math.max(0, u);
     T.shrug += 0.0065 * up - 0.002 * Math.max(0, -u);
-    for (const s of ['l', 'r']) arm(T, s, up, { Raise: 0.42, Fwd: 0.55, Elb: 1.15, ElbS: 0.55, WrP: -0.55, Twist: -0.5 });
+    // palms up and out; the elbow stays gentle so sleeves can follow it (a sharp sideways bend folded the arm into itself)
+    for (const s of ['l', 'r']) arm(T, s, up, { Raise: 0.5, Fwd: 0.5, Elb: 0.62, ElbS: 0.3, WrP: -0.75, Twist: -0.28 });
     T.headRoll += 0.15 * up;
     T.headPitch += -0.04 * up;
     T.browY += 0.6 * up;
@@ -261,7 +262,7 @@ export const CHOREO = {
   },
   yawn(p, e, T) {
     const u = keys(p, [[0, 0], [0.3, 1], [0.72, 1], [1, 0]]);
-    for (const s of ['l', 'r']) arm(T, s, u, { Raise: 1.95, Fwd: 0.25, Elb: 0.25, ElbS: -0.7, WrP: -0.3 });
+    for (const s of ['l', 'r']) arm(T, s, u, { Raise: 1.95, Fwd: 0.25, Elb: 0.22, ElbS: -0.38, WrP: -0.3 });
     T.spinePitch += -0.1 * u;
     T.chestY += 0.002 * u;
     T.headPitch += -0.3 * u;

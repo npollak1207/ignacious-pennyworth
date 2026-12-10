@@ -612,3 +612,37 @@ body.decorating .bubble { opacity: 0; pointer-events: none; }
 /* the flat room takes her wall colour too */
 .wall::after { content: ''; position: absolute; inset: 0; background: var(--wall-tint, transparent); mix-blend-mode: multiply; opacity: .5; transition: background 1.2s; pointer-events: none; }
 .sky-night .wall::after, body.bedtime .wall::after { opacity: .3; }
+
+/* ---------- typing: a box that grows with what she writes ---------- */
+.type-bar { align-self: center; align-items: flex-end; width: min(calc(100% - 28px), 640px); margin: 0 auto 8px; padding: 6px 6px 6px 16px; border-radius: 24px; background: var(--paper); border: 1px solid rgba(36,29,24,.16); box-shadow: 0 8px 28px rgba(36,29,24,.2); }
+.type-bar textarea { flex: 1; min-width: 0; height: 40px; max-height: 128px; padding: 9px 0; border: 0; outline: 0; resize: none; background: transparent; font: 16px/22px var(--sans); color: var(--ink); overflow-y: hidden; }
+.type-bar textarea.scrolls { overflow-y: auto; }
+.type-bar textarea::placeholder { color: var(--ink-3); }
+.type-bar .send { flex: none; }
+.type-bar:focus-within { border-color: rgba(36,29,24,.3); }
+
+/* ---------- the conversation card: her words and his whole reply, readable over the room ---------- */
+#bubble { position: relative; width: min(92vw, 520px); height: 92px; min-height: 0; margin-top: 6px; padding: 0; text-align: left; transition: opacity .35s; }
+#bubble.empty { opacity: 0; pointer-events: none; }
+#bubble .chat-card { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 8px; max-height: min(27vh, 27dvh, 250px); padding: 12px 16px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: rgba(251,248,243,.9); -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1); border: 1px solid rgba(36,29,24,.09); border-radius: 20px; box-shadow: 0 10px 30px rgba(36,29,24,.16); }
+#bubble .chat-card.faded { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+#bubble .her { align-self: flex-end; max-width: 88%; min-height: 0; margin: 0; padding: 6px 12px; border-radius: 15px 15px 4px 15px; background: rgba(36,29,24,.075); font: 400 14.5px/1.4 var(--sans); font-style: normal; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: none; }
+#bubble .said { margin: 0; max-height: none; overflow: visible; display: block; -webkit-line-clamp: unset; font: 500 19px/1.42 var(--serif); color: var(--ink); text-wrap: pretty; text-shadow: none; }
+#bubble .her, #bubble .said { flex: none; }
+#bubble .her:empty, #bubble .said:empty { display: none; }
+.sky-night #bubble .chat-card, body.bedtime #bubble .chat-card { background: rgba(30,23,19,.8); border-color: rgba(255,240,220,.1); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.sky-night #bubble .her, body.bedtime #bubble .her { background: rgba(255,240,220,.1); color: #dccfbf; }
+.sky-night #bubble .said, body.bedtime #bubble .said { color: #f4ebdd; }
+@media (max-height: 640px) { #bubble { height: 74px; } }
+@media (min-width: 900px) {
+  #bubble { width: 400px; height: auto; align-self: center; }
+  #bubble .chat-card { position: static; max-height: min(58vh, 560px); padding: 16px 20px 18px; }
+  #bubble .said { font-size: 21px; }
+}
+/* while one of his apps is open the card sits beside him in the corner, smaller */
+body.app-open #bubble { position: fixed; margin: 0; height: auto; width: auto; max-width: min(calc(100vw - 120px), 420px); padding: 0; background: none; border: 0; box-shadow: none; }
+body.app-open #bubble .chat-card { position: static; max-height: 32vh; padding: 10px 14px; border-radius: 16px 16px 16px 4px; }
+body.app-open #bubble .her { display: none; }
+body.app-open #bubble .said { font-size: 15px; line-height: 1.4; }
+body.app-open.reviewing #bubble { bottom: calc(118px + var(--safe-b)); }
+

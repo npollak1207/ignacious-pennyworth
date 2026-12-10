@@ -54,9 +54,11 @@
       <button class="hook" id="btnWardrobe" type="button" aria-label="Wardrobe" title="Wardrobe"><span data-icon="hanger"></span></button>
       <div id="bearBox" class="bear-box" aria-label="Ignacious the teddy bear"></div>
     </div>
-    <div id="bubble" class="bubble" aria-live="polite">
-      <p id="herLine" class="her"></p>
-      <p id="bearLine" class="said"></p>
+    <div id="bubble" class="bubble empty" aria-live="polite">
+      <div id="chatCard" class="chat-card">
+        <p id="herLine" class="her"></p>
+        <p id="bearLine" class="said"></p>
+      </div>
     </div>
   </main>
   <div class="night-veil" aria-hidden="true"></div>
@@ -71,7 +73,7 @@
 
   <form id="typeBar" class="type-bar hidden" autocomplete="off">
     <button type="button" class="attach hidden" id="photoChip" aria-label="Remove photo"></button>
-    <input id="typeInput" type="text" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000">
+    <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
     <button type="submit" class="send" aria-label="Send"><span data-icon="send"></span></button>
   </form>
 
