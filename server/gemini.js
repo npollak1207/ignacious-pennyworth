@@ -8,7 +8,9 @@ if (!process.env.GEMINI_API_KEY) {
 }
 
 // The Live API and speech config only exist on v1beta, so pin it for every call.
-export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { apiVersion: 'v1beta' } });
+// GEMINI_BASE_URL: only for a test copy of him (selfwork.js), whose requests go through a gatekeeper on this computer
+// that holds the real key, so the key never enters the sandbox.
+export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { apiVersion: 'v1beta', ...(process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : {}) } });
 export { Modality };
 
 // ---------- spend tracking ----------
@@ -122,7 +124,7 @@ let ttsCacheBytes = 0;
 const TTS_CACHE_MAX = 48 * 1024 * 1024; // what is kept for saying again (bytes of base64): oldest go first
 // When his own voice model has used its day, the next of these speaks (same voice name, but each model says it
 // a little differently): the same generation first, as the nearest to his usual voice.
-const TTS_BACKUPS = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+export const TTS_BACKUPS = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
 const ttsResting = new Map();
 export const speechRestingUntil = (m) => ttsResting.get(m) || 0;
 const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation from southern England, never American' };

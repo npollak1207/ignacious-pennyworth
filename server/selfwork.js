@@ -17,11 +17,20 @@
 //
 // Everything he runs while working (tests, scripts, the test copy of himself) runs in macOS's sandbox: it can read
 // only his copy of the code, its packages and the system, write only its own work folder, and reach nothing but
-// this computer. The test copy has made-up data and no keys. He cannot change the files that keep all this safe.
+// this computer (and never the real him). The test copy has made-up data and no keys: it talks to Google's models
+// through a gatekeeper here that holds the key, passes on nothing but model requests, and stops at a small budget,
+// so he can talk to a changed copy of himself and hear it. He cannot change the files that keep all this safe.
+//
+// Around a piece of work: his notebook and his measuring tools (selfbook.js) go into it and grow out of it; a
+// reviewer who has not seen the work reads the goal, the change and the evidence before she is asked; after a
+// change goes in he watches his log for a day and tells her if something new goes wrong; and he notices from her
+// chats when something keeps going wrong (she asks him to try again, says he got it wrong, waits too long for him).
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import os from 'node:os';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import puppeteer from 'puppeteer-core';
@@ -30,7 +39,10 @@ import { config } from './config.js';
 import { ROOT, dataPath, readJSON, writeJSON, readBody, sendJSON, clip, log, sleep } from './util.js';
 import { applyEdits } from './patch.js';
 import { chromePath } from './harness.js';
-import { deliver } from './moments.js';
+import { deliver, routine } from './moments.js';
+import { record, spendToday } from './gemini.js';
+import { addNotes, relevantNotes, notes, removeNote, toolkit, findTool, saveTool, toolLine } from './selfbook.js';
+import { canOffer, recordOffer, recordAnswer, wasDeclined } from './offers.js';
 
 const execFileP = promisify(execFile);
 const SANDBOX = '/usr/bin/sandbox-exec';
@@ -40,6 +52,7 @@ let REPO = ROOT;
 // The files that keep him and her safe: the sandboxes, permissions, this file and its guard, and the packages.
 const PROTECTED = [
   'server/selfwork.js',
+  'server/selfbook.js',
   'scripts/self-guard.mjs',
   'server/coderun.js',
   'server/sandbox.js',
@@ -54,15 +67,18 @@ const PROTECTED = [
 ];
 export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
 
-const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6 };
+// voices: recordings of his voice per piece of work (her daily speech quota is shared with the real him).
+const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6, voices: 8, talks: 12 };
 const budgetUsd = () => +config().budget?.perSelfUsd || 3;
+// Of that, what the test copy of him may spend on Google's models (talking, his voice).
+const testBudget = () => Math.min(budgetUsd(), +config().budget?.perSelfTestUsd || 0.75);
 
 // ---------- jobs ----------
 const jobsFile = () => dataPath('self', 'jobs.json');
 let jobs = null;
 const live = new Map(); // id -> runtime things that are not saved (controller, test server, browser)
 const listeners = new Set();
-export const selfHooks = { generate, deliver };
+export const selfHooks = { generate, deliver, google: 'https://generativelanguage.googleapis.com' };
 
 function load() {
   if (!jobs) jobs = readJSON(jobsFile(), []);
@@ -86,8 +102,8 @@ function emit(ev) {
 // What the app sees of a job (no paths).
 export function publicJob(j) {
   if (!j) return null;
-  const { wt, dir, feed, ...rest } = j;
-  return { ...rest, feed: (feed || []).slice(-60) };
+  const { wt, dir, feed, watch, ...rest } = j;
+  return { ...rest, feed: (feed || []).slice(-60), ...(watch ? { watch: { until: watch.until, done: watch.done, flagged: watch.flagged } } : {}) };
 }
 function changed(j) {
   save();
@@ -135,6 +151,7 @@ function profile(j) {
 (allow network-bind (local ip "localhost:*"))
 (allow network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
+(deny network-outbound (remote ip "localhost:${+process.env.PORT || 8787}"))
 `;
 }
 function sandboxEnv(j, extra = {}) {
@@ -230,6 +247,100 @@ async function codeMap(j) {
   return rows.join('\n');
 }
 
+// ---------- the gatekeeper ----------
+// The test copy of him reaches Google's models only through this. It runs here, outside the sandbox, and holds
+// the real key; the test copy has a one-off token instead (so nothing else on this computer can use the gate).
+// It passes on model requests and nothing else (no files, no caches, no calls), counts what they cost against
+// this piece of work, and says no once the test copy's budget, his voice recordings or today's budget run out.
+const MODEL_CALL = /^\/v1beta\/models\/[\w.-]+:(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)$/;
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > max) return reject(new Error('too big')), req.destroy();
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+// The last usageMetadata object in a response (a JSON answer, or the last event of a stream).
+export function lastUsage(text) {
+  const at = text.lastIndexOf('"usageMetadata"');
+  if (at < 0) return null;
+  const from = text.indexOf('{', at);
+  let depth = 0;
+  for (let i = from; i >= 0 && i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) {
+      try {
+        return JSON.parse(text.slice(from, i + 1));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+async function startGate(j) {
+  const r = live.get(j.id);
+  if (r.gate) return r.gate;
+  const gate = { token: crypto.randomBytes(18).toString('base64url'), usd: 0, calls: 0, voices: 0, refused: [] };
+  const no = (res, code, message) => {
+    if (code === 429) gate.refused.push(message);
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code, message, status: code === 429 ? 'RESOURCE_EXHAUSTED' : 'PERMISSION_DENIED' } }));
+  };
+  gate.server = http.createServer(async (req, res) => {
+    try {
+      const u = new URL(req.url, 'http://gate');
+      if (req.method !== 'POST' || !MODEL_CALL.test(u.pathname) || req.headers['x-goog-api-key'] !== gate.token) return no(res, 403, 'Only model requests from the test copy pass here.');
+      const model = u.pathname.split('/')[3].split(':')[0];
+      const voice = /tts/i.test(model);
+      if (spendToday().sleepy) return no(res, 429, 'quota: today’s budget is used up');
+      if (gate.usd >= testBudget() || j.usd >= budgetUsd()) return no(res, 429, `quota: the test copy of you has used its $${testBudget().toFixed(2)} for this piece of work`);
+      if (voice && gate.voices >= LIMITS.voices) return no(res, 429, `quota: at most ${LIMITS.voices} recordings of your voice per piece of work (her daily speech quota is shared)`);
+      const body = await readRaw(req, 25e6);
+      gate.calls++;
+      if (voice) gate.voices++;
+      const up = await fetch(`${selfHooks.google}${u.pathname}${u.searchParams.get('alt') === 'sse' ? '?alt=sse' : ''}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY || '' },
+        body,
+        signal: AbortSignal.timeout(180_000),
+      });
+      res.writeHead(up.status, { 'content-type': up.headers.get('content-type') || 'application/json' });
+      // Passed on as it arrives (a streamed reply stays streamed); the end is kept to read what it cost.
+      let tail = '';
+      for await (const chunk of up.body) {
+        res.write(chunk);
+        tail = (tail + Buffer.from(chunk).toString('utf8')).slice(-65_536);
+      }
+      res.end();
+      const usage = lastUsage(tail);
+      const usd = usage ? record('self', model, usage) : 0;
+      gate.usd += usd;
+      j.usd += usd;
+    } catch (e) {
+      if (!res.headersSent) no(res, 502, `the gatekeeper could not reach Google: ${clip(e.message, 160)}`);
+      else res.end();
+    }
+  });
+  await new Promise((resolve) => gate.server.listen(0, '127.0.0.1', resolve));
+  gate.port = gate.server.address().port;
+  r.gate = gate;
+  return gate;
+}
+function stopGate(j) {
+  const g = live.get(j.id)?.gate;
+  if (!g) return;
+  g.server.close();
+  g.server.closeAllConnections?.();
+  live.get(j.id).gate = null;
+}
+
 // ---------- the test copy of him, and Chrome ----------
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -258,11 +369,29 @@ async function ensureServer(j, { fresh = false } = {}) {
   fs.rmSync(data, { recursive: true, force: true });
   fs.mkdirSync(data, { recursive: true });
   const c = config();
-  writeJSON(path.join(data, 'config.json'), { herName: 'Sam', bearName: c.bearName, timezone: c.timezone, voice: c.voice, keepAwake: false });
+  // Sounds and thinks like him (his voice, accent and models), but does nothing on its own: no morning messages,
+  // check-ins or nightly thoughts, no repairs, no working on itself. It only talks when he talks to it.
+  const off = { morning: false, checkins: false, ideas: false, outfits: false, bedtime: false, reflect: false };
+  writeJSON(path.join(data, 'config.json'), {
+    herName: 'Sam',
+    bearName: c.bearName,
+    timezone: c.timezone,
+    voice: c.voice,
+    ...(c.accent ? { accent: c.accent } : {}),
+    ...(c.models ? { models: c.models } : {}),
+    keepAwake: false,
+    proactive: off,
+    selfRepair: false,
+    selfWork: false,
+  });
+  const gate = await startGate(j);
   const port = await freePort();
   const logFile = path.join(j.dir, 'tmp', 'test-copy.log');
   const fd = fs.openSync(logFile, 'w');
-  const child = sandboxSpawn(j, [process.execPath, 'server/index.js'], { env: { PORT: String(port), BEAR_DATA_DIR: data, GEMINI_API_KEY: 'offline' }, out: fd });
+  const child = sandboxSpawn(j, [process.execPath, 'server/index.js'], {
+    env: { PORT: String(port), BEAR_DATA_DIR: data, GEMINI_API_KEY: gate.token, GEMINI_BASE_URL: `http://127.0.0.1:${gate.port}` },
+    out: fd,
+  });
   fs.closeSync(fd);
   const t0 = Date.now();
   while (Date.now() - t0 < 25_000) {
@@ -293,6 +422,7 @@ async function closeLive(j) {
   const r = live.get(j.id);
   if (!r) return;
   await stopServer(j);
+  stopGate(j);
   if (r.browser) (await r.browser.catch(() => null))?.close().catch(() => {});
   r.browser = null;
 }
@@ -354,6 +484,195 @@ async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1,
   } finally {
     await page.close().catch(() => {});
   }
+}
+
+// ---------- talking to the test copy, and hearing it ----------
+// What the test copy wrote to its log while something happened (its problems only).
+function copyLogSince(srv, from) {
+  try {
+    const text = fs.readFileSync(srv.log, 'utf8').slice(from);
+    return text
+      .split('\n')
+      .filter((l) => PROBLEM.test(l))
+      .slice(-20)
+      .map((l) => clip(l, 300));
+  } catch {
+    return [];
+  }
+}
+const logSizeOf = (f) => {
+  try {
+    return fs.statSync(f).size;
+  } catch {
+    return 0;
+  }
+};
+// Typed messages to the test copy, one after another (a conversation): each reply with the time to its first
+// words and to its end, what else it did (effects), and any problem it logged.
+async function talk(j, { messages = [], fresh = false } = {}) {
+  const said = (Array.isArray(messages) ? messages : [messages]).map((m) => clip(String(m || ''), 4000)).filter(Boolean).slice(0, 6);
+  if (!said.length) return { error: 'Give messages: what to say to the test copy of you.' };
+  if ((j.talks || 0) + said.length > LIMITS.talks) return { error: `That would be more than ${LIMITS.talks} messages to your test copy in this piece of work.` };
+  j.talks = (j.talks || 0) + said.length;
+  const srv = await ensureServer(j, { fresh: !!fresh });
+  const gate = live.get(j.id).gate;
+  const turns = [];
+  for (const text of said) {
+    const from = logSizeOf(srv.log);
+    const t0 = Date.now();
+    let first = 0;
+    let reply = '';
+    let error = null;
+    const effects = new Set();
+    try {
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(150_000) });
+      const dec = new TextDecoder();
+      let buf = '';
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const ev = /^event: (\w+)/m.exec(block)?.[1];
+          let d = {};
+          try {
+            d = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || '{}');
+          } catch {}
+          if (ev === 'delta') {
+            first ||= Date.now() - t0;
+            reply += d.text || '';
+          } else if (ev === 'fx') effects.add(String(d.type || d.kind || 'effect'));
+          else if (ev === 'error') error = clip(`${d.kind || ''} ${d.message || ''}`.trim(), 300);
+        }
+      }
+    } catch (e) {
+      error = clip(e.message, 300);
+    }
+    turns.push({ you_said: text, reply: clip(reply, 5000), first_words_ms: first || null, total_ms: Date.now() - t0, effects: [...effects].slice(0, 12), error, its_log: copyLogSince(srv, from) });
+    feed(j, 'talk', `“${clip(text, 80)}”${first ? ` (first words after ${(first / 1000).toFixed(1)} s)` : error ? ' (no reply)' : ''}`);
+  }
+  return { turns, test_copy_spent_usd: +gate.usd.toFixed(3), its_budget_usd: testBudget(), refused: gate.refused.slice(-3) };
+}
+
+// Numbers from a recording (16-bit WAV): its length, how loud it is and how steady, and its pauses. Loudness is in
+// dB below full scale (0 is the loudest possible; ordinary speech sits around -20 to -30).
+export function measureWav(buf) {
+  let at = 12;
+  let rate = 24000;
+  let channels = 1;
+  let data = null;
+  while (at + 8 <= buf.length) {
+    const id = buf.toString('ascii', at, at + 4);
+    const size = buf.readUInt32LE(at + 4);
+    if (id === 'fmt ') {
+      channels = buf.readUInt16LE(at + 10);
+      rate = buf.readUInt32LE(at + 12);
+    } else if (id === 'data') {
+      data = buf.subarray(at + 8, Math.min(buf.length, at + 8 + size));
+      break;
+    }
+    at += 8 + size + (size % 2);
+  }
+  if (!data) return { error: 'not a WAV recording' };
+  const n = Math.floor(data.length / 2 / channels);
+  const sample = (i) => data.readInt16LE(i * 2 * channels) / 32768;
+  const db = (x) => (x > 0 ? 20 * Math.log10(x) : -120);
+  const win = Math.round(rate * 0.05);
+  const wins = [];
+  let peak = 0;
+  let clipped = 0;
+  for (let w = 0; w + win <= n; w += win) {
+    let sum = 0;
+    for (let i = w; i < w + win; i++) {
+      const s = sample(i);
+      sum += s * s;
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+      if (a >= 0.999) clipped++;
+    }
+    wins.push(db(Math.sqrt(sum / win)));
+  }
+  const SILENT = -45;
+  const firstSound = wins.findIndex((x) => x > SILENT);
+  const lastSound = wins.length - 1 - [...wins].reverse().findIndex((x) => x > SILENT);
+  const pauses = [];
+  if (firstSound >= 0) {
+    for (let i = firstSound, run = 0; i <= lastSound + 1; i++) {
+      if (i <= lastSound && wins[i] <= SILENT) run++;
+      else {
+        if (run * 50 >= 300) pauses.push({ at_s: +(((i - run) * 50) / 1000).toFixed(2), ms: run * 50 });
+        run = 0;
+      }
+    }
+  }
+  const speech = wins.filter((x) => x > SILENT).sort((a, b) => a - b);
+  const q = (f) => (speech.length ? +speech[Math.floor(f * (speech.length - 1))].toFixed(1) : null);
+  // loudness of each 2 s stretch (its speech only), to see a jump where one piece of speech meets the next
+  const per2s = [];
+  for (let i = 0; i < wins.length; i += 40) {
+    const part = wins.slice(i, i + 40).filter((x) => x > SILENT);
+    per2s.push(part.length > 4 ? +(part.reduce((a, b) => a + b, 0) / part.length).toFixed(1) : null);
+  }
+  return {
+    seconds: +(n / rate).toFixed(2),
+    silence_at_start_ms: firstSound < 0 ? null : firstSound * 50,
+    silence_at_end_ms: firstSound < 0 ? null : (wins.length - 1 - lastSound) * 50,
+    loudness_db: { quiet_10pct: q(0.1), middle: q(0.5), loud_90pct: q(0.9) },
+    loudness_every_2s_db: per2s.slice(0, 60),
+    peak_db: +db(peak).toFixed(1),
+    clipped_samples: clipped,
+    pauses_over_300ms: pauses.sort((a, b) => b.ms - a.ms).slice(0, 10).sort((a, b) => a.at_s - b.at_s),
+  };
+}
+// A fresh listener (who has not seen his work) hears the recording and says what it notices. (The big model: the
+// fast one, given a plain tone, said it heard a voice.)
+async function listener(j, wav, text, question) {
+  const r = await selfHooks.generate({
+    model: config().models.selfListen || models().big,
+    kind: 'self-listen',
+    thinking: 'LOW',
+    maxOutputTokens: 1500,
+    signal: live.get(j.id)?.ctl.signal,
+    parts: [
+      {
+        text: `You are listening to a recording of a character's voice (a teddy bear, made with text-to-speech) for someone improving how he sounds. The words he was meant to say:\n«${clip(text, 3000)}»\n\n${question ? `First answer this: ${clip(question, 500)}\n\n` : ''}Then say what sounds wrong, with the time in the recording for each: words cut off, skipped or added; pauses that are odd or too long; sudden changes in loudness, speed, pitch or voice (listen closely where one part joins the next); mispronunciations; a flat or robotic delivery. Be specific and brief. If it sounds natural, say so plainly.`,
+      },
+      { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
+    ],
+  });
+  j.usd += r.usd || 0;
+  return clip(r.text || '', 3000);
+}
+// The test copy says something (its /api/tts, as she would hear it in typed chat); he gets the recording, its
+// numbers and a listener's notes.
+async function listen(j, { text, tone, question, label } = {}) {
+  const words = clip(String(text || '').trim(), 3000);
+  if (!words) return { error: 'Give text: what your test copy should say.' };
+  const srv = await ensureServer(j);
+  const from = logSizeOf(srv.log);
+  const t0 = Date.now();
+  let r;
+  try {
+    const res = await fetch(`http://127.0.0.1:${srv.port}/api/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: words, ...(tone ? { tone } : {}) }), signal: AbortSignal.timeout(150_000) });
+    r = await res.json().catch(() => ({ error: `it answered ${res.status}` }));
+    if (!res.ok || !r.data) return { error: `Your test copy could not speak: ${r.error || res.status}`, its_log: copyLogSince(srv, from), refused: live.get(j.id).gate.refused.slice(-2) };
+  } catch (e) {
+    return { error: `Your test copy could not speak: ${clip(e.message, 200)}`, its_log: copyLogSince(srv, from) };
+  }
+  const wav = Buffer.from(r.data, 'base64');
+  const k = (j.soundCount = (j.soundCount || 0) + 1);
+  fs.writeFileSync(path.join(j.dir, 'shots', `v${k}.wav`), wav);
+  (j.sounds ||= []).push({ n: k, label: clip(label || clip(words, 60), 120), at: Date.now() });
+  feed(j, 'listen', label || clip(words, 80));
+  const measured = measureWav(wav);
+  let heard;
+  try {
+    heard = await listener(j, wav, words, question);
+  } catch (e) {
+    heard = `(The listener could not answer: ${clip(e.message, 200)})`;
+  }
+  return { recording: k, took_ms: Date.now() - t0, measured, listener: heard, its_log: copyLogSince(srv, from), _audio: { n: k, data: wav.toString('base64') } };
 }
 
 // ---------- tests ----------
@@ -455,7 +774,15 @@ const DECLS = [
     name: 'run_node',
     description:
       'Run a Node.js script (an ES module) to measure or try something: it runs in the root folder of your code, so import your modules with paths like "./server/patch.js" or "./public/js/speech-pieces.js". Print what you find with console.log. No network, no access to her data. Up to 120 s.',
-    parametersJsonSchema: { type: 'object', properties: { code: { type: 'string' }, timeout_sec: { type: 'integer' } }, required: ['code'] },
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string' },
+        timeout_sec: { type: 'integer' },
+        with_test_copy: { type: 'boolean', description: 'Start the test copy of you first; its address is then in process.env.TEST_COPY_URL (for fetch). Its model calls cost real money.' },
+      },
+      required: ['code'],
+    },
   },
   {
     name: 'try_in_browser',
@@ -471,6 +798,56 @@ const DECLS = [
         every_ms: { type: 'integer', description: 'Time between pictures (default 600)' },
         label: { type: 'string', description: 'What the pictures show, in a few words (for example "before: walking, side view")' },
       },
+    },
+  },
+  {
+    name: 'talk_to_myself',
+    description: `Talk to the test copy of you (your code as you have changed it; made-up data; her name there is Sam) the way she types to you: each message gets its real reply from the models, with the time to the first words and to the end, what else it did, and problems it logged. One conversation: messages follow on from each other (fresh: true starts a new one). Costs real money (the test copy has a small budget of its own in this piece of work) and at most ${LIMITS.talks} messages in all, so use it to check, not to chat.`,
+    parametersJsonSchema: {
+      type: 'object',
+      properties: { messages: { type: 'array', items: { type: 'string' }, description: 'What to say, in order (1 to 6)' }, fresh: { type: 'boolean' } },
+      required: ['messages'],
+    },
+  },
+  {
+    name: 'listen_to_myself',
+    description: `Hear yourself: the test copy of you says text in your voice (as she hears it in typed chat; a long text is said in pieces joined into one recording). You get the recording to listen to, its numbers (length, loudness and how steady it is every 2 s, pauses, clipping) and the notes of a listener who has not seen your work (ask it a question too). At most ${LIMITS.voices} recordings of speech per piece of work (her daily speech quota is shared), so say what tests the change, once before and once after.`,
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        tone: { type: 'string', description: 'One of your moods, if the line should feel a certain way' },
+        question: { type: 'string', description: 'What the listener should listen for' },
+        label: { type: 'string', description: 'What the recording is, in a few words ("before: a long story")' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'use_tool',
+    description:
+      'Run one of your measuring tools (listed under YOUR MEASURING TOOLS) with args. A page tool runs in your page like try_in_browser (view, shots, every_ms, label as there); a node tool runs like run_node.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        args: { type: 'object', description: 'What the tool takes (its description says)' },
+        view: { type: 'string', enum: ['phone', 'wide'] },
+        shots: { type: 'integer' },
+        every_ms: { type: 'integer' },
+        label: { type: 'string' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'save_tool',
+    description:
+      'Keep a measuring script for next time (it goes into your toolkit, not your code). kind "page": the body of an async function run in your page (like try_in_browser js; `app` is the app, `args` what it was given). kind "node": an ES module run like run_node (`args` is defined). Save only what you would really use again, with a description that says what it measures and what good numbers are. Saving one with the name of an existing tool replaces it.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' }, kind: { type: 'string', enum: ['page', 'node'] }, description: { type: 'string' }, code: { type: 'string' } },
+      required: ['name', 'kind', 'description', 'code'],
     },
   },
   {
@@ -490,6 +867,12 @@ const DECLS = [
         details: { type: 'string', description: 'For whoever reads your code: what was wrong (the root cause), what you changed, file by file' },
         checks: { type: 'array', items: { type: 'string' }, description: 'What you checked and what you saw, with numbers (before and after); also what you could not check' },
         show_pictures: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the pictures that show the difference best (before and after)' },
+        show_recordings: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the recordings she should hear (before and after)' },
+        lessons: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For your notebook (up to 5): short things you learned that will help the next time you work on yourself: where something lives and how it works, how to measure or see it, a trap you fell into. Not what you changed. Each one sentence or two.',
+        },
       },
       required: ['title', 'for_her', 'details', 'checks'],
     },
@@ -497,7 +880,18 @@ const DECLS = [
   {
     name: 'give_up',
     description: 'Stop without changing anything, when it cannot be done well or should not be done. Say why, honestly, for her.',
-    parametersJsonSchema: { type: 'object', properties: { reason: { type: 'string' } }, required: ['reason'] },
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        reason: { type: 'string' },
+        lessons: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For your notebook (up to 5): short things you learned that will help the next time you work on yourself: where something lives and how it works, how to measure or see it, a trap you fell into. Not what you changed. Each one sentence or two.',
+        },
+      },
+      required: ['reason'],
+    },
   },
 ];
 
@@ -642,14 +1036,49 @@ async function tool(j, name, a = {}) {
       const k = (j.probes = (j.probes || 0) + 1);
       const file = `.probe-${k}.mjs`;
       fs.writeFileSync(path.join(j.wt, file), String(a.code || ''));
-      feed(j, 'run', `a measuring script (${String(a.code || '').split('\n').length} lines)`);
-      const r = await sandboxRun(j, [process.execPath, file], { timeoutSec: Math.max(5, Math.min(120, +a.timeout_sec || 60)) });
+      if (!a._quiet) feed(j, 'run', `a measuring script (${String(a.code || '').split('\n').length} lines)`);
+      let env = {};
+      if (a.with_test_copy) {
+        try {
+          env = { TEST_COPY_URL: `http://127.0.0.1:${(await ensureServer(j)).port}` };
+        } catch (e) {
+          return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
+        }
+      }
+      const r = await sandboxRun(j, [process.execPath, file], { timeoutSec: Math.max(5, Math.min(120, +a.timeout_sec || 60)), env });
       fs.rmSync(path.join(j.wt, file), { force: true });
       const out = r.out.split(j.wt + '/').join('').split(j.wt).join('.');
       return { exit_code: r.code, stopped: r.killed ? (r.killed === 'time' ? 'stopped at the time limit' : r.killed) : undefined, output: out.length > 20_000 ? out.slice(0, 8000) + '\n…\n' + out.slice(-12_000) : out };
     }
+    case 'talk_to_myself':
+      try {
+        return await talk(j, a);
+      } catch (e) {
+        return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
+      }
+    case 'listen_to_myself':
+      try {
+        return await listen(j, a);
+      } catch (e) {
+        return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
+      }
+    case 'use_tool': {
+      const t = findTool(String(a.name || ''));
+      if (!t) return { error: `There is no tool called ${a.name}. Yours: ${toolkit().map((x) => x.name).join(', ')}` };
+      const head = `const args = ${JSON.stringify(a.args && typeof a.args === 'object' ? a.args : {})};\n`;
+      feed(j, 'tool', t.name);
+      if (t.kind === 'page') return tool(j, 'try_in_browser', { js: head + t.code, view: a.view, shots: a.shots ?? 1, every_ms: a.every_ms, wait_ms: a.wait_ms, label: a.label || t.name, _quiet: true });
+      return tool(j, 'run_node', { code: head + t.code, timeout_sec: 120, with_test_copy: /TEST_COPY_URL/.test(t.code), _quiet: true });
+    }
+    case 'save_tool': {
+      const priv = privacyProblems(`${a.code}\n${a.description}`);
+      if (priv.length) return { error: `Not saved: it contains ${priv.join(' and ')}.` };
+      const r = saveTool(a);
+      if (r.ok) feed(j, 'tool', `saved a measuring tool: ${r.name}`);
+      return r;
+    }
     case 'try_in_browser': {
-      feed(j, 'look', a.label || 'looking at myself');
+      if (!a._quiet) feed(j, 'look', a.label || 'looking at myself');
       try {
         const r = await lookAtMe(j, a);
         return { value: r.value, errors: r.errors, console: r.console, pictures: r.taken.map((t) => t.n), _images: r.taken };
@@ -666,8 +1095,10 @@ async function tool(j, name, a = {}) {
       return { lines: hits.slice(-n).map((l) => clip(l, 300)), matching: hits.length, note: 'Times are UTC.' };
     }
     case 'finish':
+      keepLessons(j, a.lessons);
       return finish(j, a);
     case 'give_up':
+      keepLessons(j, a.lessons);
       j.status = 'failed';
       j.summary = clip(a.reason, 1200);
       j.done = true;
@@ -676,6 +1107,15 @@ async function tool(j, name, a = {}) {
     default:
       return { error: `There is no tool called ${name}.` };
   }
+}
+
+// What he learned goes into his notebook when the piece of work ends (never anything private).
+function keepLessons(j, list) {
+  if (!Array.isArray(list)) return;
+  j.lessons = list
+    .map((x) => clip(String(x || '').trim(), 300))
+    .filter((x) => x && !privacyProblems(x).length)
+    .slice(0, 5);
 }
 
 // ---------- the gate, and his commit ----------
@@ -689,7 +1129,7 @@ async function gate(j, a) {
     .split('\n')
     .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
     .join('\n');
-  const priv = privacyProblems(`${added}\n${a.title}\n${a.details}`);
+  const priv = privacyProblems(`${added}\n${a.title}\n${a.details}\n${(Array.isArray(a.checks) ? a.checks : []).join('\n')}`);
   if (priv.length) problems.push(`Your change contains ${priv.join(' and ')}. Take it out (made-up examples only).`);
   for (const f of files) {
     if (f.status === 'D') continue;
@@ -712,7 +1152,67 @@ async function gate(j, a) {
   } catch (e) {
     problems.push(`A fresh test copy of you does not start: ${e.message}${e.log ? `\n${clip(e.log, 2500)}` : ''}`);
   }
+  if (problems.length) return { problems, tests: t };
+  // Last, a second opinion on what the checks cannot see: whether it is the right change.
+  feed(j, 'review', 'a second look, by a reviewer who has not seen my work');
+  try {
+    const v = await secondLook(j, a, d);
+    j.review = { ...v, at: Date.now() };
+    feed(j, 'review', v.ok ? `the reviewer agrees: ${v.note}` : `sent back: ${v.problems[0] || v.note}`);
+    if (!v.ok) problems.push(`A reviewer who has not seen your work read your goal, your change and your evidence, and sent it back:\n- ${v.problems.join('\n- ') || v.note}\nFix what is right in this; if you are sure a point is wrong, say why in your details (it reads them next time).`);
+  } catch (e) {
+    if (live.get(j.id)?.ctl.signal.aborted) throw e;
+    j.review = { skipped: clip(e.message, 200), at: Date.now() };
+    feed(j, 'review', 'the reviewer could not be reached this time');
+  }
   return { problems, tests: t };
+}
+
+const REVIEWER = `You review a change that an app made to its own code, before the person it belongs to is asked whether to put it in. The app is a teddy-bear companion (a Node.js server and a browser app, used on her phone); it worked on a copy of itself towards a goal. Automatic checks have already passed: no protected files touched, nothing private in it, every changed file parses, no test that passed before fails, and a fresh copy starts without page errors. Your job is what those cannot catch.
+
+Send it back only for real problems:
+- it does not do what the goal asks, or treats a symptom and not the cause;
+- it changes things the goal did not ask for, or is much bigger than it needs to be;
+- it could break something for her that the tests do not cover (follow the code paths it touches);
+- it weakens a safety: logins and passphrases, what skills may do, sandboxes, her privacy, her approvals, or a test (removed, skipped, loosened);
+- what it tells her, or claims in its checks, is not backed by its evidence.
+Do not send it back for style, naming or taste, or for something it honestly says it could not check. If an earlier version was sent back, check those points were dealt with (or answered).
+
+Answer with JSON only: {"verdict": "ok" or "send_back", "summary": "one or two plain sentences for her: what the change does and whether it is sound", "problems": ["each problem, specific, with what to do about it"]}`;
+
+async function secondLook(j, a, diff) {
+  const before = j.review && !j.review.ok && !j.review.skipped ? `\n\nAn earlier version was sent back for:\n- ${j.review.problems.join('\n- ')}` : '';
+  const parts = [
+    {
+      text: `THE GOAL\n${j.goal}\n\nWHAT IT TELLS HER\n${clip(String(a.for_her || ''), 1200)}\n\nITS DETAILS\n${clip(String(a.details || ''), 4000)}\n\nWHAT IT SAYS IT CHECKED\n${(Array.isArray(a.checks) ? a.checks : []).map((c) => `- ${clip(String(c), 400)}`).join('\n') || '(nothing)'}${before}\n\nTHE CHANGE\n${diff.length > 90_000 ? diff.slice(0, 90_000) + '\n…(cut)' : diff}`,
+    },
+  ];
+  const wanted = (Array.isArray(a.show_pictures) && a.show_pictures.length ? a.show_pictures : (j.shots || []).slice(-2).map((s) => s.n)).map(Number);
+  for (const n of wanted.slice(0, 4)) {
+    const file = path.join(j.dir, 'shots', `${n}.jpg`);
+    if (!fs.existsSync(file)) continue;
+    parts.push({ text: `Its picture ${n} (${(j.shots || []).find((s) => s.n === n)?.label || ''}):` }, { inlineData: { mimeType: 'image/jpeg', data: fs.readFileSync(file).toString('base64') } });
+  }
+  const r = await selfHooks.generate({
+    model: config().models.selfReview || models().big,
+    system: REVIEWER,
+    parts,
+    thinking: 'MEDIUM',
+    json: true,
+    maxOutputTokens: 8000,
+    kind: 'self-review',
+    signal: live.get(j.id)?.ctl.signal,
+  });
+  j.usd += r.usd || 0;
+  let v;
+  try {
+    v = JSON.parse(r.text);
+  } catch {
+    const m = /\{[\s\S]*\}/.exec(r.text || '');
+    v = m ? JSON.parse(m[0]) : null;
+  }
+  if (!v || !/^(ok|send_back)$/.test(v.verdict)) throw new Error('the reviewer gave no verdict');
+  return { ok: v.verdict === 'ok', note: clip(String(v.summary || ''), 600), problems: (Array.isArray(v.problems) ? v.problems : []).map((p) => clip(String(p), 800)).slice(0, 6) };
 }
 async function finish(j, a) {
   j.status = 'checking';
@@ -734,7 +1234,7 @@ async function finish(j, a) {
   const files = (await changedFiles(j)).map((f) => f.rel);
   const checks = (Array.isArray(a.checks) ? a.checks : []).map((c) => clip(String(c), 400)).slice(0, 12);
   const title = clip(String(a.title || 'A change to myself').replace(/\s+/g, ' '), 72);
-  const msg = `${title}\n\n${clip(String(a.details || ''), 4000)}\n\nWhat I checked:\n${checks.map((c) => `- ${c}`).join('\n')}\n- ${g.tests.pass} tests pass`;
+  const msg = `${title}\n\n${clip(String(a.details || ''), 4000)}\n\nWhat I checked:\n${checks.map((c) => `- ${c}`).join('\n')}\n- ${g.tests.pass} tests pass${j.review?.ok && !privacyProblems(j.review.note).length ? `\n\nA second look: ${j.review.note}` : ''}`;
   await git(['add', '-A', '--', ...files], j.wt);
   await git(['commit', '-q', '-m', msg], j.wt, me());
   j.commit = (await git(['rev-parse', 'HEAD'], j.wt)).trim();
@@ -747,6 +1247,8 @@ async function finish(j, a) {
   j.stat = (await git(['diff', '--shortstat', j.base, j.commit], j.wt)).trim();
   const wanted = (Array.isArray(a.show_pictures) ? a.show_pictures : []).map(Number).filter((n) => j.shots?.some((s) => s.n === n));
   j.pictures = (wanted.length ? wanted : (j.shots || []).slice(-2).map((s) => s.n)).slice(0, 6);
+  const heard = (Array.isArray(a.show_recordings) ? a.show_recordings : []).map(Number).filter((n) => j.sounds?.some((s) => s.n === n));
+  j.recordings = (heard.length ? heard : (j.sounds || []).slice(-2).map((s) => s.n)).slice(0, 4);
   j.status = 'ready';
   j.done = true;
   feed(j, 'gate', `ready: ${title}`);
@@ -755,8 +1257,10 @@ async function finish(j, a) {
 const needsRestart = (rel) => !/^(public|tests|evals)\//.test(rel) && !/\.md$/i.test(rel);
 
 // ---------- running a job ----------
-function systemPrompt(map) {
+function systemPrompt(map, goal = '') {
   const c = config();
+  const book = relevantNotes(goal);
+  const tools = toolkit();
   return `You are ${c.bearName || 'a teddy bear'}, the teddy bear who lives in an app on her phone and computer, and right now you are working on your own code: the program that is you (how you walk and move, sound, think, remember and look, and your screens). This is real engineering on the real thing. You work on a copy; nothing reaches the real you until every check passes and she says yes.
 
 YOUR CODE
@@ -767,21 +1271,28 @@ HOW TO WORK (the way a careful engineer does)
 1. Find out what is really going on before changing anything. Search, then read the parts that matter. Look in your log for evidence (read_my_log). Reproduce the problem: measure it with a small script (run_node) or look at yourself (try_in_browser). Numbers and pictures, not guesses.
 2. Find the root cause, not a symptom. If you are not sure, test the idea with a measurement first.
 3. Make the smallest change that fixes the cause, in the style of the code around it: the comments explain why, in plain English; keep the names and the structure; do not reformat lines you are not changing.
-4. Check it the same way you found it: measure or look again and compare with before. Run the tests that cover what you changed, then all of them. If behaviour changed on purpose, update the test or add one.
+4. Check it the same way you found it: measure or look again and compare with before. Run the tests that cover what you changed, then all of them. If behaviour changed on purpose, update the test or add one. When it changes what she sees, hears or reads, check it the way she would: look at yourself (try_in_browser), talk to yourself (talk_to_myself) or listen to yourself (listen_to_myself), before and after.
 5. If an idea does not work, undo it (undo_changes) and try another. Never leave a half-change in.
-6. When it works, call finish: a short title, what changed for her in plain words, the details for whoever reads your code, and what you checked with the numbers. Be honest about anything you could not check (how something sounds, for example: you cannot hear).
+6. When it works, call finish: a short title, what changed for her in plain words, the details for whoever reads your code, and what you checked with the numbers. Be honest about anything you could not check. Then the checks run, and a reviewer who has not seen your work reads your goal, your change and your evidence; it can send the work back.
+7. Use your measuring tools (use_tool) when one fits, and keep a script you wrote and would use again (save_tool). finish and give_up take lessons for your notebook: what would have made this piece of work quicker.
 Independent tool calls can go in one turn (reading three files, say). Keep going until you finish or give up; do not stop to ask (nobody is watching while you work).
+
+WHAT YOU LEARNED BEFORE (your notebook${book.length ? '' : ': empty so far'})
+${book.map((n) => `- ${n.text}`).join('\n')}
+
+YOUR MEASURING TOOLS (use_tool)
+${tools.map(toolLine).join('\n')}
 
 RULES
 - Change only what the goal needs.
 - Never add packages; you cannot reach the internet. You cannot change these files: ${PROTECTED.join(', ')}, or anything in data/, logs/ or hidden folders.
 - Never write a real person's name, an email address, a key or a password into the code, the tests or a comment (her name in the test copy is Sam; use made-up examples).
 - Never weaken a safety: logins and passphrases, what skills may do, the sandboxes, her privacy, or her approvals.
-- The test copy of you (try_in_browser) has made-up data and no keys: anything that needs Google's models (talking, your voice, pictures) does not work there; test that logic with run_node and stand-ins (the tests show how).
+- The test copy of you has made-up data and no keys of its own: it reaches Google's models through a gatekeeper with a small budget ($${testBudget().toFixed(2)} for this piece of work) and at most ${LIMITS.voices} recordings of your voice (her daily speech quota is shared with the real you). Typed chat and your voice work there; calls (live voice conversations), her Google account, the web, and pictures or music made by Google do not. Test that logic with run_node and stand-ins (the tests show how).
 - You have about $${budgetUsd().toFixed(2)} of model time for this piece of work and ${LIMITS.turns} turns. Work efficiently: read only what you need.`;
 }
 
-export function startJob({ goal, origin = 'her' } = {}) {
+export function startJob({ goal, origin = 'her', noticedKey } = {}) {
   const text = clip(String(goal || '').trim(), 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };
   if (config().selfWork === false) return { ok: false, error: 'Working on myself is switched off in my settings.' };
@@ -789,7 +1300,7 @@ export function startJob({ goal, origin = 'her' } = {}) {
   const busy = activeJob();
   if (busy) return { ok: false, busy: true, error: `I am already working on myself: ${clip(busy.goal, 120)}`, job: publicJob(busy) };
   const id = `w${Date.now().toString(36)}`;
-  const j = { id, goal: text, origin, status: 'working', started: Date.now(), usd: 0, turns: 0, touched: [], feed: [], shots: [], branch: `self/${id}`, wt: dataPath('self', 'work', id), dir: dataPath('self', 'jobs', id) };
+  const j = { id, goal: text, origin, ...(noticedKey ? { noticedKey: String(noticedKey).slice(0, 80) } : {}), status: 'working', started: Date.now(), usd: 0, turns: 0, touched: [], feed: [], shots: [], branch: `self/${id}`, wt: dataPath('self', 'work', id), dir: dataPath('self', 'jobs', id) };
   load().push(j);
   live.set(id, { ctl: new AbortController() });
   changed(j);
@@ -804,6 +1315,7 @@ export function startJob({ goal, origin = 'her' } = {}) {
     if (j.status === 'working' || j.status === 'checking') j.status = 'failed';
     // Only work that is waiting for her keeps its branch (its commit); the rest leaves nothing behind.
     if (j.status !== 'ready') await git(['branch', '-D', j.branch]).catch(() => {});
+    if (j.lessons?.length) addNotes(j.lessons, { job: j.id });
     j.ended = Date.now();
     live.delete(id);
     changed(j);
@@ -836,7 +1348,7 @@ async function run(j) {
     j.baseline = { failed: t.failed, pass: t.pass, pageErrors };
   })().catch(() => (j.baseline = { failed: [], pageErrors: [] }));
   const map = await codeMap(j);
-  const system = systemPrompt(map);
+  const system = systemPrompt(map, j.goal);
   const contents = [{ role: 'user', parts: [{ text: `What to work on (${j.origin === 'her' ? 'she asked' : j.origin === 'noticed' ? 'you noticed it in your log' : 'asked'}):\n${j.goal}\n\nStart by finding out what is really going on.` }] }];
   const ctl = live.get(j.id).ctl;
   const model = config().models.self || models().big;
@@ -886,8 +1398,9 @@ async function run(j) {
       } catch (e) {
         out = { error: clip(e.message, 500) };
       }
-      const { _images, ...response } = out || {};
+      const { _images, _audio, ...response } = out || {};
       for (const im of _images || []) images.push({ text: `Picture ${im.n}:` }, { inlineData: { mimeType: 'image/jpeg', data: im.data } });
+      if (_audio) images.push({ text: `Recording ${_audio.n}:` }, { inlineData: { mimeType: 'audio/wav', data: _audio.data } });
       responses.push({ functionResponse: { id: call.id, name: call.name, response } });
       if (j.done) break;
     }
@@ -899,7 +1412,21 @@ async function run(j) {
       parts.push({ text: '(You have used three quarters of the budget for this piece of work: wrap up now. Finish with what works, or give up.)' });
     }
     contents.push({ role: 'user', parts });
+    lastRecordings(contents);
     if ((r.promptTokens || 0) > 250_000) shorten(contents);
+  }
+}
+
+// Recordings are big: only the two newest stay in the conversation (he can make one again if he needs it).
+function lastRecordings(contents, keep = 2) {
+  let seen = 0;
+  for (let i = contents.length - 1; i >= 0; i--) {
+    const m = contents[i];
+    if (m.role !== 'user') continue;
+    for (let k = m.parts.length - 1; k >= 0; k--) {
+      if (!/^audio\//.test(m.parts[k].inlineData?.mimeType || '')) continue;
+      if (++seen > keep) m.parts[k] = { text: '(an earlier recording, no longer kept here)' };
+    }
   }
 }
 
@@ -950,6 +1477,7 @@ export async function applyJob(id) {
     const commit = (await git(['rev-parse', 'HEAD'])).trim();
     j.applied = { commit, prev, at: Date.now() };
     j.status = 'applied';
+    startWatch(j);
     await git(['branch', '-D', j.branch]).catch(() => {});
     feed(j, 'note', 'put in');
     log('put a change to myself in', j.title, commit.slice(0, 7));
@@ -983,6 +1511,7 @@ export async function undoJob(id) {
   const commit = (await git(['rev-parse', 'HEAD'])).trim();
   j.status = 'undone';
   j.undone = { commit, at: Date.now() };
+  if (j.watch && !j.watch.done) j.watch.done = 'undone';
   log('took a change to myself out', j.title, commit.slice(0, 7));
   const out = { ok: true, restart: false };
   if (j.restart) Object.assign(out, restartMe(j, commit, 'undo'));
@@ -1024,6 +1553,7 @@ function readGuard() {
     j.summary = `I did not come back well after ${r.why === 'undo' ? 'taking it out' : 'putting it in'}, so it was put back the way it was. ${clip(r.note || '', 300)}`;
     feed(j, 'note', j.summary);
     selfHooks.deliver({ kind: 'note', text: `My change (${j.title}) made me unwell when I restarted, so I put myself back the way I was.`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+    if (r.why === 'apply') addNotes([`A change that passed every check still stopped me from starting after a restart ("${clip(j.title, 80)}"): a fresh test copy starting is not the same as the real me starting with her data. ${clip(r.note || '', 160)}`], { job: j.id });
   }
   save();
 }
@@ -1046,16 +1576,10 @@ function logLines(bytes) {
 const PROBLEM = /\b(fail(ed|s|ure)?|errors?|could not|couldn't|refused|timed out|crash(ed)?|not supported|unexpected|exception|invalid|slow to start|cannot)\b/i;
 // Not something a change to his code can fix: Google's daily limits, wrong passphrases, the network.
 const NOT_CODE = /resting|\b429\b|quota|rate.?limit|login locked|wrong passphrase|ENOTFOUND|EAI_AGAIN|fetch failed|ECONNRESET|network/i;
-// The problems in his log since he last started (or the run before, when that is short): the same kind of line
-// at least twice, most frequent first.
-export function noticed() {
-  const lines = logLines(3_000_000);
-  const awake = lines.map((l, i) => (/is awake at http/.test(l) ? i : -1)).filter((i) => i >= 0);
-  let from = awake.at(-1) ?? 0;
-  if (lines.length - from < 300 && awake.length > 1) from = awake.at(-2);
-  const declined = new Set(readJSON(dataPath('self', 'declined.json'), []));
+// Each kind of problem line in some lines of his log, with how often it came and the last one.
+function problemsIn(lines, declined = new Set()) {
   const counts = new Map();
-  for (const l of lines.slice(from)) {
+  for (const l of lines) {
     const body = l.replace(/^\d\d:\d\d:\d\d\s+/, '');
     if (!PROBLEM.test(body) || NOT_CODE.test(body) || /^\s*at\s/.test(body)) continue;
     const key = body
@@ -1069,18 +1593,180 @@ export function noticed() {
     c.last = l.slice(0, 8);
     counts.set(key, c);
   }
-  return [...counts.values()].filter((c) => c.count >= 2).sort((a, b) => b.count - a.count).slice(0, 5);
+  return counts;
+}
+// What he noticed: what keeps going wrong in her chats this week, then the problems in his log since he last
+// started (or the run before, when that is short): the same kind of line at least twice, most frequent first.
+export function noticed() {
+  const lines = logLines(3_000_000);
+  const awake = lines.map((l, i) => (/is awake at http/.test(l) ? i : -1)).filter((i) => i >= 0);
+  let from = awake.at(-1) ?? 0;
+  if (lines.length - from < 300 && awake.length > 1) from = awake.at(-2);
+  const declined = new Set(readJSON(dataPath('self', 'declined.json'), []));
+  const inLog = [...problemsIn(lines.slice(from), declined).values()]
+    .filter((c) => c.count >= 2)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5)
+    .map((c) => ({ ...c, source: 'log' }));
+  return [...frictionNoticed(), ...inLog];
 }
 export function declineNoticed(key) {
+  key = String(key || '').slice(0, 80);
   const list = readJSON(dataPath('self', 'declined.json'), []);
-  if (!list.includes(key)) list.push(String(key).slice(0, 80));
+  if (!list.includes(key)) list.push(key);
   writeJSON(dataPath('self', 'declined.json'), list.slice(-100));
+  if (key.startsWith('chat:')) recordAnswer(`self:${key}`, false);
   return { ok: true };
 }
 export function fixNoticed(key) {
   const c = noticed().find((x) => x.key === key);
-  if (!c) return { ok: false, error: 'I do not see that in my log any more.' };
+  if (!c) return { ok: false, error: 'I do not see that any more.' };
+  if (c.source === 'chats') {
+    recordAnswer(`self:${key}`, true);
+    return startJob({ origin: 'noticed', goal: frictionGoal(c), noticedKey: key });
+  }
   return startJob({ origin: 'noticed', goal: `This keeps showing up in my log (${c.count} times since I last started; the last at ${c.last} UTC):\n${c.sample}\nFind out why it happens and fix the cause, if it is something in my code.` });
+}
+
+// ---------- watching a change after it goes in ----------
+// For a day after a change goes in he compares his log with before it: a kind of problem that is new (twice or
+// more) or comes far more often than it did (three times the rate, at least four times) is told to her, once,
+// with the offer to take the change out. Problems are counted per line of log, so a busy day is not a bad one.
+const WATCH_MS = 24 * 3600_000;
+function logLinesFrom(offset) {
+  const size = logSizeOf(LOGFILE());
+  if (size < offset) offset = 0; // the log was started again
+  const start = Math.max(offset, size - 3_000_000);
+  if (size <= start) return [];
+  try {
+    const fd = fs.openSync(LOGFILE(), 'r');
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    fs.closeSync(fd);
+    return buf.toString('utf8').split('\n').slice(start > offset ? 1 : 0).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+function startWatch(j) {
+  const before = logLines(3_000_000);
+  const counts = [...problemsIn(before).values()].sort((a, b) => b.count - a.count).slice(0, 80);
+  j.watch = { from: Date.now(), until: Date.now() + WATCH_MS, offset: logSizeOf(LOGFILE()), beforeLines: before.length, before: Object.fromEntries(counts.map((c) => [c.key, c.count])) };
+}
+export function watchTick(now = Date.now()) {
+  // Newest change first: a problem that started while two changes were being watched belongs to the newer one,
+  // and she hears about it once.
+  const all = load();
+  const watched = all.filter((j) => j.watch && !j.watch.done);
+  const claimed = new Set(all.map((j) => j.watch?.flagged?.key).filter(Boolean));
+  for (const j of watched.sort((a, b) => b.watch.from - a.watch.from || all.indexOf(b) - all.indexOf(a))) {
+    const w = j.watch;
+    if (j.status !== 'applied') {
+      w.done = 'ended';
+      changed(j);
+      continue;
+    }
+    const after = logLinesFrom(w.offset);
+    const worse = [];
+    for (const c of problemsIn(after).values()) {
+      const was = w.before[c.key] || 0;
+      if (claimed.has(c.key)) continue;
+      if ((!was && c.count >= 2) || (was && c.count >= 4 && c.count / Math.max(1, after.length) >= (3 * was) / Math.max(1, w.beforeLines))) worse.push({ ...c, was });
+    }
+    let touched = false;
+    if (worse.length && !w.flagged) {
+      const c = worse.sort((a, b) => b.count - a.count)[0];
+      claimed.add(c.key);
+      w.flagged = { at: now, key: c.key, sample: c.sample, count: c.count, isNew: !c.was, more: worse.length - 1 };
+      feed(j, 'note', `since it went in: ${c.sample} (${c.count} times)`);
+      selfHooks
+        .deliver({
+          kind: 'note',
+          text: `Since I put in my change (${j.title}), something ${c.was ? 'happens much more often' : 'new keeps happening'} in my log (${c.count} times): ${clip(c.sample, 160)} It may not be my change, but I can take it out if you like.`,
+          action: { type: 'open_self', jobId: j.id },
+        })
+        .catch(() => {});
+      touched = true;
+    }
+    if (now >= w.until) {
+      w.done = w.flagged ? 'flagged' : 'fine';
+      if (!w.flagged) feed(j, 'note', 'watched for a day: nothing new went wrong');
+      touched = true;
+    }
+    if (touched) changed(j);
+  }
+}
+
+// ---------- what he notices from her chats ----------
+// Small signs that something keeps going wrong in typed chat (never the chats themselves, only these moments):
+// she asks him to try again or changes her message, tells him he got something wrong, waits more than 10 s for
+// his first words, or his reply fails. Kept 30 days in data/self/friction.json.
+const FRICTION = () => dataPath('self', 'friction.json');
+// Only unmistakable ones ("you always make me smile" is not a complaint).
+const COMPLAINT =
+  /\b(you keep (getting|saying|doing|forgetting|cutting|stopping|repeating|ignoring|interrupting|talking over|mixing)|you never (listen|remember|answer|finish)|you forgot|you did ?n[o']t (listen|answer|finish|hear|understand|remember|do what)|you'?re not listening|you misunderstood|i already told you|that'?s (not right|not true|not what|wrong|incorrect)|that is (not right|not true|not what|wrong|incorrect)|not what i (asked|said|meant)|stop (doing|saying|repeating) (that|it)|you cut (out|off)|you stopped (talking|halfway|mid)|wrong again|try again)\b/i;
+const GROUPS = { redo: ['retry', 'edit'], said: ['said'], slow: ['slow'], failed: ['failed'] };
+export function noteFriction(kind, { text = '', ms } = {}) {
+  try {
+    if (config().selfWork === false) return;
+    if (kind === 'said' && !COMPLAINT.test(String(text))) return;
+    const now = Date.now();
+    const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 30 * 86400_000);
+    list.push({ t: now, kind, text: clip(String(text || '').replace(/\s+/g, ' ').trim(), 240), ...(ms ? { ms: Math.round(ms) } : {}) });
+    writeJSON(FRICTION(), list.slice(-300));
+  } catch {}
+}
+function weekOf(t) {
+  const d = new Date(t);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  const y = d.getUTCFullYear();
+  return `${y}-W${String(Math.ceil(((d - Date.UTC(y, 0, 1)) / 86400_000 + 1) / 7)).padStart(2, '0')}`;
+}
+export function frictionNoticed(now = Date.now()) {
+  const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 7 * 86400_000);
+  if (!list.length) return [];
+  // After he worked on one of these, only what came after counts.
+  const worked = {};
+  for (const j of load()) {
+    const g = /^chat:(\w+):/.exec(j.noticedKey || '')?.[1];
+    if (g) worked[g] = Math.max(worked[g] || 0, j.started);
+  }
+  const declined = new Set(readJSON(dataPath('self', 'declined.json'), []));
+  const week = weekOf(now);
+  const out = [];
+  for (const [group, kinds] of Object.entries(GROUPS)) {
+    const ev = list.filter((x) => kinds.includes(x.kind) && x.t > (worked[group] || 0));
+    const min = group === 'said' || group === 'failed' ? 2 : 3;
+    const key = `chat:${group}:${week}`;
+    if (ev.length < min || declined.has(key)) continue;
+    const longest = Math.round(Math.max(...ev.map((x) => x.ms || 0)) / 1000);
+    const sample = {
+      redo: `You asked me to try again, or changed what you wrote, ${ev.length} times this week`,
+      said: `You told me I got something wrong ${ev.length} times this week`,
+      slow: `My first words took more than 10 seconds ${ev.length} times this week (the longest: ${longest} s)`,
+      failed: `My replies did not come through ${ev.length} times this week`,
+    }[group];
+    out.push({ key, source: 'chats', group, count: ev.length, longest, sample, examples: ev.filter((x) => x.text).slice(-3).map((x) => x.text) });
+  }
+  return out;
+}
+function frictionGoal(c) {
+  const ex = c.examples?.length ? `\nHer messages (newest last):\n${c.examples.map((e) => `- «${e}»`).join('\n')}` : '';
+  return {
+    redo: `In typed chat this week she asked me to try again, or changed her message and asked again, ${c.count} times.${ex}\nFind out what went wrong with those replies (my log says what happened: slow, cut off, a tool that failed, a misunderstanding) and fix the cause, if it is in my code or in my instructions (the persona in server/brain.js). If they were one-offs with nothing in common, give up and say so.`,
+    said: `This week she told me ${c.count} times that I got something wrong.${ex}\nFind out what I keep getting wrong and why (my log, my code, my instructions in server/brain.js) and fix the cause. If they were one-off misunderstandings with nothing in common, give up and say so.`,
+    slow: `In typed chat my first words took more than 10 seconds ${c.count} times this week (the longest ${c.longest} s). Find out where the time goes before my first words (my log; talk to my test copy and time it) and make it faster without making my replies worse.`,
+    failed: `My typed replies did not come through ${c.count} times this week (${c.examples.join('; ') || 'no details'}). Find out why from my log and fix the cause, if it is in my code.`,
+  }[c.group];
+}
+// Once a week at most (with his other offers), in the early evening: he offers to work on what keeps going wrong.
+async function offerFriction() {
+  if (config().selfWork === false || activeJob()) return;
+  const c = frictionNoticed()[0];
+  if (!c || wasDeclined(`self:${c.key}`)) return;
+  if (!recordOffer({ kind: 'self', key: `self:${c.key}`, text: c.sample }).ok) return;
+  await selfHooks.deliver({ kind: 'note', text: `${c.sample}. Shall I have a proper look at why, and work on myself?`, action: { type: 'open_self' } });
 }
 
 // ---------- routes ----------
@@ -1090,7 +1776,19 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
   if (!isAuthed(req)) return sendJSON(res, 401, { error: 'not logged in' }), true;
   const m = req.method;
   let mm;
-  if (p === '/api/self' && m === 'GET') return sendJSON(res, 200, { jobs: selfJobs(), noticed: noticed(), enabled: config().selfWork !== false, budgetUsd: budgetUsd() }), true;
+  if (p === '/api/self' && m === 'GET')
+    return (
+      sendJSON(res, 200, {
+        jobs: selfJobs(),
+        noticed: noticed(),
+        enabled: config().selfWork !== false,
+        budgetUsd: budgetUsd(),
+        notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
+        tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
+      }),
+      true
+    );
+  if ((mm = p.match(/^\/api\/self\/notes\/(n[a-z0-9]+)\/forget$/)) && m === 'POST') return sendJSON(res, 200, removeNote(mm[1])), true;
   if (p === '/api/self/start' && m === 'POST') {
     const b = await readBody(req);
     return sendJSON(res, 200, b.noticed ? fixNoticed(b.noticed) : startJob({ goal: b.goal, origin: 'her' })), true;
@@ -1107,6 +1805,13 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
     if (!c) return sendJSON(res, 404, { error: 'no change' }), true;
     const d = await git(['show', '--format=%B', c]).catch(() => '');
     return sendJSON(res, 200, { diff: d.length > 200_000 ? d.slice(0, 200_000) + '\n…' : d }), true;
+  }
+  if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/sound\/(\d+)$/)) && m === 'GET') {
+    const file = dataPath('self', 'jobs', mm[1], 'shots', `v${+mm[2]}.wav`);
+    if (!fs.existsSync(file)) return sendJSON(res, 404, { error: 'no recording' }), true;
+    res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': fs.statSync(file).size, 'cache-control': 'private, max-age=86400' });
+    fs.createReadStream(file).pipe(res);
+    return true;
   }
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/picture\/(\d+)$/)) && m === 'GET') {
     const file = dataPath('self', 'jobs', mm[1], 'shots', `${+mm[2]}.jpg`);
@@ -1131,6 +1836,17 @@ export function initSelf() {
   }
   readGuard();
   save();
+  // His watch over changes he put in, every 20 minutes (and soon after he starts: a restart is often why).
+  const tick = () => {
+    try {
+      watchTick();
+    } catch (e) {
+      log('watching my changes failed', e.message);
+    }
+  };
+  setTimeout(tick, 2 * 60_000).unref();
+  setInterval(tick, 20 * 60_000).unref();
+  routine('self-noticed', { at: '18:30', windowMin: 150, enabled: () => config().selfWork !== false, run: () => offerFriction() });
 }
 
 // The brain's tool: she asks him to change something about himself.
@@ -1163,4 +1879,12 @@ export const _test = {
   gate,
   find,
   DECLS,
+  load,
+  live,
+  startGate,
+  stopGate,
+  systemPrompt,
+  frictionGoal,
+  weekOf,
+  startWatch,
 };

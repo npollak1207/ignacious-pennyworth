@@ -1,6 +1,8 @@
 // Working on himself (server/selfwork.js): she asks him to change something about himself, watches him work
 // (what he reads, measures, changes and tests, and the pictures he takes of himself), and then sees what he
-// did, in plain words and pictures, and says whether it goes in. Anything he put in can be taken out again.
+// did, in plain words, pictures and recordings, with a reviewer's second look, and says whether it goes in. Anything
+// he put in can be taken out again; for a day after, he watches whether something new goes wrong. Below: what he
+// noticed (in his log, and things that keep going wrong in their chats), and his notebook and measuring tools.
 import { $, esc, api, toast, openSheet, isOpen, ago, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
@@ -15,8 +17,8 @@ const STATUS = {
   undone: 'Taken out',
   reverted: 'Taken out again',
 };
-const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star' };
-const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'Tests:', run: 'Measuring with', look: 'Looking at myself:', log: 'Reading', gate: '', note: '', think: '', say: '' };
+const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star', talk: 'chats', listen: 'ear', tool: 'wrench', review: 'shield' };
+const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'Tests:', run: 'Measuring with', look: 'Looking at myself:', log: 'Reading', gate: '', note: '', think: '', say: '', talk: 'Talking to my test copy:', listen: 'Listening to myself:', tool: 'Using my tool', review: '' };
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
 function plainStat(s) {
@@ -42,6 +44,8 @@ export class SelfWork {
     this.jobs = r.jobs || [];
     this.noticed = r.noticed || [];
     this.budget = r.budgetUsd;
+    this.notes = r.notes || [];
+    this.tools = r.tools || [];
   }
 
   async open(jobId) {
@@ -99,8 +103,9 @@ export class SelfWork {
         <textarea id="selfGoal" rows="3" maxlength="3000" aria-label="What he should get better at" placeholder="Walk more smoothly, stop cutting out on long stories, make the chat easier to read…"></textarea>
         <div class="teach-row"><span class="self-quiet">About $${(+this.budget || 3).toFixed(0)} of thinking at most</span><button class="primary" type="submit" ${now ? 'disabled' : ''}>${now ? 'He is busy' : 'Work on it'}</button></div>
       </form>
-      ${this.noticed.length ? `<h3 class="self-h">Things he noticed in his log</h3><ul class="self-noticed">${this.noticed.map((n, i) => `<li><code>${esc(n.sample)}</code><span class="self-quiet">${n.count} times since he last started</span><span class="row"><button type="button" class="ghost" data-fix="${i}" ${now ? 'disabled' : ''}>${icon('wrench')}Fix this</button><button type="button" class="ghost" data-ignore="${i}">Ignore</button></span></li>`).join('')}</ul>` : ''}
-      ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}`;
+      ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
+      ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
+      ${this.book()}`;
     $('#selfGoal').value = typed;
     for (const d of body.querySelectorAll('details[data-k]')) if (open.has(d.dataset.k)) (d.open = true), this.fillDiff(d);
     this.wire(body);
@@ -122,11 +127,15 @@ export class SelfWork {
   }
 
   readyCard(j) {
+    const review = j.review?.note && !j.review.skipped ? `<p class="self-review">${icon('shield')}<span><b>A second look:</b> ${esc(j.review.note)}</span></p>` : '';
+    const sounds = (j.recordings || []).map((n) => (j.sounds || []).find((s) => s.n === n)).filter(Boolean);
     return `<article class="self-card ready" id="self-${j.id}">
       <p class="self-st">${icon('star')}${STATUS.ready}</p>
       <h3>${esc(j.title || j.goal)}</h3>
       <p class="self-her">${esc(j.forHer || '')}</p>
+      ${review}
       ${(j.pictures || []).length ? `<div class="self-pics">${j.pictures.map((n) => this.pic(j, n, (j.shots || []).find((s) => s.n === n)?.label)).join('')}</div>` : ''}
+      ${sounds.length ? `<div class="self-sounds">${sounds.map((s) => `<figure><figcaption>${esc(s.label || `Recording ${s.n}`)}</figcaption><audio controls preload="none" src="/api/self/${j.id}/sound/${s.n}"></audio></figure>`).join('')}</div>` : ''}
       ${(j.checks || []).length ? `<details data-k="checks-${j.id}"><summary>What he checked</summary><ul class="self-checks">${j.checks.map((c) => `<li>${icon('check')}${esc(c)}</li>`).join('')}</ul></details>` : ''}
       <details data-k="diff-${j.id}" data-diff="${j.id}"><summary>The changes to his code${j.stat ? ` (${esc(plainStat(j.stat))})` : ''}</summary><pre class="self-diff">Loading…</pre></details>
       ${j.restart ? '<p class="self-quiet">He restarts to put this in (a few seconds); if he does not come back well, it is taken out again by itself.</p>' : ''}
@@ -136,9 +145,35 @@ export class SelfWork {
 
   pastRow(j) {
     const when = j.ended || j.started;
-    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}</div>${
+    const w = j.status === 'applied' && j.watch;
+    const watch = !w
+      ? ''
+      : w.flagged
+        ? `<span class="self-warn">${icon('alert')}Since it went in: ${esc(w.flagged.sample)} (${w.flagged.count} times)</span>`
+        : w.done === 'fine'
+          ? '<span class="self-quiet">Watched for a day: nothing new went wrong</span>'
+          : '<span class="self-quiet">He is watching how it goes for a day</span>';
+    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}</div>${
       j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}Undo</button>` : ''
     }</li>`;
+  }
+
+  noticedRow(n, i, busy) {
+    const what =
+      n.source === 'chats'
+        ? `<span class="self-said">${esc(n.sample)}</span>${(n.examples || []).length ? `<span class="self-quiet">${n.examples.map((e) => `“${esc(e)}”`).join(' · ')}</span>` : ''}`
+        : `<code>${esc(n.sample)}</code><span class="self-quiet">${n.count} times in his log since he last started</span>`;
+    return `<li>${what}<span class="row"><button type="button" class="ghost" data-fix="${i}" ${busy ? 'disabled' : ''}>${icon('wrench')}${n.source === 'chats' ? 'Work on it' : 'Fix this'}</button><button type="button" class="ghost" data-ignore="${i}">Ignore</button></span></li>`;
+  }
+
+  // His notebook (what he learned working on himself) and his measuring tools. She can cross out a note.
+  book() {
+    if (!this.notes.length && !this.tools.length) return '';
+    const mine = this.tools.filter((t) => t.by === 'him').length;
+    return `<details class="self-book" data-k="book"><summary>What he has learned (${this.notes.length} note${this.notes.length === 1 ? '' : 's'}, ${this.tools.length} measuring tool${this.tools.length === 1 ? '' : 's'})</summary>
+      ${this.notes.length ? `<ul class="self-notes">${this.notes.map((n) => `<li><span>${esc(n.text)}</span><button type="button" class="ghost icon-only" data-forget="${esc(n.id)}" aria-label="Forget this">${icon('close')}</button></li>`).join('')}</ul>` : '<p class="self-quiet">No notes yet: he writes them as he works on himself.</p>'}
+      <p class="self-quiet">His measuring tools${mine ? ` (${mine} he made himself)` : ''}: ${this.tools.map((t) => esc(t.name)).join(', ')}</p>
+    </details>`;
   }
 
   pic(j, n, label) {
@@ -180,6 +215,11 @@ export class SelfWork {
       for (const b of body.querySelectorAll(`[data-${attr}]`)) b.onclick = () => onlyOnce(`self-${attr}`, () => fn(b.dataset[attr]), [b]);
     };
     on('fix', (i) => this.start({ noticed: this.noticed[+i]?.key }));
+    on('forget', async (id) => {
+      await api(`/api/self/notes/${id}/forget`, {}).catch(() => {});
+      this.notes = this.notes.filter((n) => n.id !== id);
+      this.render();
+    });
     on('ignore', async (i) => {
       await api('/api/self/decline', { noticed: this.noticed[+i]?.key }).catch(() => {});
       this.noticed.splice(+i, 1);

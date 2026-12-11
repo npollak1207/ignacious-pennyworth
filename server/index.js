@@ -37,7 +37,7 @@ import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js
 import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
-import { selfRoutes, initSelf, onSelfEvent } from './selfwork.js';
+import { selfRoutes, initSelf, onSelfEvent, noteFriction } from './selfwork.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
@@ -506,10 +506,15 @@ async function api(req, res, url, p, m) {
         return s.end();
       }
       const media = Array.isArray(was.media) ? was.media : [];
+      // (a small sign that his last reply missed: he notices when it keeps happening; selfwork.js)
+      noteFriction(body.redo, { text: herWords(was) });
       if (body.redo === 'retry') text = herWords(was);
       picIds = media.filter((id) => getMedia(id)?.kind === 'photo');
       docIds = [...media.filter((id) => getMedia(id)?.kind === 'doc'), ...(docIds || [])].slice(0, 3);
     }
+    if (!body.redo) noteFriction('said', { text });
+    const t0 = Date.now();
+    let first = 0;
     try {
       await textTurn({
         text,
@@ -519,12 +524,16 @@ async function api(req, res, url, p, m) {
         docIds,
         senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
         doing: body.doing && typeof body.doing === 'object' ? { kind: String(body.doing.kind || ''), ago: +body.doing.ago } : null,
-        onDelta: (t) => s.send('delta', { text: t }),
+        onDelta: (t) => ((first ||= Date.now() - t0), s.send('delta', { text: t })),
         fx: (e) => s.send('fx', e),
       });
       s.send('done', {});
+      // A plain message (no pictures or documents) that waited more than 10 s for his first words.
+      if (first > 10_000 && !body.image && !body.images?.length && !picIds?.length && !docIds?.length) noteFriction('slow', { ms: first });
     } catch (e) {
-      s.send('error', { kind: describeError(e), message: clip(e.message, 200) });
+      const kind = describeError(e);
+      s.send('error', { kind, message: clip(e.message, 200) });
+      if (kind === 'error' && !e.cancelled) noteFriction('failed', { text: clip(e.message, 160) });
     }
     return s.end();
   }
