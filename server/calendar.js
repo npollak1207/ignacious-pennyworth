@@ -1,4 +1,5 @@
-// Her calendar, read-only. She pastes the calendar's secret iCal address in Settings (Google Calendar:
+// Her calendar. With her Google account connected (google.js) it is read from Google Calendar directly (and
+// add_to_calendar can put events in it); otherwise she pastes the calendar's secret iCal address in Settings (Google Calendar:
 // Settings > her calendar > Integrate calendar > "Secret address in iCal format"); no sign-in, no OAuth.
 // It is fetched every 15 minutes and parsed properly (time zones, all-day events, repeating events with
 // their exceptions and cancellations). Only events from 2 days ago to 3 weeks ahead are kept.
@@ -17,6 +18,7 @@ import { parts, zonedToDate } from './clock.js';
 import { ai, record, assertBudget, textOf, spendToday } from './gemini.js';
 import { scheduleMoment, cancelMoment, upcomingMoments, setChannel } from './moments.js';
 import { validTimezone } from './config.js';
+import { gcalReady, listCalendarEvents } from './google.js';
 
 const FILE = dataPath('calendar.json');
 const EVERY_MS = 15 * 60_000;
@@ -45,6 +47,8 @@ function save() {
 }
 
 const cal = () => config().calendar || {};
+// A calendar to read: her iCal address, or her Google account.
+const hasCal = (c = cal()) => !!c.url || gcalReady();
 
 // ---------- the address ----------
 // webcal:// links become https://. Plain http is only accepted for this computer (for testing a local file).
@@ -107,6 +111,36 @@ function cleanText(s, n) {
 // Parses iCal text into the occurrences between `from` and `to` (Dates), sorted by start.
 // Each: { key, title, location, allDay, start (ISO), end (ISO), date ('YYYY-MM-DD', all-day only),
 // endDate (exclusive, all-day only), recurring }.
+// Google Calendar's events in the same shape parseIcs gives (cancelled ones left out).
+export const calendarHooks = { googleRead: (range) => listCalendarEvents(range) };
+const googleRead = (range) => calendarHooks.googleRead(range);
+export function googleToEvents(items = [], tz = tzNow()) {
+  const herTz = validTimezone(tz) ? tz : 'UTC';
+  const out = [];
+  for (const e of items) {
+    if (!e || e.status === 'cancelled' || !e.start) continue;
+    const allDay = !!e.start.date;
+    let start;
+    let end;
+    let date;
+    let endDate;
+    if (allDay) {
+      date = e.start.date;
+      endDate = e.end?.date && e.end.date > date ? e.end.date : addDays(date, 1);
+      start = zonedToDate(`${date}T00:00`, herTz);
+      end = zonedToDate(`${endDate}T00:00`, herTz);
+    } else {
+      start = new Date(e.start.dateTime);
+      end = e.end?.dateTime ? new Date(e.end.dateTime) : start;
+    }
+    if (Number.isNaN(+start)) continue;
+    if (Number.isNaN(+end) || +end < +start) end = start;
+    const location = cleanText(e.location, 120);
+    out.push({ key: String(e.id || ''), title: cleanText(e.summary, 140) || '(no title)', ...(location ? { location } : {}), allDay, start: start.toISOString(), end: end.toISOString(), ...(allDay ? { date, endDate } : {}), recurring: !!e.recurringEventId });
+  }
+  return out;
+}
+
 export function parseIcs(text, { from, to, tz }) {
   const herTz = validTimezone(tz) ? tz : 'UTC';
   const fromMs = +from;
@@ -254,7 +288,8 @@ async function readCapped(res) {
 export async function refreshCalendar({ now = Date.now() } = {}) {
   load();
   const url = cal().url;
-  if (!url) {
+  const google = !url && gcalReady();
+  if (!url && !google) {
     if (st.events.length || st.error || st.fetchedAt) {
       st.events = [];
       st.error = null;
@@ -268,12 +303,19 @@ export async function refreshCalendar({ now = Date.now() } = {}) {
   if (fetching) return fetching;
   fetching = (async () => {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(20_000), redirect: 'follow', headers: { accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5' } });
-      if (!res.ok) throw Object.assign(new Error(res.status === 404 || res.status === 403 || res.status === 401 ? `The calendar address was refused (HTTP ${res.status}). It may have been reset.` : `The calendar service answered HTTP ${res.status}.`), { quiet: true });
-      const text = await readCapped(res);
-      if (!/BEGIN:VCALENDAR/i.test(text.slice(0, 4096))) throw Object.assign(new Error('That address does not return an iCal calendar.'), { quiet: true });
       const tz = config().timezone;
-      const events = parseIcs(text, { from: new Date(now - PAST_DAYS * DAY), to: new Date(now + AHEAD_DAYS * DAY), tz });
+      let events;
+      if (google) {
+        events = googleToEvents(await googleRead({ from: new Date(now - PAST_DAYS * DAY), to: new Date(now + AHEAD_DAYS * DAY) }).catch((e) => {
+          throw Object.assign(new Error(e.notConnected ? 'Her Google account needs connecting again.' : 'Google Calendar could not be reached.'), { quiet: true });
+        }), tz);
+      } else {
+        const res = await fetch(url, { signal: AbortSignal.timeout(20_000), redirect: 'follow', headers: { accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5' } });
+        if (!res.ok) throw Object.assign(new Error(res.status === 404 || res.status === 403 || res.status === 401 ? `The calendar address was refused (HTTP ${res.status}). It may have been reset.` : `The calendar service answered HTTP ${res.status}.`), { quiet: true });
+        const text = await readCapped(res);
+        if (!/BEGIN:VCALENDAR/i.test(text.slice(0, 4096))) throw Object.assign(new Error('That address does not return an iCal calendar.'), { quiet: true });
+        events = parseIcs(text, { from: new Date(now - PAST_DAYS * DAY), to: new Date(now + AHEAD_DAYS * DAY), tz });
+      }
       if (cal().url !== url) return calendarStatus(); // changed meanwhile
       const was = st.error;
       st.events = events;
@@ -342,12 +384,13 @@ export function calendarStatus() {
   const c = cal();
   const now = Date.now();
   return {
-    connected: !!c.url,
+    connected: !!c.url || gcalReady(),
+    google: !c.url && gcalReady(),
     address: c.url ? maskUrl(c.url) : null,
     fetchedAt: st.fetchedAt,
-    error: c.url ? st.error : null,
+    error: c.url || gcalReady() ? st.error : null,
     upcoming: st.events.filter((e) => Date.parse(e.end) >= now).length,
-    today: c.url ? eventsOn(localDate(now)).map(brief) : [],
+    today: c.url || gcalReady() ? eventsOn(localDate(now)).map(brief) : [],
     headsUps: c.headsUps !== false,
     headsUpMin: HEADS_UP_CHOICES.includes(+c.headsUpMin) ? +c.headsUpMin : 30,
     followUps: c.followUps !== false,
@@ -392,7 +435,7 @@ function brief(e) {
 export function calendarLine(now = Date.now()) {
   const c = cal();
   load();
-  if (!c.url || !st.fetchedAt) return '';
+  if (!hasCal(c) || !st.fetchedAt) return '';
   const today = localDate(now);
   const ev = eventsOn(today).filter((e) => e.allDay || Date.parse(e.end) > now - 3 * 3600_000);
   const fmt = (e) => (e.allDay ? `${e.title} (all day)` : `${timeOf(e.start)} ${e.title}`);
@@ -407,7 +450,7 @@ export function calendarLine(now = Date.now()) {
 // The calendar tool. day: "today", "tomorrow" or YYYY-MM-DD; range: "day" or "week"; search: words in titles.
 export function calendarTool({ day, range, search } = {}, now = Date.now()) {
   const c = cal();
-  if (!c.url) return { ok: false, error: 'Her calendar is not connected. She can add it in Settings.' };
+  if (!hasCal(c)) return { ok: false, error: 'Her calendar is not connected. She can add it in Settings.' };
   load();
   if (!st.fetchedAt) return { ok: false, error: st.error || 'The calendar has not been read yet; try again in a minute.' };
   const today = localDate(now);
@@ -448,7 +491,7 @@ export function plan({ now = Date.now() } = {}) {
   load();
   const c = cal();
   const lead = (HEADS_UP_CHOICES.includes(+c.headsUpMin) ? +c.headsUpMin : 30) * 60_000;
-  const on = !!c.url && c.headsUps !== false;
+  const on = hasCal(c) && c.headsUps !== false;
   const want = new Map();
   if (on) {
     for (const e of st.events) {
@@ -530,14 +573,14 @@ export async function followUps({ now = Date.now() } = {}) {
   for (const [k, v] of Object.entries(fu)) {
     if (!v.momentId || !pending.has(v.momentId)) continue;
     const e = byKey.get(k);
-    if (!c.url || c.followUps === false || !e || e.end !== v.end) {
+    if (!hasCal(c) || c.followUps === false || !e || e.end !== v.end) {
       cancelMoment(v.momentId);
       delete fu[k];
       pruned = true;
     }
   }
   if (pruned) save();
-  if (!c.url || c.followUps === false || spendToday().sleepy) return { planned: 0 };
+  if (!hasCal(c) || c.followUps === false || spendToday().sleepy) return { planned: 0 };
   const soon = st.events.filter((e) => !e.recurring && !fu[e.key] && Date.parse(e.end) > now - 6 * 3600_000 && Date.parse(e.end) < now + 36 * 3600_000);
   const unknown = [...new Map(soon.filter((e) => !st.judged[titleKey(e.title)]).map((e) => [titleKey(e.title), e])).values()].slice(0, 20);
   if (unknown.length) {

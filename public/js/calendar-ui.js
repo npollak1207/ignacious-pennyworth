@@ -8,11 +8,35 @@ let app = null;
 export async function renderCalendar(a) {
   app = a;
   wire();
+  renderGoogle();
   try {
     show(await api('/api/calendar'));
   } catch {
     $('#calInfo').textContent = 'The calendar settings did not load.';
   }
+}
+
+// Settings > Her Google account: once she signs in (on the computer he lives on), he reads her Gmail when she
+// asks, puts events straight into her Google Calendar, and reads the calendar without the iCal address.
+let google = null;
+async function renderGoogle() {
+  const info = $('#googleInfo');
+  try {
+    google = await api('/api/google');
+  } catch {
+    info.textContent = 'Could not check the Google account.';
+    return;
+  }
+  const g = google;
+  $('#googleConnect').classList.toggle('hidden', !g.configured || (g.connected && !g.broken) || !g.here);
+  $('#googleConnect').lastChild.textContent = g.broken ? 'Sign in again' : 'Connect Google';
+  $('#googleRemove').classList.toggle('hidden', !g.connected);
+  if (!g.configured) info.textContent = 'Not set up yet: Google sign-in needs its client details in the computer’s settings file first.';
+  else if (g.broken) info.textContent = `Google stopped letting him in${g.email ? ` to ${g.email}` : ''}. Sign in again${g.here ? '' : ' on the computer he lives on'}.`;
+  else if (!g.connected) info.textContent = g.here ? 'Sign in once and he can read your Gmail when you ask and put plans straight into your Google Calendar. You can disconnect any time.' : 'Open this page on the computer he lives on to connect it (Google only sends the sign-in back there).';
+  else info.textContent = `Connected${g.email ? ` as ${g.email}` : ''}${g.since ? ` ${ago(g.since)}` : ''}. ${[g.gmail && 'He can read your email when you ask', g.calendar && 'he puts plans straight into your calendar'].filter(Boolean).join('; ')}.`;
+  const cal = $('#calGroup');
+  cal.classList.toggle('via-google', !!(g.connected && g.calendar && !g.broken));
 }
 
 function show(st) {
@@ -29,7 +53,10 @@ function show(st) {
   $('#calFollowUps').checked = st.followUps !== false;
   $('#calMorning').checked = st.morning !== false;
   const info = $('#calInfo');
-  if (!st.connected) {
+  if (st.google && !st.address) {
+    $('#calUrlLabel').firstChild.textContent = 'Reading your Google Calendar (an iCal address is not needed)';
+    info.textContent = st.fetchedAt ? `Read ${ago(st.fetchedAt)}. ${st.upcoming} event${st.upcoming === 1 ? '' : 's'} in the next three weeks.` : 'Reading the calendar…';
+  } else if (!st.connected) {
     info.innerHTML = 'In Google Calendar on a computer: <b>Settings</b> › her calendar › <b>Integrate calendar</b> › copy <b>Secret address in iCal format</b>, paste it here. He can only read it; the address stays on the computer.';
   } else if (st.error) {
     info.textContent = `Couldn’t read it just now: ${st.error}`;
@@ -79,6 +106,22 @@ function wire() {
     } catch (e) {
       toast(e.message);
     }
+  };
+  $('#googleRemove').onclick = async () => {
+    const b = $('#googleRemove');
+    if (b.dataset.confirm !== '1') {
+      b.dataset.confirm = '1';
+      setTimeout(() => delete b.dataset.confirm, 4000);
+      return toast('Tap again to disconnect Google');
+    }
+    delete b.dataset.confirm;
+    try {
+      await api('/api/google/disconnect', {});
+      toast('Google disconnected');
+    } catch (e) {
+      toast(e.message);
+    }
+    renderGoogle();
   };
   // The switches go with the main Save button.
   $('#settingsForm').addEventListener('submit', () => {

@@ -5,7 +5,7 @@
 // a link he reads the page's title and description, fetched here on the server (public addresses only).
 // Each item gets a line in his journal, with what he said about it.
 import fs from 'node:fs';
-import { saveHerDocs } from './docs.js';
+import { saveHerFile, MAX_AV_BYTES } from './docs.js';
 import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
@@ -16,7 +16,7 @@ import { dataPath, readJSON, writeJSON, id as newId, clip, log, sendJSON } from 
 
 const LIST = dataPath('shared.json');
 const DIR = dataPath('shared');
-const MAX_BODY = 30 * 1024 * 1024;
+const MAX_BODY = 110 * 1024 * 1024; // a video from her phone
 const MAX_IMAGE = 15 * 1024 * 1024;
 const KEEP = 200;
 
@@ -119,15 +119,16 @@ export async function handleShareTarget(req, res, { isAuthed }) {
   let picture = null;
   let doc = null;
   for (const f of form.getAll('image').slice(0, 4)) {
-    if (typeof f === 'string' || !f?.size || f.size > Math.max(MAX_IMAGE, 10 * 1024 * 1024)) continue;
+    if (typeof f === 'string' || !f?.size || f.size > MAX_AV_BYTES) continue;
     const buf = Buffer.from(await f.arrayBuffer());
     const kind = buf.length <= MAX_IMAGE && sniffImage(buf);
     if (kind) {
       picture = { buf, ...kind, name: clip(String(f.name || ''), 120) };
       break;
     }
-    // A document (PDF, Word, text): it waits in the typing bar for her to send, with her words if she adds any.
-    if (!doc) doc = saveHerDocs([{ name: String(f.name || 'document'), data: buf.toString('base64') }])[0] || null;
+    // A document (PDF, Word, text), a recording or a video: it waits in the typing bar for her to send, with her
+    // words if she adds any.
+    if (!doc) doc = saveHerFile(String(f.name || 'document'), buf);
   }
   if (doc && !picture) {
     res.writeHead(303, { location: `/?doc=${doc.id}`, 'cache-control': 'no-store' });

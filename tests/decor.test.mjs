@@ -21,7 +21,7 @@ test('the catalog: unique ids, real milestones, plain labels, a sensible number 
   for (const [kind, list] of Object.entries(D.CATALOG)) {
     const ids = list.map((x) => x.id);
     assert.equal(new Set(ids).size, ids.length, `${kind} ids are unique`);
-    assert.ok(list.length >= 3 && list.length <= 7, `${kind} has 3-7 options`);
+    assert.ok(list.length >= 3 && list.length <= 16, `${kind} has 3-16 options`);
     for (const x of list) {
       assert.match(x.id, /^[a-z][a-z-]*$/);
       assert.ok(x.label && x.say, `${kind}/${x.id} has a label and words for him`);
@@ -44,7 +44,7 @@ test('every catalog id has a look in the 3D room (public/js/world/room/looks.js)
 test('with nothing saved he has the room he always had', () => {
   assert.deepEqual(D.decor(), { wall: 'sage', floor: 'oak', rug: 'braided', curtains: 'linen', pieces: [] });
   const st = D.decorState();
-  assert.equal(st.maxPieces, 2);
+  assert.equal(st.maxPieces, 4);
   const willow = st.catalog.wall.find((x) => x.id === 'willow');
   assert.deepEqual(willow, { id: 'willow', label: 'Willow leaf paper', locked: true, unlock: { id: 'one-month', label: 'One month together' } });
   assert.deepEqual(st.catalog.wall.find((x) => x.id === 'duck-egg'), { id: 'duck-egg', label: 'Duck-egg blue', locked: false });
@@ -60,7 +60,8 @@ test('validateDecor: only the keys given change; unknown ids and bad shapes are 
   assert.equal(D.validateDecor(null, cur).status, 400);
   assert.equal(D.validateDecor([], cur).status, 400);
   assert.equal(D.validateDecor({ pieces: 'fern' }, cur).status, 400);
-  assert.equal(D.validateDecor({ pieces: ['fern', 'cat-bed', 'side-table'] }, cur).status, 400, 'room for two');
+  assert.equal(D.validateDecor({ pieces: ['fern', 'cat-bed', 'side-table', 'bed', 'desk'] }, cur).status, 400, 'room for four');
+  assert.equal(D.validateDecor({ pieces: ['fern', 'cat-bed', 'side-table', 'bed'] }, cur).ok, true, 'four fit');
   assert.deepEqual(D.validateDecor({ pieces: ['fern', 'fern'] }, cur).decor.pieces, ['fern'], 'duplicates collapse');
   assert.deepEqual(D.validateDecor({ pieces: [] }, { ...cur, pieces: ['fern'] }).decor.pieces, [], 'an empty list clears them');
   assert.deepEqual(D.validateDecor({ wall: null, floor: undefined }, cur).decor, cur, 'null and undefined mean "leave it"');
@@ -100,8 +101,8 @@ test('setDecor saves to data/decor.json, broadcasts once per real change, and un
 });
 
 test('a hand-edited or stale decor.json is cleaned up when read', () => {
-  fs.writeFileSync(env.file('decor.json'), JSON.stringify({ wall: 'chartreuse', floor: 'parquet', pieces: ['fern', 'fern', 'piano', 'globe', 'cat-bed'] }));
-  assert.deepEqual(D.decor(), { wall: 'sage', floor: 'parquet', rug: 'braided', curtains: 'linen', pieces: ['fern', 'globe'] });
+  fs.writeFileSync(env.file('decor.json'), JSON.stringify({ wall: 'chartreuse', floor: 'parquet', pieces: ['fern', 'fern', 'piano', 'globe', 'cat-bed', 'bed', 'desk'] }));
+  assert.deepEqual(D.decor(), { wall: 'sage', floor: 'parquet', rug: 'braided', curtains: 'linen', pieces: ['fern', 'globe', 'cat-bed', 'bed'] });
   fs.writeFileSync(env.file('decor.json'), '{ not json');
   assert.deepEqual(D.decor().wall, 'sage');
 });
@@ -196,6 +197,6 @@ test('POST /api/decor refuses locked, unknown and malformed changes', async () =
   assert.deepEqual(locked.json, { error: 'Dark green study arrives with a year together.', unlock: 'one-year' });
   assert.equal((await authed('/api/decor', { method: 'POST', body: { floor: 'lava' } })).status, 400);
   assert.equal((await authed('/api/decor', { method: 'POST', body: '{nope', headers: { 'content-type': 'application/json' } })).status, 400);
-  assert.equal((await authed('/api/decor', { method: 'POST', body: { pieces: ['fern', 'cat-bed', 'side-table'] } })).status, 400);
+  assert.equal((await authed('/api/decor', { method: 'POST', body: { pieces: ['fern', 'cat-bed', 'side-table', 'bed', 'desk'] } })).status, 400);
   assert.equal((await authed('/api/decor')).json.current.wall, 'duck-egg', 'nothing changed');
 });

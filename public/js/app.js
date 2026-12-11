@@ -17,7 +17,7 @@ import { setupLock } from './passkeys-ui.js';
 import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
 import { initTalk } from './talk-ui.js';
-import { renderMedia, remember as rememberMedia, openViewer } from './media-ui.js';
+import { renderMedia, remember as rememberMedia, openViewer, listChanged } from './media-ui.js';
 import { cardOptions } from './cards.js';
 import { plainText, spokenText } from './speech-text.js';
 import { setupExtras } from './extras.js';
@@ -48,7 +48,7 @@ Object.defineProperty(app, 'nick', { get: () => firstName(app.state?.bearName) }
 app.applyName = (full) => {
   app.state.bearName = full;
   const [first, ...rest] = full.trim().split(/\s+/);
-  $('#bearName').innerHTML = `${esc(first)}${rest.length ? `<small>${esc(rest.join(' '))}</small>` : ''}`;
+  $('#bearName').innerHTML = `${esc(first)}${rest.length ? ` <small>${esc(rest.join(' '))}</small>` : ''}`;
   document.title = full;
   $('#typeInput').placeholder = `Say something to ${first}…`;
   $('#bearBox').setAttribute('aria-label', `${full}, the teddy bear`);
@@ -67,6 +67,8 @@ let statusLock = 0;
 app.setStatus = (text, holdMs = 0) => {
   if (Date.now() < statusLock && !holdMs) return;
   $('#status').textContent = text;
+  // the dot beside it: green while listening, amber while busy, grey asleep
+  $('#status').dataset.state = /listen|hear/i.test(text) ? 'listen' : /asleep|sleep|offline|can.t be reached/i.test(text) ? 'sleep' : /think|watch|writ|send|work|wak|connect|build|listening…/i.test(text) ? 'busy' : 'idle';
   if (holdMs) statusLock = Date.now() + holdMs;
 };
 let bubbleTimer;
@@ -85,16 +87,24 @@ chatCard()?.addEventListener(
 );
 const cardEmpty = () => !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim() && !$('#chatMedia').childElementCount && !$('#herPics').childElementCount;
 // chat: false when the chat gets the words another way (his typed replies, with their formatting).
-app.caption = (who, text, { append = false, chat = true } = {}) => {
+app.caption = (who, text, { append = false, chat = true, via } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
-  el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
+  // A long typed message (pasted code, a long email) shows its start on the card; the chat has all of it.
+  const whole = append ? (el.dataset.whole || el.textContent) + text : text;
+  if (who === 'her' && !append && whole.length > 280) {
+    el.dataset.whole = whole;
+    el.textContent = `${whole.slice(0, 260).replace(/\s+/g, ' ').trim()}… (${whole.length.toLocaleString()} characters)`;
+  } else {
+    delete el.dataset.whole;
+    el.textContent = append ? whole.replace(/\s+/g, ' ').trimStart() : text;
+  }
   // Her new words start a new exchange: what he showed for the last one leaves the card (it stays in the history).
   if (who === 'her' && !append) {
     $('#chatMedia').replaceChildren();
     $('#herPics').replaceChildren();
   }
   $('#bubble').classList.toggle('empty', cardEmpty());
-  if (chat) app.talk?.live(who, el.textContent, { append });
+  if (chat) app.talk?.live(who, el.dataset.whole || el.textContent, { append, via });
   if (who === 'her' && !append) cardPinned = true;
   requestAnimationFrame(() => {
     const c = chatCard();
@@ -160,6 +170,10 @@ app.fx = (e) => {
       break;
     case 'translator':
       app.setTranslator?.(e);
+      break;
+    case 'status':
+      // what he is doing for a moment ("Watching the video…")
+      if (e.text) app.setStatus(String(e.text).slice(0, 60));
       break;
     case 'ability':
       app.bear.act('think');
@@ -563,12 +577,15 @@ function revealer(onStart, { quiet = false } = {}) {
   return r;
 }
 
-app.send = async (text) => {
+// redo: 'retry' (ask her last typed message again) or 'edit' (ask it again with new words); kept: the ids of the
+// pictures and documents it had (the server sends them again).
+app.send = async (text, { redo = null, kept = [] } = {}) => {
   text = (text || '').trim();
-  const photos = app.photos.slice();
-  const papers = app.docs.slice();
-  if (!text && !photos.length && !papers.length) return;
-  clearPhotos();
+  const photos = redo ? [] : app.photos.slice();
+  const papers = redo ? [] : app.docs.slice();
+  if (!text && !photos.length && !papers.length && !kept.length) return;
+  if (!redo) clearPhotos();
+  app.talk?.clearChips();
   // Documents still uploading are waited for (a second or two).
   if (papers.some((d) => !d.id)) {
     app.setStatus('Sending…');
@@ -576,10 +593,16 @@ app.send = async (text) => {
   }
   const docIds = papers.filter((d) => d.id).map((d) => d.id);
   const docNames = papers.filter((d) => d.id).map((d) => d.name);
-  if (!text && !photos.length && !docIds.length) return;
+  if (!text && !photos.length && !docIds.length && !kept.length) return;
   const images = photos.map((p) => ({ data: p.data, mime: p.mime }));
   const label = [text || (photos.length ? (photos.length > 1 ? `${photos.length} pictures` : 'A picture') : ''), ...docNames].filter(Boolean).join(' · ');
-  if (app.session.ready && app.ws?.readyState === 1) {
+  if (app.session.ready && app.ws?.readyState === 1 && !redo) {
+    // A voice chat takes up to 30,000 characters; a longer paste waits in the box for the typed chat.
+    if (text.length > 30_000) {
+      $('#typeInput').value = text;
+      $('#typeInput').dispatchEvent(new Event('input'));
+      return toast('That is too long for a voice chat: end the voice chat, then send it');
+    }
     app.talk?.herPics(photos, docNames);
     app.caption('her', label);
     showHerPics(photos);
@@ -594,8 +617,8 @@ app.send = async (text) => {
   const doing = app.bear.doing?.() || null;
   app.bear.expect?.();
   app.bear.herWords?.(`${text} `, nameWords());
-  app.talk?.herPics(photos, docNames);
-  app.caption('her', label);
+  app.talk?.herPics(photos, docNames, kept);
+  app.caption('her', label, { via: 'text' });
   showHerPics(photos);
   app.caption('bear', '');
   app.talk?.typing(true);
@@ -611,6 +634,7 @@ app.send = async (text) => {
   let toSay = '';
   let tone = '';
   let spokenFed = 0; // how much of what he says aloud has gone into sentence
+  let replied = false;
   // His words show as his voice starts (or after a moment without it); he stops "thinking" then too.
   const words = revealer(() => (app.awaiting = false), { quiet: !voiced });
   let lastPiece = Promise.resolve();
@@ -638,7 +662,7 @@ app.send = async (text) => {
     }
   };
   try {
-    await streamPost('/api/chat', { text, images, docs: docIds, senses: app.senses?.summary?.() || '', doing }, (ev, d) => {
+    await streamPost('/api/chat', { text, images, docs: docIds, senses: app.senses?.summary?.() || '', doing, ...(redo ? { redo } : {}) }, (ev, d) => {
       if (ev === 'delta') {
         pending += d.text;
         // pull out [[cue]] tags; hold back a half-written one
@@ -670,8 +694,9 @@ app.send = async (text) => {
       } else if (ev === 'fx') app.fx(d);
       else if (ev === 'error') {
         if (d.kind === 'budget') goSleepy();
+        else if (d.kind === 'redo') toast('There is nothing to ask again');
         else toast(d.kind === 'busy' ? 'I\'m a little busy, try again in a moment' : 'Something went wrong');
-      }
+      } else if (ev === 'done') replied = true;
     }, { signal: stop.signal });
     feedSpeech(true);
     // Nothing to say aloud (it was all a list): a few words of it instead of silence.
@@ -691,8 +716,55 @@ app.send = async (text) => {
     lastPiece.finally(() => {
       if (app.replying?.stop === stop) app.replying = null;
       composerUi();
+      app.talk?.refresh();
     });
+    // A few things she might say next, under his answer (only in the chat, and only for a whole answer).
+    if (replied && shown.trim() && !stop.signal.aborted && app.talk?.isOpen()) {
+      api('/api/chat/suggest', {})
+        .then((r) => !app.replying?.stop || app.replying.stop === stop ? app.talk?.chips(r.chips || []) : null)
+        .catch(() => {});
+    }
   }
+};
+
+// A new chat: the card on the main screen starts empty too.
+app.clearCard = () => {
+  for (const id of ['#herLine', '#bearLine']) {
+    $(id).textContent = '';
+    delete $(id).dataset.whole;
+  }
+  $('#chatMedia').replaceChildren();
+  $('#herPics').replaceChildren();
+  $('#bubble').classList.toggle('empty', cardEmpty());
+};
+
+// Try again: his last answer goes, and her last typed message is asked again. Edit: her last typed message goes
+// back into the typing box; sending it asks again with the new words.
+app.redo = (mode, newText) => {
+  if (app.replying) return toast(`Wait for ${app.nick} to finish first`);
+  if (app.session.on) return toast('End the voice chat first');
+  const was = app.talk?.takeLast();
+  if (!was) return toast('There is nothing to ask again');
+  app.send(mode === 'edit' ? newText : was.text, { redo: mode, kept: was.media });
+};
+app.editing = false;
+app.editLast = () => {
+  const words = app.talk?.lastTyped();
+  if (words == null) return;
+  if (app.replying) return toast(`Wait for ${app.nick} to finish first`);
+  app.editing = true;
+  $('#typeInput').value = words;
+  $('#typeInput').dispatchEvent(new Event('input'));
+  $('#editStrip').classList.remove('hidden');
+  $('#typeInput').focus();
+  $('#typeInput').setSelectionRange(words.length, words.length);
+};
+app.cancelEdit = () => {
+  if (!app.editing) return;
+  app.editing = false;
+  $('#editStrip').classList.add('hidden');
+  $('#typeInput').value = '';
+  $('#typeInput').dispatchEvent(new Event('input'));
 };
 // The Stop button: no more of this reply, written or said.
 app.stopReply = () => {
@@ -710,6 +782,16 @@ function composerUi() {
   bar.classList.toggle('has-text', has);
   bar.classList.toggle('busy', !!app.replying && !has);
   bar.classList.toggle('voice-on', !!app.session.on);
+  // a long paste: how much went in (up to 100,000 characters)
+  const n = $('#typeInput').value.length;
+  let count = $('#typeCount');
+  if (!count) {
+    count = Object.assign(document.createElement('span'), { id: 'typeCount', className: 'type-count hidden' });
+    count.setAttribute('aria-live', 'polite');
+    bar.append(count);
+  }
+  count.classList.toggle('hidden', n < 2000);
+  if (n >= 2000) count.textContent = n >= 100_000 ? '100,000 characters: the most he can take at once' : `${n.toLocaleString()} characters`;
 }
 app.composerUi = composerUi;
 
@@ -766,7 +848,9 @@ function clearPhotos() {
 // ---------- documents she shares: PDF, Word (.docx) and text files ----------
 const MAX_DOCS = 3;
 const DOC_EXT = /\.(pdf|docx|txt|md|markdown|csv|tsv|json|html?|rtf|log|ics|vcf|srt|ya?ml|xml)$/i;
-const isDoc = (f) => f.type === 'application/pdf' || /wordprocessingml/.test(f.type) || /^text\//.test(f.type) || DOC_EXT.test(f.name || '');
+const AV_EXT = /\.(m4a|mp3|wav|ogg|oga|opus|aac|flac|aiff?|mp4|m4v|mov|webm|3gp|avi)$/i;
+const isAv = (f) => /^(audio|video)\//.test(f.type) || AV_EXT.test(f.name || '');
+const isDoc = (f) => f.type === 'application/pdf' || /wordprocessingml/.test(f.type) || /^text\//.test(f.type) || DOC_EXT.test(f.name || '') || isAv(f);
 const readB64 = (f) =>
   new Promise((ok, no) => {
     const r = new FileReader();
@@ -786,13 +870,20 @@ app.attachDoc = async (id) => {
     toast('That document could not be opened');
   }
 };
+// A recording or a video goes as itself (no base64), up to 100 MB; he listens to it as soon as it arrives.
+async function uploadRaw(f) {
+  const res = await fetch('/api/docs/raw', { method: 'POST', headers: { 'x-file-name': encodeURIComponent(f.name || 'recording'), 'content-type': f.type || 'application/octet-stream' }, body: f });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Upload failed'), { status: res.status });
+  return data;
+}
 function addDoc(f) {
-  if (app.docs.length >= MAX_DOCS) return toast(`Up to ${MAX_DOCS} documents at a time`);
-  if (f.size > 10 * 1024 * 1024) return toast(`${f.name} is too big (up to 10 MB)`);
+  if (app.docs.length >= MAX_DOCS) return toast(`Up to ${MAX_DOCS} files at a time`);
+  const av = isAv(f);
+  if (f.size > (av ? 100 : 10) * 1024 * 1024) return toast(`${f.name} is too big (up to ${av ? 100 : 10} MB)`);
   if (/\.doc$/i.test(f.name)) return toast('Old .doc files cannot be read; save it as .docx or PDF first');
-  const d = { name: f.name || 'document', id: null };
-  d.ready = readB64(f)
-    .then((data) => api('/api/docs', { docs: [{ name: d.name, data }] }))
+  const d = { name: f.name || (av ? 'recording' : 'document'), id: null, av };
+  d.ready = (av ? uploadRaw(f) : readB64(f).then((data) => api('/api/docs', { docs: [{ name: d.name, data }] })))
     .then((r) => {
       d.id = r.docs[0].id;
       renderChips();
@@ -1094,6 +1185,10 @@ async function boot() {
   events.addEventListener('call', (e) => app.incomingCall(JSON.parse(e.data)));
   // Something he made in the background (a research report): shown like anything else he shows.
   events.addEventListener('media', (e) => app.fx({ type: 'media', ...JSON.parse(e.data) }));
+  // A list changed (by him, or ticked on another screen): every card of it shows it as it is now.
+  events.addEventListener('lists', (e) => listChanged(JSON.parse(e.data).list));
+  // A new chat began (maybe on another screen), or an earlier chat was named.
+  events.addEventListener('chats', (e) => app.talk?.chatsChanged(JSON.parse(e.data || '{}')));
   events.addEventListener('milestone', () => app.room.load());
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
@@ -1107,11 +1202,27 @@ async function boot() {
   $('#typeBar').onsubmit = (e) => {
     e.preventDefault();
     const v = $('#typeInput').value;
+    if (app.editing) {
+      if (!v.trim()) return;
+      app.editing = false;
+      $('#editStrip').classList.add('hidden');
+      $('#typeInput').value = '';
+      fitTyping();
+      app.redo('edit', v);
+      return composerUi();
+    }
     $('#typeInput').value = '';
     fitTyping();
     app.send(v);
     composerUi();
   };
+  $('#editCancel').onclick = () => app.cancelEdit();
+  $('#typeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && app.editing) {
+      e.stopPropagation();
+      app.cancelEdit();
+    }
+  });
   // The round button: talk out loud (nothing typed yet), or stop him (while he answers).
   $('#typeMic').onclick = () => (app.session.on ? endVoice() : startVoice());
   $('#typeStop').onclick = () => app.stopReply();
@@ -1266,6 +1377,13 @@ async function boot() {
   if (q.get('shared')) openShared(app, q.get('shared'));
   // The app icon's shortcuts (?talk=1, ?type=1, ?camera=1) and his calls (?call=<id>).
   app.handleLaunch(q);
+  // Back from signing in to Google (/api/google/callback sends her to /?google=connected or failed).
+  if (q.get('google')) {
+    const ok = q.get('google') === 'connected';
+    setTimeout(() => toast(ok ? 'Google connected: he can read your email and calendar now' : 'Google sign-in did not finish; try again in Settings', 4200), 600);
+    if (ok) setTimeout(() => app.bear.act('nod'), 900);
+    history.replaceState(null, '', location.pathname);
+  }
   setupWarmVoice(app);
 }
 

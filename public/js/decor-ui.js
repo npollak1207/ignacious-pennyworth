@@ -23,6 +23,13 @@ const PIECE_ICONS = {
   gramophone: '<path d="M4 15h11v5H4z"/><path d="M5 15c0-1 2-1.6 4.5-1.6S14 14 14 15"/><path d="M12 13.5l2-4.5"/><path d="M14 9c2-4 5-6 7-6-.5 3-2 6.5-5 8z"/>',
   globe: '<circle cx="12" cy="9.5" r="5.5"/><path d="M7.5 3.5a8 8 0 0 0 9 12.5"/><path d="M12 17.5V20M8.5 21h7"/><path d="M9.5 7.5c1.5.5 2 1.8 1.4 3M14 6.5c-.5 1.5.5 2.5 1.6 2.6"/>',
   bookcase: '<path d="M4 3h16v18H4zM4 12h16"/><path d="M7 5v5.5M9 5.5v5M11 5v5.5M7 14v5.5M9.5 14.5v5M14 14l2 5.5M16 5v5.5"/>',
+  bed: '<path d="M3 19V7M21 19v-6"/><path d="M3 13h18"/><path d="M3 16h18"/><path d="M5.5 10.5c0-1 .8-1.6 2-1.6h2c1.2 0 2 .6 2 1.6v2.5h-6z"/><path d="M12 13v-1.5c0-.8.7-1.5 1.5-1.5H21"/>',
+  'floor-cushion': '<ellipse cx="12" cy="14" rx="9" ry="4"/><path d="M3 14c0 1.8 4 3.6 9 3.6s9-1.8 9-3.6"/><circle cx="12" cy="13" r=".8"/>',
+  'rocking-chair': '<path d="M8 4v9M16 4v9M8 6h8M8 9h8"/><path d="M6 13h12"/><path d="M8 13l-1 5M16 13l1 5"/><path d="M3 17.5c3 2 15 2 18 0"/>',
+  'olive-tree': '<path d="M8 16h8l-1 5H9z"/><path d="M12 16V9M12 12l-3-3M12 11l3-2.5"/><circle cx="8.5" cy="7.5" r="2.5"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="12" cy="5" r="2.5"/>',
+  desk: '<path d="M3 9h14M5 9v11M15 9v11M5 12h10"/><path d="M9.5 10.5h2"/><circle cx="19.5" cy="15" r="2"/><path d="M18.5 17l-.5 3M20.5 17l.5 3"/>',
+  'toy-chest': '<path d="M4 10h16v9H4z"/><path d="M3.5 10c0-3 3.8-4.5 8.5-4.5s8.5 1.5 8.5 4.5"/><path d="M11 12.5h2v2h-2z"/><path d="M4 15h7M13 15h7"/>',
+  easel: '<path d="M12 3v2M8 21l3.2-11M16 21l-3.2-11M12 15v6"/><path d="M6.5 5h11v9h-11z"/><path d="M8.5 12l2.5-3 2 2 1.5-1.5 2 2.5"/>',
 };
 
 function svg(inner, cls = '') {
@@ -117,7 +124,7 @@ export class DecorUI {
     const items = this.data.catalog[kind] || [];
     const chosen = (id) => (kind === 'pieces' ? this.draft.pieces.includes(id) : this.draft[kind] === id);
     body.innerHTML =
-      (kind === 'pieces' ? `<p class="fine dc-note">Up to ${this.data.maxPieces || 2} pieces, either side of him.</p>` : '') +
+      (kind === 'pieces' ? `<p class="fine dc-note">Up to ${this.data.maxPieces || 4} pieces. He gets up and uses them now and then.</p>` : '') +
       `<div class="dc-grid ${kind === 'pieces' ? 'pieces' : ''}">` +
       items
         .map((it) => {
@@ -147,8 +154,8 @@ export class DecorUI {
       if (i >= 0) p.splice(i, 1);
       else {
         p.push(id);
-        // a third piece takes the place of the one chosen first
-        while (p.length > (this.data.maxPieces || 2)) p.shift();
+        // one more than there is room for takes the place of the one chosen first
+        while (p.length > (this.data.maxPieces || 4)) p.shift();
       }
     } else this.draft[kind] = id;
     this.preview(this.draft);
@@ -196,7 +203,7 @@ export class DecorUI {
 }
 
 function clone(d) {
-  return { wall: d.wall, floor: d.floor, rug: d.rug, curtains: d.curtains, pieces: [...(d.pieces || [])] };
+  return { ...d, pieces: [...(d.pieces || [])] };
 }
 
 function lower(s) {

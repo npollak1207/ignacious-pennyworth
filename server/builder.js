@@ -35,7 +35,7 @@ import { testSkill, shrinkImage, warmUp, probeWithData, openDriver, renderPage }
 import { checkData, shapeText, isEmptyStorage, twin } from './datasafe.js';
 import { runTester, findingsText } from './tester.js';
 import { apiText, linkLibrary } from './library.js';
-import { wantsSketches, makeSketches, parseChoice } from './sketch.js';
+import { wantsSketches, makeSketches, parseChoice, fitSketch } from './sketch.js';
 import { claimPrepared } from './prepare.js';
 import { paint, PER_BUILD } from './art.js';
 import { noteBuildStarted } from './signals.js';
@@ -659,9 +659,19 @@ async function runBuild(b) {
     if (wantsSketches(spec, { revision: b.revision, origin: b.origin })) {
       const ts = Date.now();
       setPhase(b, 'sketching', 'Sketching three ways it could look');
+      // Sharp on a phone (twice the pixels), the whole page down to 1,600 px (not just the first screen), and with
+      // any box that cuts its words off let out first (fitSketch).
       const render = async (html) => {
-        const png = await renderPage({ html, viewport: { width: 412, height: 915, deviceScaleFactor: 1 } });
-        return (await shrinkImage(Buffer.from(png).toString('base64'), 'image/png', 640)).toString('base64');
+        const png = await renderPage({
+          html,
+          viewport: { width: 412, height: 915, deviceScaleFactor: 2 },
+          setup: async (page) => {
+            const h = await page.evaluate(fitSketch).catch(() => 915);
+            if (h > 915) await page.setViewport({ width: 412, height: Math.min(1600, h), deviceScaleFactor: 2 });
+          },
+        });
+        // (shrinkImage limits the longest side: 3,200 keeps the full 824 px width and only makes it a WebP)
+        return (await shrinkImage(Buffer.from(png).toString('base64'), 'image/png', 3200)).toString('base64');
       };
       let sk = b.prepared?.sketches?.variants?.length ? b.prepared.sketches : null;
       if (!sk) {

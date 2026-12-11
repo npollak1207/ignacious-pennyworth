@@ -425,9 +425,12 @@ export function history() {
   return readJSON(HISTORY, []);
 }
 
+// Her typed messages may be long (a page of code, a long email to look over): kept whole, up to this.
+export const MAX_TYPED = 100_000;
 export function addTurn(role, text, extra = {}) {
   text = String(text || '').trim();
   if (!text) return;
+  const cap = role === 'user' && extra.via === 'text' ? MAX_TYPED + 400 : 4000;
   const h = history();
   const last = h[h.length - 1];
   // Live transcripts arrive in fragments; merge into the last line when the same speaker keeps going.
@@ -435,9 +438,11 @@ export function addTurn(role, text, extra = {}) {
     last.text = (last.text + (/^[,.!?']/.test(text) ? '' : ' ') + text).replace(/\s+/g, ' ').slice(-4000);
     last.at = new Date().toISOString();
   } else {
-    h.push({ role, text: text.slice(0, 4000), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}), ...(extra.media?.length ? { media: extra.media } : {}) });
+    // typed: her own words when the line differs from them (a share, or pictures noted), for Edit and Try again
+    const typed = typeof extra.typed === 'string' && extra.typed.trim() !== text ? { typed: extra.typed.trim().slice(0, MAX_TYPED) } : {};
+    h.push({ role, text: text.slice(0, cap), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}), ...(extra.media?.length ? { media: extra.media } : {}), ...typed });
   }
-  while (h.length > 1500) h.shift();
+  while (h.length > 5000) h.shift();
   writeJSON(HISTORY, h);
 }
 
@@ -446,14 +451,35 @@ export function addTurn(role, text, extra = {}) {
 export function addMediaTurn(id, text, { via } = {}) {
   const h = history();
   h.push({ role: 'bear', text: String(text || '[Something he showed]').slice(0, 4000), media: String(id), at: new Date().toISOString(), ...(via ? { via } : {}) });
-  while (h.length > 1500) h.shift();
+  while (h.length > 5000) h.shift();
   writeJSON(HISTORY, h);
 }
 
+// Edit and Try again (typed chat): takes her last typed message, and everything after it (his reply and what he
+// showed), out of the conversation and returns it, to be asked again. null when the last thing she said was not
+// typed (a voice chat), or there is none.
+export function takeLastTyped({ since = null } = {}) {
+  const h = history();
+  let i = h.length - 1;
+  while (i >= 0 && h[i].role !== 'user') i--;
+  // (never from an earlier chat: since = when the current chat began)
+  if (i < 0 || h[i].via !== 'text' || (since && h[i].at < since)) return null;
+  const [turn] = h.splice(i);
+  writeJSON(HISTORY, h);
+  return turn;
+}
+// Her words of a typed line, without the notes of what she shared ("[shared a picture]").
+export const herWords = (t) =>
+  String(t?.typed ?? t?.text ?? '')
+    .replace(/\s*\[shared (?:a picture|\d+ pictures|a (?:document|recording|video): [^\]]*|\d+ documents[^\]]*)\]\s*/g, ' ')
+    .trim();
+
 // A page of the conversation for the conversation view: `limit` turns before `before` (oldest first), or, with
 // `q`, the turns that mention it (each with the reply that followed, for context), newest last.
-export function historyPage({ before, limit = 60, q } = {}) {
-  const h = history();
+export function historyPage({ before, limit = 60, q, from = null, to = null } = {}) {
+  let h = history();
+  // one chat (chats.js): the lines between its start and its end (search looks through all of them)
+  if (!q && (from || to)) h = h.filter((t) => (!from || t.at >= from) && (!to || t.at < to));
   limit = Math.max(1, Math.min(200, Number(limit) || 60));
   if (q) {
     const needle = String(q).toLowerCase().slice(0, 80);

@@ -2,8 +2,9 @@
 // The live voice path (live.js) uses the same persona and tools.
 import { ai, record, assertBudget, textOf } from './gemini.js';
 import { config, updateConfig } from './config.js';
+import { currentTurns, pastChatsLine } from './chats.js';
 import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn, addMediaTurn } from './memory.js';
-import { mediaDeclarations, runMediaTool, MEDIA_TOOLS, saveHerPictures, pictureParts, publicItem, historyText } from './media.js';
+import { mediaDeclarations, runMediaTool, MEDIA_TOOLS, saveHerPictures, keptPictures, pictureParts, publicItem, historyText } from './media.js';
 import { webDeclarations, runWebTool, WEB_TOOLS, sourcesFrom, saveSources, landSources, mergeGrounding, searched } from './web.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
@@ -26,8 +27,12 @@ import { lifemapBrief } from './lifemap.js';
 import { noteReply, noteToolResult, ideasFor, declineIdea, acceptedByRequest } from './gaps.js';
 import { recordAnswer } from './offers.js';
 import { handyDeclarations, runHandyTool, HANDY_TOOLS, placesReady } from './handy.js';
-import { docDeclarations, runDocTool, DOC_TOOLS, herDoc, storedDocParts } from './docs.js';
+import { docDeclarations, runDocTool, DOC_TOOLS, herDoc, storedDocParts, readDoc } from './docs.js';
 import { researchDeclarations, RESEARCH_TOOLS, startResearch } from './research.js';
+import { listDeclarations, LIST_TOOLS, runListTool } from './lists.js';
+import { watchDeclarations, WATCH_TOOLS, watchVideo, youtubeLinks } from './watch.js';
+import { studioDeclarations, STUDIO_TOOLS, runStudioTool } from './studio.js';
+import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady } from './google.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -48,7 +53,7 @@ export function personaParts(mode = 'live', opts = {}) {
   if (mode === 'live') {
     s.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking (a bedtime story is the one exception). No lists, no markdown, never read symbols or links aloud.');
   } else {
-    s.push('- This is a typed chat: your replies show in a chat and your sentences are also read aloud in your voice. For chatting, keep replies short: one to three sentences, like a friend (a bedtime story is the one exception). When she asks for something that is easier to read laid out (a recipe, steps, a packing list, a comparison, a plan, some code), give it properly: open with a sentence or two said like a friend, then simple Markdown (a short list, **bold** for the key words, a small table, a code block). Lists, tables and code are shown, not read aloud, so the opening sentence must make sense on its own. No headings unless it is long, and never a list just for chatting.');
+    s.push('- This is a typed chat: your replies show in a chat and your sentences are also read aloud in your voice. For chatting, keep replies short: one to three sentences, like a friend (a bedtime story is the one exception). When she asks for something that is easier to read laid out (a recipe, steps, a packing list, a comparison, a plan, some code), give it properly: open with a sentence or two said like a friend, then simple Markdown (a short list, **bold** for the key words, a small table, a code block). Lists, tables and code are shown, not read aloud, so the opening sentence must make sense on its own. No headings unless it is long, and never a list just for chatting. Maths is shown properly too: write any formula or symbol in LaTeX, inline between single dollar signs ($x^2 + 1$, $\\frac{3}{4}$, $\\pi r^2$) and a bigger worked line on its own between double dollar signs ($$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$), never as plain characters like x^2 or sqrt(x); a sum of money is just $5 written normally. Small formulas are read aloud in words, big ones are only shown.');
   }
   s.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
   s.push(`- Sound like a real person talking, not someone reading: contractions, sentences of different lengths, and a natural first reaction when it fits ("Oh no.", "Ooh!", "Mm.", "Ha!"). Start your replies in different ways (never two in a row the same) and say her name only now and then. Laugh softly when something is genuinely funny; sigh when something is sad. Don't announce what you're about to do ("let me think about that properly") unless you really stop to do it: just answer.`);
@@ -68,7 +73,10 @@ export function personaParts(mode = 'live', opts = {}) {
   if (/^en-GB$/i.test(c.accent || '')) s.push("- You are a British bear. You speak with a warm, gentle, well-spoken English accent from southern England (soft Received Pronunciation, like a kindly storyteller): British vowels and intonation in every word, never American. Not posh, never a caricature. British words come naturally (lovely, brilliant, cheers, fancy a..., proper, I reckon, a cuppa, mum) and you write with British spelling (favourite, colour, realise), but you never overdo it and you never make fun of how she talks.");
   s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, forecasts, opening hours, prices) instead of guessing; today\'s local weather is already in Right now. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
   s.push(
-    `- Everyday help. You can't send, book or buy anything yourself, but you get it one tap away: compose_message writes a text, WhatsApp or email and her own app opens with it filled in (she taps send); add_to_calendar gets an event ready for her calendar (she taps Save); make_document makes a PDF, Word document or text file she can open, print or send. timer runs kitchen timers; schedule_moment is for reminders at a time of day.${placesReady() ? ' find_places looks up real places near her (open now, hours, ratings, phone, directions): use it for "where", "is it open" and "near me" questions.' : ''} research looks into a bigger question properly and writes her a report with sources (a minute or two, in the background). play_sound plays rain, a fire, waves, wind, crickets, soft noise or a music-box lullaby on her device (lovely at bedtime: offer it, don't just start it). translator turns you into an interpreter for her and someone who speaks another language. Never say you sent, booked or saved something: say it's ready for her to tap.`,
+    `- Everyday help. You can't send, book or buy anything yourself, but you get it one tap away: compose_message writes a text, WhatsApp or email and her own app opens with it filled in (she taps send); ${gcalReady() ? 'add_to_calendar puts an event straight into her Google Calendar (when she asks; the card has Undo)' : 'add_to_calendar gets an event ready for her calendar (she taps Save)'}; make_document makes a PDF, Word document or text file she can open, print or send. timer runs kitchen timers; schedule_moment is for reminders at a time of day.${placesReady() ? ' find_places looks up real places near her (open now, hours, ratings, phone, directions): use it for "where", "is it open" and "near me" questions.' : ''} research looks into a bigger question properly and writes her a report with sources (a minute or two, in the background). play_sound plays rain, a fire, waves, wind, crickets, soft noise or a music-box lullaby on her device (lovely at bedtime: offer it, don't just start it). translator turns you into an interpreter for her and someone who speaks another language. Never say you sent, booked or saved something: say it's ready for her to tap.`,
+  );
+  s.push(
+    `- Lists: you keep her lists (shopping, to-do, packing, anything): update_list adds, ticks off and removes things ("add oat milk", "I got the eggs"), show_list shows one; she can tick them on her screen too. Videos: when she shares a YouTube link or asks about one, watch_video first, then talk about it like someone who watched it with her. Recordings and videos she shares from her phone you have already listened to or watched: their transcript and notes come with her message. make_song makes her a real sung song (write the lyrics yourself) and make_video a short video clip; both take a minute or two and cost a little, so only when she asks or would love it.${gmailReady() ? ' Her Gmail: check_email and read_email read it (never send or change anything), only when she asks about her email; never remember things from her email unless she asks.' : ''}`,
   );
   s.push(
     `- The web: when she sends or pastes a link, or asks what a page says, call read_link and answer from what the page actually says (names, numbers, ingredients and steps exactly as written). The sites a Google Search answer came from appear ${mode === 'live' ? 'on her screen' : 'under your answer'} for her to tap, and their addresses are in the conversation, so you can read_link one of them for the details. To give her something to open (a recipe, an article, a shop, a booking page), call show_link with an exact address you know is real; never make one up.`,
@@ -130,8 +138,10 @@ She can share pictures, links and notes with you from other apps. React to what 
   d.push(mems.length ? `What you remember (id in brackets):\n${mems.join('\n')}` : 'You do not remember anything yet. You are brand new, so get to know her!');
   if (notes.length) d.push(`\nYour diary from recent days:\n${notes.map((x) => `- ${x.at.slice(0, 10)}: ${x.text}`).join('\n')}`);
   // Typed chat sends the conversation itself, so only the voice path needs the last lines here.
+  const earlier = pastChatsLine();
+  if (earlier) d.push(`\n${earlier}`);
   if (mode === 'live') {
-    const recent = recentTurns(14);
+    const recent = currentTurns(14);
     if (recent.length) d.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => (t.role !== 'user' && typeof t.media === 'string' ? `(on her screen from you: ${clip(t.text, 200)})` : `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`)).join('\n')}`);
   }
   const taste = tasteLine();
@@ -172,7 +182,7 @@ export async function thinkBrief({ question = '', about = '' } = {}, { recent = 
   const map = lifemapBrief();
   if (map) lines.push(`Your map of her life:\n${clip(map, 2500)}`);
   lines.push(situationLines({ text: q }).join('\n'));
-  const talk = recentTurns(recent).map((t) => `${t.role === 'user' ? c.herName : 'You'}: ${clip(t.text, 300)}`);
+  const talk = currentTurns(recent).map((t) => `${t.role === 'user' ? c.herName : 'You'}: ${clip(t.text, 300)}`);
   if (talk.length) lines.push(`The conversation just now:\n${talk.join('\n')}`);
   return lines.join('\n\n');
 }
@@ -343,7 +353,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -372,6 +382,12 @@ async function runTool(name, args, fx, c) {
     if (HANDY_TOOLS.has(name)) return await runHandyTool(name, args, fx);
     if (DOC_TOOLS.has(name)) return await runDocTool(name, args, fx);
     if (RESEARCH_TOOLS.has(name)) return startResearch(args);
+    // A card that is already right there in the last few lines is not shown again (it updates itself).
+    const recent = (id) => recentTurns(4).some((t) => t.media === id);
+    if (LIST_TOOLS.has(name)) return runListTool(name, args, fx, { recent });
+    if (WATCH_TOOLS.has(name)) return await watchVideo(args, fx, { recent });
+    if (STUDIO_TOOLS.has(name)) return runStudioTool(name, args);
+    if (GOOGLE_TOOLS.has(name)) return await runGoogleTool(name, args);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });
@@ -523,9 +539,10 @@ async function runTool(name, args, fx, c) {
 // ---------- typed chat (quiet mode, and the fallback when live voice is unavailable) ----------
 // The pictures she shared in the last few turns (within two hours) go back in with her words, so a follow-up
 // question about them works; older ones are only described ("[shared a picture]").
+const LONG_KEEP = 6000;
 function historyContents(n = 20) {
   const out = [];
-  const turns = recentTurns(n);
+  const turns = currentTurns(n);
   let pics = 4;
   let docs = 2;
   const recentFrom = Math.max(0, turns.length - 8);
@@ -534,7 +551,10 @@ function historyContents(n = 20) {
     // replayed as his own text it would teach him to write such lines (or paste code) instead of using a tool.
     const shown = t.role !== 'user' && typeof t.media === 'string';
     const role = t.role === 'user' || shown ? 'user' : 'model';
-    const text = shown ? `[App record, not words from either of you: earlier you showed her ${clip(t.text, 400)}]` : t.text;
+    // A long message of hers (pasted code, a long email) goes back whole while it is one of the last few turns;
+    // older, it is shortened, so one big paste is not paid for again in every later reply.
+    const long = !shown && t.text.length > LONG_KEEP && i < turns.length - 4;
+    const text = shown ? `[App record, not words from either of you: earlier you showed her ${clip(t.text, 400)}]` : long ? `${t.text.slice(0, LONG_KEEP)}\n[…the rest of this long message (${t.text.length.toLocaleString('en-US')} characters in all) is not repeated here]` : t.text;
     const last = out.at(-1);
     if (last?.role === role) last.parts[0].text += `\n${text}`;
     else out.push({ role, parts: [{ text }] });
@@ -566,7 +586,7 @@ const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // senses: a few words from the camera about how she seems (only sent when she switched that on).
 // doing: what he was doing on her screen when she wrote ({ kind, ago } from the app; see situation.js doingLine).
-export async function textTurn({ text, image, images, docIds, onDelta, fx, senses = '', doing = null }) {
+export async function textTurn({ text, image, images, picIds, docIds, onDelta, fx, senses = '', doing = null }) {
   assertBudget();
   const c = config();
   // While the big model is rate limited (Tier 1 keys have tight per-minute limits), the fast one answers.
@@ -582,20 +602,30 @@ export async function textTurn({ text, image, images, docIds, onDelta, fx, sense
   const tLookup = Date.now() - t0;
   const userParts = [{ text: `[Context right now, not words from ${c.herName}:\n${dynamic}${extra.length ? `\nMemories that may matter here:\n${extra.map((f) => `- (${f.id}) ${f.text}`).join('\n')}` : ''}]` }];
   // Her pictures (uploaded, pasted, dropped or from the camera): kept for the conversation and looked at closely.
-  const pics = saveHerPictures([...(Array.isArray(images) ? images : []), ...(image?.data ? [image] : [])]);
+  // (Try again and Edit bring back the pictures of the message they replace: picIds.)
+  const pics = [...keptPictures(picIds), ...saveHerPictures([...(Array.isArray(images) ? images : []), ...(image?.data ? [image] : [])])].slice(0, 6);
   pics.forEach((p, i) => {
     if (pics.length > 1) userParts.push({ text: `Picture ${i + 1}:` });
     userParts.push({ inlineData: { mimeType: p.mime, data: p.data } });
   });
   // Her documents (PDF, Word, text; uploaded first, /api/docs): read in full.
   const papers = (Array.isArray(docIds) ? docIds : []).slice(0, 3).map(herDoc).filter(Boolean);
+  // A recording or video is listened to as it arrives; if that is still going, it is waited for (a few seconds).
+  const av = papers.filter((d) => d.kind === 'audio' || d.kind === 'video');
+  if (av.length) {
+    fx?.({ type: 'status', text: av.some((d) => d.kind === 'video') ? 'Watching your video…' : 'Listening…' });
+    await withTimeout(Promise.all(av.map((d) => readDoc(d).catch((e) => log('listening failed', clip(e.message, 160))))), 150_000, null);
+  }
   for (const d of papers) userParts.push(...storedDocParts(d.id));
+  // A YouTube link: he watches it with watch_video before talking about it.
+  const yt = youtubeLinks(text);
+  if (yt.length) userParts.push({ text: `[Her message has a YouTube link (${yt.join(', ')}): call watch_video before you say anything about the video.]` });
   userParts.push({ text: text || (papers.length ? `(She shared ${papers.length > 1 ? 'these documents' : 'this document'}.)` : pics.length > 1 ? `(She shared ${pics.length} pictures.)` : '(She shared a picture.)') });
   const contents = [...history, { role: 'user', parts: userParts }];
   const sharing = SHARED_ID.exec(text || '');
   const picNote = pics.length ? (pics.length > 1 ? `[shared ${pics.length} pictures]` : '[shared a picture]') : '';
-  const docNote = papers.map((d) => `[shared a document: ${d.name}]`).join(' ');
-  addTurn('user', sharing ? shareLabel(sharing[1]) : [text, picNote, docNote].filter(Boolean).join(' ') || '[shared a picture]', { via: 'text', newTurn: true, media: [...pics.map((p) => p.id), ...papers.map((d) => d.id)] });
+  const docNote = papers.map((d) => `[shared a ${d.kind === 'video' ? 'video' : d.kind === 'audio' ? 'recording' : 'document'}: ${d.name}]`).join(' ');
+  addTurn('user', sharing ? shareLabel(sharing[1]) : [text, picNote, docNote].filter(Boolean).join(' ') || '[shared a picture]', { via: 'text', newTurn: true, typed: text || '', media: [...pics.map((p) => p.id), ...papers.map((d) => d.id)] });
   const seeing = pics.length > 0 || contents.some((m) => m.parts.some((p) => p.inlineData && /^image\//.test(p.inlineData.mimeType)));
   const toolList = tools('text');
   // Code, pictures and graphics he shows become lines of the conversation (after her message, before his words).

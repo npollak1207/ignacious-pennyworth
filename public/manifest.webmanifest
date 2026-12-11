@@ -34,7 +34,18 @@
             "text/plain",
             ".txt",
             ".md",
-            ".csv"
+            ".csv",
+            "audio/*",
+            "video/*",
+            ".m4a",
+            ".mp3",
+            ".wav",
+            ".ogg",
+            ".aac",
+            ".mp4",
+            ".mov",
+            ".webm",
+            ".3gp"
           ]
         }
       ]

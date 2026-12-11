@@ -25,6 +25,7 @@ import { Spring, clamp, smooth, lerp, rnd, noise1, bell, DEG } from './bear/util
 import { Wardrobe } from './bear/outfits.js';
 import { GESTURES, ARM_GESTURES, SpeechActor, ListenActor, feelFace, Visemes, TouchPlay } from './bear/acting.js';
 import { Pastimes, PASTIMES } from './bear/pastimes.js';
+import { Walker } from './bear/walk.js';
 
 export { MOODS, ACTION_LEN };
 
@@ -166,6 +167,8 @@ export class Bear3D {
     this.vis = new Visemes();
     this.touchPlay = new TouchPlay();
     this.pastimes = new Pastimes(this);
+    // he gets up and goes to his furniture now and then (bear/walk.js)
+    this.walker = new Walker(this);
     this.lastInteract = 0;
 
     // --- animation state
@@ -280,7 +283,7 @@ export class Bear3D {
 
   // The stage draws smoother frames while this is true: he is talking, or doing something she asked for.
   busy() {
-    return this.time < (this.busyUntil || 0);
+    return this.time < (this.busyUntil || 0) || this.walker.busy();
   }
 
   // An action without counting as an interaction (his own idle moments).
@@ -361,8 +364,14 @@ export class Bear3D {
   // gets it, so he can say what she saw him doing ("I was just finishing my tea").
   doing() {
     const p = this.pastimes;
+    const w = this.walker;
     if (p.name) return { kind: p.name, ago: 0 };
-    if (p.lastName && p.lastEndAt != null && p.lastRan > 4 && this.time - p.lastEndAt < 90) return { kind: p.lastName, ago: Math.round(this.time - p.lastEndAt) };
+    if (w.doing) return { kind: w.doing, ago: 0 };
+    // what he stopped doing most recently (a pastime, or a visit to his furniture)
+    const pEnd = p.lastName && p.lastEndAt != null && p.lastRan > 4 ? p.lastEndAt : -Infinity;
+    const wEnd = w.lastDoing && w.lastRan > 4 ? w.lastEnd : -Infinity;
+    if (wEnd > pEnd && this.time - wEnd < 90) return { kind: w.lastDoing, ago: Math.round(this.time - wEnd) };
+    if (pEnd > -Infinity && this.time - pEnd < 90) return { kind: p.lastName, ago: Math.round(this.time - pEnd) };
     return null;
   }
 
@@ -746,7 +755,7 @@ export class Bear3D {
     T.lRaise += noise1(t * 0.2, 5) * 0.03;
     T.rRaise += noise1(t * 0.2, 6) * 0.03;
     const busyTouch = this.touchPlay.active;
-    if (this.pastimes.active || busyTouch) this.nextIdle = Math.max(this.nextIdle, t + rnd(6, 12));
+    if (this.pastimes.active || this.walker.active || busyTouch) this.nextIdle = Math.max(this.nextIdle, t + rnd(6, 12));
     if (!still && this.mode === 'idle' && !this.talking && t > this.nextIdle && !this.actions.length) {
       this.nextIdle = t + rnd(9, 20);
       const pool = ['nod', 'peek', 'giggle', 'shrug', 'wave', 'yawn'];
@@ -762,8 +771,12 @@ export class Bear3D {
     const free = !still && this.mode === 'idle' && !this.bedtime && !this.talking && !busyTouch;
     const quiet = free && t - this.lastInteract > 20 && !acting;
     if (this.pastimes.cur?.name === 'window') this.windowDir();
-    this.pastimes.update(dt, t, T, S, quiet || (this.pastimes.active && free));
+    const walking = this.walker.active;
+    this.pastimes.update(dt, t, T, S, !walking && (quiet || (this.pastimes.active && free)));
     if (this.pastimes.burst) this.burst(this.pastimes.burst, 1);
+    // getting up and going to his furniture (never in the middle of a pastime; anything she does sends him home)
+    this.walker.update(dt, t, T, S, quiet && !this.pastimes.active && this.stage?.roomVisible !== false, quiet);
+    if (this.walker.burst) this.burst(this.walker.burst, 1);
 
     // --- touch: leaning into a stroke, squirming when tickled, holding her hand
     const tb = this.touchPlay.apply(dt, t, T, S, this.cam);
@@ -1061,7 +1074,7 @@ export class Bear3D {
     const lift = Math.max(0, C.rootY.x);
     const k2 = 1 - clamp(lift / 0.06, 0, 0.6);
     this.contact.scale.setScalar(0.85 + 0.15 * k2);
-    this.contact.material.opacity = 0.5 * k2;
+    this.contact.material.opacity = 0.5 * k2 * this.walker.floorShadow();
     this.contact.position.x = C.rootX.x;
 
     this.particles.update(dt, this.stage?.camera, this.group);

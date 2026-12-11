@@ -14,9 +14,18 @@ const SILL_Y = L.Y0;
 const SILL_Z = L.WZ - 0.06;
 
 // where keepsakes step aside to when a piece of furniture she chose stands in a spot ('a' right, 'b' left)
+// Where a keepsake steps aside to when furniture stands in its way: [spots that must all be taken, where it
+// goes], the first that fits wins.
 const SHIFT = {
-  tall: { 'one-month': ['b', [-0.5, 0, -1.27, 0.3]], 'hundred-days': ['a', [0.55, 0, -1.22, 2.2]] },
-  wide: { 'hundred-days': ['b', [-0.97, 0, -1.2, 0.4]], 'fifty-memories': ['b', [-0.36, 0, -0.5, 0.3]] },
+  tall: {
+    'one-month': [['bd', [-0.47, 0, -1.0, 0.3]], ['b', [-0.5, 0, -1.27, 0.3]]],
+    'hundred-days': [['ac', [0.47, 0, -0.98, 2.2]], ['a', [0.55, 0, -1.22, 2.2]]],
+  },
+  wide: {
+    'one-month': [['c', [1.42, 0, -0.95, -0.6]]],
+    'hundred-days': [['bd', [-0.8, 0, -0.88, 0.4]], ['b', [-0.97, 0, -1.2, 0.4]], ['d', [-0.74, 0, -1.18, 0.4]]],
+    'fifty-memories': [['b', [-0.36, 0, -0.5, 0.3]]],
+  },
 };
 
 // spots for the tall (phone) and wide (desktop) framings: [x, y, z, rotY]
@@ -463,8 +472,8 @@ export class Props {
     for (const [id, spot] of Object.entries(SPOTS)) {
       const g = id === 'hook' ? this.hook.group : this.built[id];
       if (!g) continue;
-      const sh = SHIFT[mode][id];
-      const [x, y, z, ry] = sh && this.busy[sh[0]] ? sh[1] : spot[mode];
+      const sh = (SHIFT[mode][id] || []).find(([need]) => [...need].every((k) => this.busy[k]));
+      const [x, y, z, ry] = sh ? sh[1] : spot[mode];
       g.position.set(x, y, z);
       g.rotation.y = ry;
     }
@@ -474,9 +483,17 @@ export class Props {
 
   // furniture she chose stands in spot a (right of him) and/or b (left): keepsakes there step aside
   setBusy(busy) {
-    if (busy.a === this.busy.a && busy.b === this.busy.b) return;
-    this.busy = { a: !!busy.a, b: !!busy.b };
+    const next = { a: !!busy.a, b: !!busy.b, c: !!busy.c, d: !!busy.d };
+    if (Object.keys(next).every((k) => next[k] === !!this.busy[k])) return;
+    this.busy = next;
     this.place(true);
+  }
+
+  // keepsakes standing on the floor (he walks round them)
+  floorThings(out = []) {
+    out.length = 0;
+    for (const [id, g] of Object.entries(this.built)) if (g?.visible && SPOTS[id] && g.position.y < 0.05) out.push(g);
+    return out;
   }
 
   // --------------------------------------------------------------------------------------------- seasons

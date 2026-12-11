@@ -35,7 +35,14 @@ import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
-import { saveHerDocs } from './docs.js';
+import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
+import { takeLastTyped, herWords, MAX_TYPED } from './memory.js';
+import { chatRange, chatSince, listChats, newChat, nameWaitingChats } from './chats.js';
+import { allLists, getList, changeList, publicList } from './lists.js';
+import { suggestReplies } from './suggest.js';
+import { googleStatus, authStart, authFinish, disconnectGoogle, deleteCalendarEvent } from './google.js';
+import { refreshCalendar } from './calendar.js';
+import { updateMedia } from './media.js';
 import { initTimers, timersNow, cancelTimer } from './timers.js';
 
 const PORT = +process.env.PORT || 8787;
@@ -210,20 +217,33 @@ function state() {
     timers: timersNow(),
     places: !!process.env.GOOGLE_PLACES_KEY,
     maps: !!process.env.GOOGLE_MAPS_KEY,
+    google: googleStatus(),
     remote: remote(),
     keepAwake: c.keepAwake !== false,
   };
 }
 
 // Streams a file, or answers 404 if it isn't a regular file (a folder would crash the stream).
-function sendFile(res, file, headers) {
+// With the request, a Range is answered (audio and video players skip about with them).
+function sendFile(res, file, headers, req) {
   let st;
   try {
     st = fs.statSync(file);
   } catch {}
   if (!st?.isFile()) return sendJSON(res, 404, { error: 'not found' });
-  res.writeHead(200, headers);
-  fs.createReadStream(file)
+  const r = req && /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+  let opts;
+  if (r && (r[1] || r[2]) && st.size) {
+    const start = r[1] === '' ? Math.max(0, st.size - +r[2]) : +r[1];
+    const end = r[1] === '' || r[2] === '' ? st.size - 1 : Math.min(+r[2], st.size - 1);
+    if (start > end || start >= st.size) {
+      res.writeHead(416, { 'content-range': `bytes */${st.size}` });
+      return res.end();
+    }
+    res.writeHead(206, { ...headers, 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${st.size}`, 'content-length': end - start + 1 });
+    opts = { start, end };
+  } else res.writeHead(200, req ? { ...headers, 'accept-ranges': 'bytes', 'content-length': st.size } : headers);
+  fs.createReadStream(file, opts)
     .on('error', (e) => {
       log('file stream failed', path.basename(file), e.code || e.message);
       res.destroy();
@@ -351,7 +371,7 @@ async function api(req, res, url, p, m) {
       return sendFile(res, f.file, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; sandbox allow-popups allow-popups-to-escape-sandbox", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     }
     // An SVG is only ever shown as an image; opened on its own it still cannot run anything.
-    return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' });
+    return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' }, req);
   }
   if (p === '/api/code/languages' && m === 'GET') return sendJSON(res, 200, { languages: codeLanguages() });
 
@@ -370,19 +390,124 @@ async function api(req, res, url, p, m) {
   if (p === '/api/docs' && m === 'POST') {
     const body = await readBody(req, 3 * 14 * 1024 * 1024);
     const saved = saveHerDocs(Array.isArray(body.docs) ? body.docs : []);
-    if (!saved.length) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files work, up to 10 MB.' });
+    if (!saved.length) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
     return sendJSON(res, 200, { docs: saved.map(({ id, name, kind }) => ({ id, name, kind })) });
+  }
+  // A recording or a video (or any file she shares), sent as itself rather than as text: its name in a header,
+  // which a page on another site cannot send without asking first.
+  if (p === '/api/docs/raw' && m === 'POST') {
+    const name = (() => {
+      try {
+        return decodeURIComponent(String(req.headers['x-file-name'] || ''));
+      } catch {
+        return '';
+      }
+    })();
+    if (!name) return sendJSON(res, 400, { error: 'no file name' });
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > MAX_AV_BYTES) return sendJSON(res, 413, { error: 'That file is too big (up to 100 MB).' });
+      chunks.push(c);
+    }
+    const saved = saveHerFile(name, Buffer.concat(chunks));
+    if (!saved) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
+    return sendJSON(res, 200, { docs: [{ id: saved.id, name: saved.name, kind: saved.kind }] });
+  }
+
+  // Lists he keeps for her (lists.js): the cards read and change them.
+  if (p === '/api/lists' && m === 'GET') return sendJSON(res, 200, { lists: allLists().map(publicList) });
+  if ((mm = p.match(/^\/api\/lists\/(l[a-z0-9]{4,24})$/))) {
+    if (m === 'GET') {
+      const l = getList(mm[1]);
+      return l ? sendJSON(res, 200, publicList(l)) : sendJSON(res, 404, { error: 'That list is gone.' });
+    }
+    if (m === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const l = changeList(mm[1], { add: typeof b.add === 'string' ? b.add : '', item: typeof b.item === 'string' ? b.item : '', done: typeof b.done === 'boolean' ? b.done : undefined, remove: !!b.remove, clearDone: !!b.clearDone, rename: typeof b.rename === 'string' ? b.rename : '' });
+      return l ? sendJSON(res, 200, l) : sendJSON(res, 404, { error: 'That list is gone.' });
+    }
+  }
+
+  // Follow-ups she might tap under his last typed answer (suggest.js).
+  if (p === '/api/chat/suggest' && m === 'POST') return sendJSON(res, 200, { chips: await suggestReplies() });
+
+  // Her Google account (google.js). The sign-in is done on this computer: Google sends it back to 127.0.0.1.
+  if (p === '/api/google' && m === 'GET') return sendJSON(res, 200, { ...googleStatus(), here: isLocal(req) });
+  if (p === '/api/google/connect' && m === 'GET') {
+    if (!isLocal(req)) return sendJSON(res, 403, { error: 'Connect her Google account on the computer he lives on.' });
+    try {
+      const url = authStart(`http://127.0.0.1:${req.socket.localPort}/api/google/callback`);
+      res.writeHead(302, { location: url, 'cache-control': 'no-store' });
+      return res.end();
+    } catch (e) {
+      return sendJSON(res, 400, { error: e.message });
+    }
+  }
+  if (p === '/api/google/callback' && m === 'GET') {
+    let ok = false;
+    if (isLocal(req) && url.searchParams.get('code')) {
+      try {
+        await authFinish({ code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+        ok = true;
+        refreshCalendar().catch(() => {});
+      } catch (e) {
+        log('google sign-in failed', clip(e.message, 160));
+      }
+    }
+    res.writeHead(302, { location: `/?google=${ok ? 'connected' : 'failed'}`, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (p === '/api/google/disconnect' && m === 'POST') {
+    const st = await disconnectGoogle();
+    refreshCalendar().catch(() => {});
+    return sendJSON(res, 200, st);
+  }
+  // Undo on a card of an event he put in her Google Calendar.
+  if (p === '/api/google/calendar/undo' && m === 'POST') {
+    const b = await readBody(req, 8 * 1024);
+    const it = getMedia(String(b.id || ''));
+    const added = it?.kind === 'event' && it.card?.added;
+    if (!added?.id || added.undone) return sendJSON(res, 400, { error: 'Nothing to undo.' });
+    try {
+      await deleteCalendarEvent(added.id);
+    } catch (e) {
+      if (e.status !== 404 && e.status !== 410) return sendJSON(res, 502, { error: 'Google Calendar could not be reached; try again.' });
+    }
+    it.card.added = { ...added, undone: true };
+    it.line = String(it.line || '').replace('An event he put in her Google Calendar', 'An event he put in her Google Calendar (she took it out again)');
+    updateMedia(it);
+    refreshCalendar().catch(() => {});
+    return sendJSON(res, 200, publicItem(it));
   }
 
   if (p === '/api/chat' && m === 'POST') {
     const body = await readBody(req);
     const s = sse(res);
+    let text = clip(body.text, MAX_TYPED);
+    let docIds = Array.isArray(body.docs) ? body.docs.map(String).slice(0, 3) : undefined;
+    let picIds;
+    // Try again / Edit: her last typed message (and his answer) come out of the conversation and are asked again,
+    // with the pictures and documents it had.
+    if (body.redo === 'retry' || body.redo === 'edit') {
+      const was = takeLastTyped({ since: chatSince() });
+      if (!was) {
+        s.send('error', { kind: 'redo', message: 'There is no typed message to ask again.' });
+        return s.end();
+      }
+      const media = Array.isArray(was.media) ? was.media : [];
+      if (body.redo === 'retry') text = herWords(was);
+      picIds = media.filter((id) => getMedia(id)?.kind === 'photo');
+      docIds = [...media.filter((id) => getMedia(id)?.kind === 'doc'), ...(docIds || [])].slice(0, 3);
+    }
     try {
       await textTurn({
-        text: clip(body.text, 4000),
+        text,
         image: body.image,
         images: Array.isArray(body.images) ? body.images.slice(0, 6) : undefined,
-        docIds: Array.isArray(body.docs) ? body.docs.map(String).slice(0, 3) : undefined,
+        picIds,
+        docIds,
         senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
         doing: body.doing && typeof body.doing === 'object' ? { kind: String(body.doing.kind || ''), ago: +body.doing.ago } : null,
         onDelta: (t) => s.send('delta', { text: t }),
@@ -523,7 +648,17 @@ async function api(req, res, url, p, m) {
   }
 
   if (p === '/api/memory' && m === 'GET') return sendJSON(res, 200, { facts: publicFacts(), diary: diary().slice(-60), history: history().slice(-80) });
-  if (p === '/api/history' && m === 'GET') return sendJSON(res, 200, historyPage({ before: url.searchParams.get('before'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') }));
+  if (p === '/api/history' && m === 'GET') {
+    // one chat: the current one (the default) or an earlier one by id; a search looks through all of them
+    const range = chatRange(url.searchParams.get('chat') || 'current');
+    if (!range) return sendJSON(res, 404, { error: 'There is no such chat.' });
+    return sendJSON(res, 200, { ...historyPage({ before: url.searchParams.get('before'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q'), from: range.from, to: range.to }), chat: range });
+  }
+  if (p === '/api/chats' && m === 'GET') {
+    nameWaitingChats().catch(() => {}); // any chat not named yet (the model was busy or offline then)
+    return sendJSON(res, 200, listChats());
+  }
+  if (p === '/api/chats/new' && m === 'POST') return sendJSON(res, 200, newChat());
   if ((mm = p.match(/^\/api\/memory\/(m[a-z0-9]+)$/)) && m === 'DELETE') return sendJSON(res, 200, forget({ fact_id: mm[1] }));
   if ((mm = p.match(/^\/api\/memory\/(m[a-z0-9]+)\/pin$/)) && m === 'POST') {
     const body = await readBody(req);

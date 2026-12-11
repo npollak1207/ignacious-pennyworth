@@ -77,7 +77,7 @@ export function publicItem(item) {
     ...(kind === 'link' ? { url: item.url, site: item.site, description: item.description, note: item.note } : {}),
     ...(kind === 'links' ? { sources: item.sources, queries: item.queries } : {}),
     // cards from his everyday helpers (handy.js, research.js): a message to send, an event, places, a report
-    ...(CARD_KINDS.has(kind) ? { card: item.card } : {}),
+    ...(CARD_KINDS.has(kind) || LIVE_KINDS.has(kind) ? { card: item.card } : {}),
     ...(kind === 'doc' ? { from: 'her', name: item.name, docKind: item.docKind } : {}),
     files: (item.files || []).map((f) => ({ name: f.name, mime: f.mime, bytes: f.bytes, url: `/api/media/${id}/${encodeURIComponent(f.name)}` })),
   };
@@ -97,10 +97,13 @@ export function historyText(item) {
     if (!item.sources?.length) return `[He searched Google for: ${(item.queries || []).join('; ')}]`;
     return `[Sources of his answer${item.queries?.length ? ` (searched: ${item.queries.join('; ')})` : ''}: ${item.sources.map((s) => `${s.title} <${s.url}>`).join(', ')}]`;
   }
-  if (CARD_KINDS.has(item.kind) || item.kind === 'doc') return item.line || '[Something he showed]';
+  if (CARD_KINDS.has(item.kind) || LIVE_KINDS.has(item.kind) || item.kind === 'doc') return item.line || '[Something he showed]';
   return '[Something he showed]';
 }
 export const CARD_KINDS = new Set(['message', 'event', 'places', 'report', 'document']);
+// Shown by their own code on her screen (media-ui.js): a list (lists.js), a song or a video he made
+// (studio.js), a YouTube video he watched (watch.js).
+export const LIVE_KINDS = new Set(['list', 'song', 'video', 'youtube']);
 
 // The page an HTML graphic runs in (served with the skill frames' locked-down policy).
 export function mediaFrameHtml(id) {
@@ -299,6 +302,20 @@ export function saveHerPictures(images = []) {
     const mime = `image/${kind}`;
     const item = save({ kind: 'photo', from: 'her', title: 'A picture she shared' }, [{ name: `photo.${kind.replace('jpeg', 'jpg')}`, mime, buf }]);
     out.push({ id: item.id, mime, data: buf.toString('base64') });
+  }
+  return out;
+}
+
+// Pictures she shared before, by id, in the shape saveHerPictures gives (Try again and Edit send them again).
+export function keptPictures(ids = []) {
+  const out = [];
+  for (const id of Array.isArray(ids) ? ids.slice(0, MAX_PICTURES) : []) {
+    const it = getMedia(id);
+    const f = it?.kind === 'photo' && it.files?.[0];
+    if (!f) continue;
+    try {
+      out.push({ id, mime: f.mime, data: fs.readFileSync(path.join(dirOf(id), f.name)).toString('base64') });
+    } catch {}
   }
   return out;
 }

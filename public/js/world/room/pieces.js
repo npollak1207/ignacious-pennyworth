@@ -1,5 +1,6 @@
 // The furniture she can give his room (a small armchair, a side table with a lamp, a gramophone, a globe, a low
-// bookcase, a fern on a stand, a cat bed) and the rugs (a striped wool flatweave, a Persian, a sheepskin; the
+// bookcase, a fern on a stand, a cat bed, a little bed, a floor cushion, a rocking chair, an olive tree, a writing
+// desk, a toy chest, a painting easel) and the rugs (a striped wool flatweave, a Persian, a sheepskin; the
 // braided one is part of the room). All sized for a bear about 45 cm tall, modelled in code, origin on the floor
 // at the middle of the footprint, front toward +z. Each piece is a few merged meshes (one per material), so a
 // piece costs three or four draw calls, and every material is one the room already has a program for, so a
@@ -414,6 +415,198 @@ const BUILD = {
   },
 };
 
+// ------------------------------------------------------------------------------------------ newer pieces
+Object.assign(BUILD, {
+  // a little bed: oak head- and footboards with turned posts, a mattress, a folded-back quilt and a pillow
+  bed(K) {
+    const g = new THREE.Group();
+    const W = 0.36;
+    const D = 0.62;
+    const wood = [rbox(W, 0.28, 0.024, 0, 0.14, -D / 2 + 0.012, 0.008), rbox(W, 0.16, 0.024, 0, 0.08, D / 2 - 0.012, 0.008), box(0.02, 0.05, D - 0.05, -W / 2 + 0.012, 0.075, 0), box(0.02, 0.05, D - 0.05, W / 2 - 0.012, 0.075, 0)];
+    for (const [x, z, h] of [[-1, -1, 0.31], [1, -1, 0.31], [-1, 1, 0.18], [1, 1, 0.18]]) {
+      const post = lathe([[0, 0], [0.014, 0], [0.014, h - 0.02], [0.02, h - 0.008], [0.012, h + 0.012], [0, h + 0.017]], 12);
+      post.translate(x * (W / 2 - 0.004), 0, z * (D / 2 - 0.012));
+      wood.push(post);
+    }
+    g.add(part(merge(wood), K.wood));
+    g.add(part(fabricUV(rbox(W - 0.03, 0.046, D - 0.06, 0, 0.098, 0, 0.018)), K.fabric(0xefe6d6), { cast: false }));
+    const q0 = D / 2 - 0.03 - D * 0.6;
+    g.add(part(fabricUV(rbox(W - 0.012, 0.018, D * 0.6, 0, 0.128, q0 + D * 0.3, 0.009)), K.fabric(0x7d9a83)));
+    g.add(part(fabricUV(rbox(W - 0.008, 0.022, 0.05, 0, 0.132, q0 + 0.024, 0.01)), K.fabric(0xe9dcc6), { cast: false }));
+    g.add(part(fabricUV(rbox(0.2, 0.045, 0.1, 0, 0.14, -D / 2 + 0.085, 0.02)), K.fabric(0xf4ecdf), { cast: false }));
+    return g;
+  },
+
+  // a big round floor cushion with piping and a button
+  'floor-cushion'(K) {
+    const g = new THREE.Group();
+    const c = lathe([[0, 0.004], [0.11, 0.004], [0.135, 0.015], [0.145, 0.04], [0.135, 0.065], [0.11, 0.076], [0, 0.079]], 40);
+    g.add(part(fabricUV(c), K.fabric(0xb4613f)));
+    const btn = new THREE.SphereGeometry(0.012, 12, 8);
+    btn.scale(1, 0.5, 1);
+    btn.translate(0, 0.079, 0);
+    const pipe = new THREE.TorusGeometry(0.145, 0.004, 6, 56);
+    pipe.rotateX(PI / 2);
+    pipe.translate(0, 0.04, 0);
+    g.add(part(merge([fabricUV(btn), fabricUV(pipe)]), K.fabric(0xe8d3a8), { cast: false }));
+    return g;
+  },
+
+  // a wooden rocking chair with spindles, arms and a blue seat pad
+  'rocking-chair'(K) {
+    const g = new THREE.Group();
+    const W = 0.28;
+    const D = 0.22;
+    const w = [rbox(W, 0.018, D, 0, 0.16, 0.01, 0.006), rbox(W + 0.02, 0.034, 0.02, 0, 0.445, -D / 2 - 0.03, 0.008)];
+    for (const sx of [-1, 1]) w.push(strut([sx * (W / 2 - 0.012), 0.16, -D / 2 + 0.02], [sx * (W / 2 - 0.005), 0.45, -D / 2 - 0.03], 0.009, 0.008));
+    for (let i = -2; i <= 2; i++) w.push(strut([i * 0.04, 0.17, -D / 2 + 0.02], [i * 0.042, 0.43, -D / 2 - 0.028], 0.0045, 0.004));
+    for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) w.push(strut([x * (W / 2 - 0.015), 0.155, z * (D / 2 - 0.02)], [x * (W / 2 - 0.01), 0.022, z * (D / 2 - 0.01)], 0.008, 0.007));
+    for (const sx of [-1, 1]) {
+      const pts = [];
+      for (let i = 0; i <= 8; i++) {
+        const u = (i / 8) * 2 - 1;
+        pts.push(new THREE.Vector3(sx * (W / 2 - 0.01), 0.012 + 0.03 * u * u, u * 0.18));
+      }
+      const t = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.008, 6, false);
+      metreUV(t, 1);
+      w.push(t);
+      w.push(strut([sx * (W / 2 + 0.004), 0.28, -D / 2 + 0.015], [sx * (W / 2 + 0.012), 0.275, D / 2 - 0.005], 0.009, 0.009));
+      w.push(strut([sx * (W / 2 - 0.004), 0.165, D / 2 - 0.02], [sx * (W / 2 + 0.012), 0.275, D / 2 - 0.005], 0.007, 0.007));
+    }
+    g.add(part(merge(w), K.wood));
+    g.add(part(fabricUV(rbox(W - 0.025, 0.022, D - 0.03, 0, 0.18, 0.012, 0.01)), K.fabric(0x5f7a8a), { cast: false }));
+    return g;
+  },
+
+  // a little olive tree in a terracotta pot (the leaves stir in the draught, like the fern)
+  'olive-tree'(K) {
+    const g = new THREE.Group();
+    g.add(part(lathe([[0, 0.002], [0.07, 0.002], [0.075, 0.01], [0.09, 0.13], [0.1, 0.135], [0.1, 0.15], [0.088, 0.152], [0.085, 0.14], [0, 0.14]], 32), K.clay));
+    const soil = new THREE.CircleGeometry(0.086, 24);
+    soil.rotateX(-PI / 2);
+    soil.translate(0, 0.142, 0);
+    metreUV(soil, 1);
+    const trunk = [soil, strut([0, 0.14, 0], [0.02, 0.38, 0.01], 0.014, 0.008, 0.02), strut([0.012, 0.3, 0.006], [-0.06, 0.5, -0.01], 0.007, 0.004, 0.015), strut([0.02, 0.36, 0.01], [0.07, 0.55, 0.02], 0.006, 0.004, 0.01), strut([0.02, 0.38, 0.01], [0.0, 0.62, -0.01], 0.006, 0.003, 0.01)];
+    g.add(part(merge(trunk), K.dark, { cast: false }));
+    const R = rng(11);
+    const leaves = [];
+    for (const [cx, cy, cz, r] of [[0.02, 0.5, 0, 0.085], [-0.06, 0.53, -0.02, 0.07], [0.07, 0.57, 0.02, 0.075], [0, 0.63, -0.01, 0.07], [-0.02, 0.44, 0.03, 0.06]]) {
+      for (let i = 0; i < 46; i++) {
+        const l = new THREE.PlaneGeometry(0.009, 0.034);
+        l.rotateZ((R() - 0.5) * 2.4);
+        l.rotateX((R() - 0.5) * 1.6);
+        l.rotateY(R() * PI * 2);
+        const a = R() * PI * 2;
+        const b = Math.acos(2 * R() - 1);
+        const d = r * Math.cbrt(R());
+        l.translate(cx + d * Math.sin(b) * Math.cos(a), cy + d * Math.cos(b) * 0.8, cz + d * Math.sin(b) * Math.sin(a));
+        leaves.push(l);
+      }
+    }
+    g.add(part(merge(leaves), K.fern));
+    return g;
+  },
+
+  // a small writing desk with a drawer, an inkwell and a book, and a round stool in front
+  desk(K) {
+    const g = new THREE.Group();
+    const W = 0.32;
+    const Dd = 0.17;
+    const H = 0.25;
+    const zd = -0.1;
+    const w = [rbox(W, 0.018, Dd, 0, H - 0.009, zd, 0.005), box(W - 0.04, 0.05, Dd - 0.02, 0, H - 0.045, zd)];
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const l = lathe([[0, 0], [0.008, 0], [0.011, 0.2], [0.014, 0.215], [0, 0.222]], 10);
+      l.translate(x * (W / 2 - 0.02), 0, zd + z * (Dd / 2 - 0.02));
+      w.push(l);
+    }
+    const st = [lathe([[0, 0.118], [0.065, 0.118], [0.07, 0.125], [0.068, 0.135], [0, 0.137]], 24)];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * PI * 2 + 0.3;
+      st.push(strut([Math.cos(a) * 0.04, 0.12, Math.sin(a) * 0.04], [Math.cos(a) * 0.065, 0, Math.sin(a) * 0.065], 0.007, 0.006));
+    }
+    const stool = merge(st);
+    stool.translate(0, 0, 0.12);
+    w.push(stool);
+    g.add(part(merge(w), K.wood));
+    g.add(part(box(0.14, 0.032, 0.004, 0, H - 0.045, zd + Dd / 2 - 0.008), K.dark, { cast: false }));
+    const knob = new THREE.SphereGeometry(0.006, 10, 8);
+    knob.translate(0, H - 0.045, zd + Dd / 2 - 0.002);
+    g.add(part(knob, K.brass, { cast: false }));
+    const ink = lathe([[0, 0], [0.014, 0], [0.014, 0.015], [0.006, 0.02], [0.006, 0.026], [0, 0.026]], 12);
+    ink.translate(0.1, H, zd);
+    g.add(part(ink, K.black, { cast: false }));
+    const book = box(0.09, 0.02, 0.064, 0, 0, 0);
+    book.rotateY(0.25);
+    book.translate(-0.07, H + 0.01, zd + 0.01);
+    g.add(part(book, K.spines, { cast: false }));
+    return g;
+  },
+
+  // a painted toy chest with a brass hasp
+  'toy-chest'(K) {
+    const g = new THREE.Group();
+    const W = 0.28;
+    const H = 0.13;
+    const D = 0.16;
+    g.add(part(fabricUV(merge([rbox(W, H, D, 0, H / 2 + 0.014, 0, 0.008), rbox(W + 0.01, 0.03, D + 0.01, 0, H + 0.03, 0, 0.012)])), K.fabric(0x8fa9bd)));
+    const feet = [];
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) feet.push(box(0.024, 0.016, 0.024, x * (W / 2 - 0.016), 0.008, z * (D / 2 - 0.016)));
+    g.add(part(merge(feet), K.dark, { cast: false }));
+    g.add(part(merge([box(0.026, 0.04, 0.006, 0, H + 0.008, D / 2 + 0.005), box(W + 0.012, 0.012, 0.004, 0, H * 0.45, D / 2 + 0.003)]), K.brass, { cast: false }));
+    return g;
+  },
+
+  // a little painting easel: an A-frame, a ledge and a canvas with a few soft daubs on it
+  easel(K) {
+    const g = new THREE.Group();
+    const w = [
+      strut([-0.075, 0.005, 0.04], [-0.012, 0.52, -0.01], 0.008, 0.006),
+      strut([0.075, 0.005, 0.04], [0.012, 0.52, -0.01], 0.008, 0.006),
+      strut([0, 0.005, -0.12], [0, 0.48, -0.02], 0.007, 0.006),
+      rbox(0.2, 0.012, 0.035, 0, 0.2, 0.026, 0.004),
+      box(0.15, 0.012, 0.012, 0, 0.47, 0.002),
+    ];
+    g.add(part(merge(w), K.wood));
+    const canvas = rbox(0.21, 0.26, 0.016, 0, 0.335, 0.028, 0.003);
+    canvas.rotateX(-0.06);
+    g.add(part(canvas, K.fabric(0xf6f0e4)));
+    // daubs: a sun, a hill and a little tree, as flat discs just proud of the canvas
+    const daub = (hex, x, y, r, sx = 1) => {
+      const d = new THREE.CircleGeometry(r, 18);
+      d.scale(sx, 1, 1);
+      d.translate(x, y, 0.0375);
+      d.rotateX(-0.06);
+      g.add(part(d, K.fabric(hex), { cast: false }));
+    };
+    daub(0xe0a24a, 0.05, 0.42, 0.022);
+    daub(0x86a074, -0.01, 0.27, 0.07, 1.5);
+    daub(0x5e7d5a, -0.05, 0.33, 0.022);
+    daub(0x9dbbd0, 0.0, 0.38, 0.05, 1.8);
+    return g;
+  },
+});
+
+// What he does at each piece when he gets up and goes to it (bear/walk.js): sit on it, lie in it, or stand in
+// front of it and look (or dance, or spin the globe). `at` is where his seat goes, in the piece's own space
+// (front toward +z); `face` is which way he faces there (0 = out of the piece, PI = toward it).
+const USE = {
+  armchair: { kind: 'sit', at: [0, 0.2, 0.012], face: 0 },
+  'rocking-chair': { kind: 'sit', at: [0, 0.19, 0.012], face: 0 },
+  'cat-bed': { kind: 'sit', at: [0, 0.04, 0], face: 0 },
+  'floor-cushion': { kind: 'sit', at: [0, 0.079, 0], face: 0 },
+  bed: { kind: 'lie', at: [0, 0.125, 0.105], face: 0 },
+  desk: { kind: 'sit', at: [0, 0.137, 0.12], face: PI },
+  gramophone: { kind: 'dance', stand: 0.32 },
+  globe: { kind: 'spin', stand: 0.3 },
+  easel: { kind: 'paint', stand: 0.24 },
+  bookcase: { kind: 'browse', stand: 0.24 },
+  fern: { kind: 'water', stand: 0.26 },
+  'olive-tree': { kind: 'water', stand: 0.27 },
+  'toy-chest': { kind: 'play', stand: 0.25 },
+  window: { kind: 'window' },
+};
+
 export const PIECE_IDS = Object.keys(BUILD);
 
 export function pieceTexture(kind) {
@@ -421,10 +614,26 @@ export function pieceTexture(kind) {
 }
 
 // K: the materials (see Decorator.kit). Returns a group with userData.pick set.
-export function buildPiece(id, K) {
+export function buildPiece(id, K, look = {}) {
   const g = BUILD[id](K);
   g.name = `piece-${id}`;
   g.userData.pick = { type: 'furnishing', id };
+  // where he goes to use it: the table above, or else he stands in front of it and has a look
+  const u = USE[id] || { kind: 'look' };
+  const w2 = (look.w || 0.25) / 2;
+  const d2 = (look.d || 0.25) / 2;
+  const stand = (u.stand ?? d2 + 0.17) + 0.04;
+  const at = new THREE.Vector3(...(u.at || [0, 0, stand]));
+  const face = u.face ?? (u.at ? 0 : PI);
+  // where he walks to before he gets on (the bed from either side, a chair from the front, the desk's stool
+  // from behind it), all on the floor
+  let approach;
+  if (u.kind === 'lie') approach = [[w2 + 0.13, at.z], [-(w2 + 0.13), at.z]];
+  else if (u.at && face === PI) approach = [[at.x, at.z + 0.17]];
+  else if (u.at) approach = [[at.x, d2 + 0.13]];
+  // things he stands by: off to one side at an angle (so she can see both him and it), whichever side is nearer
+  else approach = [-1, 1].map((sx) => [sx * Math.sin(0.75) * stand, Math.cos(0.75) * stand]);
+  g.userData.use = { id, kind: u.kind, at, face, approach: approach.map(([x, z]) => new THREE.Vector3(x, 0, z)), r: Math.max(w2, d2) * 0.9 };
   return g;
 }
 

@@ -1,12 +1,12 @@
-// How his room is decorated: the walls, the floor, the rug, the curtains and one or two pieces of furniture or
-// plants. She chooses in the "Decorate his room" sheet, or asks him and he does it with the decorate_room tool.
+// How his room is decorated: the walls, the floor, the rug, the curtains and up to four pieces of furniture or
+// plants (he gets up and uses them now and then: sits in the chair, naps in the bed, plays the gramophone). She chooses in the "Decorate his room" sheet, or asks him and he does it with the decorate_room tool.
 // Some things only arrive with a milestone (server/milestones.js), so the room slowly becomes theirs.
 // Kept in data/decor.json; every change is broadcast to the app as a `decor` event.
 import { dataPath, readJSON, writeJSON, log } from './util.js';
 import { reachedMilestones } from './milestones.js';
 
 const FILE = dataPath('decor.json');
-export const MAX_PIECES = 2;
+export const MAX_PIECES = 4;
 
 // `say` is how he describes it in his own words; `unlock` is a milestone id.
 export const CATALOG = {
@@ -17,11 +17,19 @@ export const CATALOG = {
     { id: 'oxblood', label: 'Oxblood panels', say: 'oxblood-red panelling under warm cream walls' },
     { id: 'willow', label: 'Willow leaf paper', say: 'a leafy willow-bough wallpaper', unlock: 'one-month' },
     { id: 'study', label: 'Dark green study', say: 'deep green study walls', unlock: 'one-year' },
+    { id: 'blush', label: 'Blush pink', say: 'soft blush-pink walls over rose panelling' },
+    { id: 'butter', label: 'Butter yellow', say: 'sunny butter-yellow walls' },
+    { id: 'lavender', label: 'Lavender', say: 'pale lavender walls with grey-lilac panelling' },
+    { id: 'navy', label: 'Navy panels', say: 'deep navy panelling under chalk-white walls', unlock: 'one-week' },
+    { id: 'terracotta', label: 'Terracotta', say: 'warm terracotta walls', unlock: 'hundred-days' },
   ],
   floor: [
     { id: 'oak', label: 'Oak boards', say: 'wide oak floorboards' },
     { id: 'painted', label: 'Painted boards', say: 'painted floorboards' },
     { id: 'parquet', label: 'Herringbone parquet', say: 'a herringbone parquet floor', unlock: 'hundred-days' },
+    { id: 'walnut', label: 'Dark walnut', say: 'dark walnut floorboards' },
+    { id: 'whitewashed', label: 'Whitewashed boards', say: 'pale whitewashed floorboards' },
+    { id: 'sage-painted', label: 'Sage painted boards', say: 'sage-green painted floorboards', unlock: 'one-month' },
   ],
   rug: [
     { id: 'braided', label: 'Braided wool', say: 'a round braided wool rug' },
@@ -35,6 +43,10 @@ export const CATALOG = {
     { id: 'ticking', label: 'Blue ticking', say: 'blue ticking-stripe curtains' },
     { id: 'rose', label: 'Faded rose', say: 'faded rose chintz curtains' },
     { id: 'velvet', label: 'Green velvet', say: 'green velvet curtains', unlock: 'one-month' },
+    { id: 'mustard', label: 'Mustard linen', say: 'mustard-yellow linen curtains' },
+    { id: 'blush', label: 'Blush linen', say: 'blush-pink linen curtains' },
+    { id: 'sage', label: 'Sage linen', say: 'sage-green linen curtains' },
+    { id: 'navy-velvet', label: 'Navy velvet', say: 'deep navy velvet curtains', unlock: 'one-year' },
   ],
   pieces: [
     { id: 'side-table', label: 'Side table and lamp', say: 'a little side table with a lamp' },
@@ -44,6 +56,13 @@ export const CATALOG = {
     { id: 'gramophone', label: 'Gramophone', say: 'a gramophone', unlock: 'first-skill' },
     { id: 'globe', label: 'Globe', say: 'a globe on a stand', unlock: 'five-skills' },
     { id: 'bookcase', label: 'Little bookcase', say: 'a little bookcase', unlock: 'ten-skills' },
+    { id: 'bed', label: 'Little bed', say: 'a little bed with a patchwork quilt (you nap in it)' },
+    { id: 'floor-cushion', label: 'Floor cushion', say: 'a big round floor cushion' },
+    { id: 'rocking-chair', label: 'Rocking chair', say: 'a wooden rocking chair', unlock: 'one-week' },
+    { id: 'olive-tree', label: 'Olive tree', say: 'a little olive tree in a pot' },
+    { id: 'desk', label: 'Writing desk', say: 'a little writing desk and stool' },
+    { id: 'toy-chest', label: 'Toy chest', say: 'a painted toy chest' },
+    { id: 'easel', label: 'Painting easel', say: 'a little painting easel with a canvas on it' },
   ],
 };
 
@@ -144,7 +163,7 @@ export function decorLine(d = decor()) {
 // The brain tool. Only what she asked for changes.
 export const DECOR_TOOL = {
   name: 'decorate_room',
-  description: `Change something in your own room when she asks (e.g. "make the walls blue", "put a fern in the corner"). Change only what she asked for. There is room for ${MAX_PIECES} pieces: to add one, pass the pieces you want to keep plus the new one. Some options only arrive with a milestone; if one is locked, tell her what unlocks it.`,
+  description: `Change something in your own room when she asks (e.g. "make the walls blue", "put a fern in the corner"). Change only what she asked for. There is room for ${MAX_PIECES} pieces: to add one, pass the pieces you want to keep plus the new one. You get up and use the furniture now and then on your own (sit in a chair, nap in the bed, play the gramophone, look out of the window). Some options only arrive with a milestone; if one is locked, tell her what unlocks it.`,
   parametersJsonSchema: {
     type: 'object',
     properties: {

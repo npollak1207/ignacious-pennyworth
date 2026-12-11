@@ -585,14 +585,14 @@ export class LiveSession {
       case 'text':
         if (!msg.text?.trim()) return;
         // Typed words in a voice chat are not transcribed, so they are written down here.
-        this.userTx = `${this.userTx} ${String(msg.text).slice(0, 4000)}`.trim();
-        this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text).slice(0, 4000) }] }], turnComplete: true }));
+        this.userTx = `${this.userTx} ${String(msg.text).slice(0, 30_000)}`.trim();
+        this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text).slice(0, 30_000) }] }], turnComplete: true }));
         break;
       case 'photo': {
         const pics = saveHerPictures(Array.isArray(msg.images) ? msg.images : msg.data ? [{ data: msg.data, mime: msg.mime }] : []);
         if (!pics.length) return;
         this.herMedia.push(...pics.map((p) => p.id));
-        const typed = msg.text ? String(msg.text).slice(0, 4000) : '';
+        const typed = msg.text ? String(msg.text).slice(0, 30_000) : '';
         this.userTx = `${this.userTx} ${typed} ${pics.length > 1 ? `[shared ${pics.length} pictures]` : '[shared a picture]'}`.trim();
         const parts = [];
         pics.forEach((p, i) => {
@@ -607,14 +607,16 @@ export class LiveSession {
         // Documents she shared in a voice chat (uploaded first, /api/docs). A live conversation takes text, so a
         // PDF is read into words first (a few seconds).
         const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).slice(0, 3);
-        const typed = msg.text ? String(msg.text).slice(0, 4000) : '';
+        const typed = msg.text ? String(msg.text).slice(0, 30_000) : '';
         const papers = ids.map(herDoc).filter(Boolean);
         if (!papers.length) return;
         this.herMedia.push(...papers.map((d) => d.id));
-        this.userTx = `${this.userTx} ${typed} ${papers.map((d) => `[shared a document: ${d.name}]`).join(' ')}`.trim();
+        const word = (d) => (d.kind === 'video' ? 'video' : d.kind === 'audio' ? 'recording' : 'document');
+        this.userTx = `${this.userTx} ${typed} ${papers.map((d) => `[shared a ${word(d)}: ${d.name}]`).join(' ')}`.trim();
         Promise.all(papers.map((d) => readDoc(d).catch((e) => (log('document reading failed', clip(e.message, 120)), ''))))
           .then((texts) => {
-            const parts = papers.map((d, i) => ({ text: texts[i] ? `Document she shared, "${d.name}"${texts[i].length > 60000 ? ' (first part only)' : ''}:\n<<<\n${texts[i].slice(0, 60000)}\n>>>` : `(She shared "${d.name}", but it could not be read. Tell her.)` }));
+            // (a recording or video comes as the notes and transcript made while listening to it)
+            const parts = papers.map((d, i) => ({ text: texts[i] ? `${word(d) === 'document' ? 'Document' : `${word(d)[0].toUpperCase()}${word(d).slice(1)} (your notes and transcript of it)`} she shared, "${d.name}"${texts[i].length > 60000 ? ' (first part only)' : ''}:\n<<<\n${texts[i].slice(0, 60000)}\n>>>` : `(She shared "${d.name}", but it could not be ${word(d) === 'document' ? 'read' : 'played'}. Tell her.)` }));
             parts.push({ text: typed || `(She shared ${papers.length > 1 ? 'these documents' : 'this document'}. React briefly and ask what she would like to do with it.)` });
             this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts }], turnComplete: true }));
           })

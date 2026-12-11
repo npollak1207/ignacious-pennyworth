@@ -5,6 +5,7 @@
 // Quick-tweak events for an open app are handed to the skills runner.
 import { $, esc, api, toast, openSheet, closeSheet } from './ui.js';
 import { icon, guessIcon } from './icons.js';
+import { openViewer } from './media-ui.js';
 
 const PHASES = ['planning', 'painting', 'writing', 'testing', 'reviewing', 'ready'];
 const PROGRESS = { queued: 3, planning: 10, sketching: 14, choosing: 16, painting: 22, writing: 35, testing: 70, fixing: 74, reviewing: 84, polishing: 90, ready: 100, failed: 100 };
@@ -462,7 +463,8 @@ export class Workshop {
     if (img) img.onclick = () => window.open(img.src, '_blank', 'noopener');
   }
 
-  // Three static sketches for a bigger idea: she taps one (or "Just build it"); he can also hear her pick.
+  // Three static sketches for a bigger idea, side by side to swipe through, big enough to read: tapping one shows it
+  // full size, "Choose this one" picks it (or "Just build it"); he can also hear her pick ("the second one").
   renderSketches() {
     const el = $('#wsSketches');
     const sk = this.b?.sketches;
@@ -470,23 +472,34 @@ export class Workshop {
     if (!sk?.items?.length) return el.classList.add('hidden');
     el.classList.remove('hidden');
     const waiting = sk.chosen == null && !['done', 'failed'].includes(this.b.status);
-    el.innerHTML = `<p class="ws-sk-q">${waiting ? "I've sketched three. Which do you like?" : 'The sketches'}</p>
-      <div class="ws-sk-row">${sk.items
+    const keep = el.querySelector('.ws-sk-row')?.scrollLeft || 0;
+    el.innerHTML = `<div class="ws-sk-head"><p class="ws-sk-q">${waiting ? "I've sketched three. Which do you like?" : sk.chosen != null ? 'The sketches' : 'The sketches'}</p>${waiting ? '<p class="ws-sk-hint">Swipe to see each one; tap a sketch to look closer.</p>' : ''}</div>
+      <div class="ws-sk-row" tabindex="0" aria-label="Sketches">${sk.items
         .map(
-          (x) => `<button type="button" class="ws-sk ${sk.chosen === x.i ? 'on' : sk.chosen != null ? 'off' : ''}" data-i="${x.i}" ${waiting ? '' : 'disabled'} aria-label="Sketch ${x.i}: ${esc(x.title)}">
-          <img src="${esc(x.url)}" alt="" loading="lazy"><b>${esc(x.title)}</b><span>${esc(x.note || '')}</span></button>`,
+          (x) => `<figure class="ws-sk ${sk.chosen === x.i ? 'on' : sk.chosen != null ? 'off' : ''}" data-i="${x.i}">
+          <button type="button" class="ws-sk-look" aria-label="Look closer at sketch ${x.i}: ${esc(x.title)}"><img src="${esc(x.url)}" alt="" loading="lazy"></button>
+          <figcaption><span class="ws-sk-n">${x.i}</span><b>${esc(x.title)}</b>${x.note ? `<span class="ws-sk-note">${esc(x.note)}</span>` : ''}</figcaption>
+          ${waiting ? `<button type="button" class="ws-sk-pick">Choose this one</button>` : sk.chosen === x.i ? '<span class="ws-sk-chosen">Chosen</span>' : ''}
+        </figure>`,
         )
         .join('')}</div>
-      ${waiting ? '<button type="button" class="ghost ws-sk-any">Just build it</button>' : ''}`;
+      ${waiting ? '<button type="button" class="ghost ws-sk-any">Just build it, you choose</button>' : ''}`;
+    const row = el.querySelector('.ws-sk-row');
+    row.scrollLeft = keep;
     const pick = async (choice) => {
-      el.querySelectorAll('button').forEach((x) => (x.disabled = true));
+      el.querySelectorAll('.ws-sk-pick, .ws-sk-any').forEach((x) => (x.disabled = true));
       try {
         await api(`/api/builds/${this.b.id}/sketch`, { choice });
       } catch (e) {
         toast(e.message || 'Could not pick that one');
+        el.querySelectorAll('.ws-sk-pick, .ws-sk-any').forEach((x) => (x.disabled = false));
       }
     };
-    for (const btn of el.querySelectorAll('.ws-sk')) btn.onclick = () => pick(String(btn.dataset.i));
+    for (const fig of el.querySelectorAll('.ws-sk')) {
+      const x = sk.items.find((it) => it.i === +fig.dataset.i);
+      fig.querySelector('.ws-sk-look').onclick = () => openViewer(x.url, `Sketch ${x.i}: ${x.title}`);
+      fig.querySelector('.ws-sk-pick')?.addEventListener('click', () => pick(String(x.i)));
+    }
     el.querySelector('.ws-sk-any')?.addEventListener('click', () => pick('any'));
   }
 

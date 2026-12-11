@@ -11,6 +11,8 @@ import { bakeDecor } from './bakedecor.js';
 import { Fader } from './fade.js';
 import { patchAO } from './shade.js';
 import { L } from './arch.js';
+
+const SLOTS = ['a', 'b', 'c', 'd'];
 import { glowCard, GUST } from './decor.js';
 import { buildPiece, buildRug, PIECE_IDS, pieceTexture } from './pieces.js';
 
@@ -38,6 +40,11 @@ uniform sampler2D tFlA, tFnA, tFrA;
 uniform float uFlMix;
 uniform vec2 uFlMode;   // 0 = boards (the plane's own uvs), 1 = parquet (world xz, turned 45 degrees)
 uniform vec2 uFlNs;     // normal strength for A and B
+uniform vec4 uFlTA, uFlTB; // tint (linear rgb) and lime wash (a) for A and B
+vec3 flTint(vec3 c, vec4 t){
+  float lum = dot(c, vec3(.3, .59, .11));
+  return mix(c * t.rgb, vec3(.78, .75, .69) * (.62 + 1.1 * lum), t.a);
+}
 vec2 flUv(float mode, vec2 uv, vec3 w){
   if (mode < .5) return uv;
   vec2 p = w.xz / .48;
@@ -96,7 +103,7 @@ export class Decorator {
     this.pieces = {};
     this.rugList = [];
     this.pieceList = [];
-    this.slots = { a: null, b: null };
+    this.slots = { a: null, b: null, c: null, d: null };
     this.mode = '';
     this.installWall();
     this.installFloor();
@@ -150,6 +157,8 @@ export class Decorator {
       uFlMix: { value: 0 },
       uFlMode: { value: new THREE.Vector2(0, 0) },
       uFlNs: { value: new THREE.Vector2(1, 1) },
+      uFlTA: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uFlTB: { value: new THREE.Vector4(1, 1, 1, 0) },
     });
     patch(m, 'floor', (sh) => {
       Object.assign(sh.uniforms, U);
@@ -159,7 +168,11 @@ export class Decorator {
           '#include <map_fragment>',
           `vec2 flA = flUv(uFlMode.x, vMapUv, vRoomW);
           vec2 flB = flUv(uFlMode.y, vMapUv, vRoomW);
-          diffuseColor *= mix(texture2D(tFlA, flA), texture2D(map, flB), uFlMix);`,
+          vec4 flCA = texture2D(tFlA, flA);
+          vec4 flCB = texture2D(map, flB);
+          flCA.rgb = flTint(flCA.rgb, uFlTA);
+          flCB.rgb = flTint(flCB.rgb, uFlTB);
+          diffuseColor *= mix(flCA, flCB, uFlMix);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -268,6 +281,11 @@ export class Decorator {
     const s = look.tex === 'oak' ? this.room.tex.floor : this.surface(look.tex);
     const ns = look.tex === 'painted' ? 0.55 : look.tex === 'parquet' ? 0.8 : 1;
     const mode = look.tex === 'parquet' ? 1 : 0;
+    const tint = slot ? U.uFlTB.value : U.uFlTA.value;
+    if (look.tint) {
+      _c.setHex(look.tint);
+      tint.set(_c.r, _c.g, _c.b, look.wash || 0);
+    } else tint.set(1, 1, 1, look.wash || 0);
     if (slot) {
       m.map = s.map;
       m.normalMap = s.normalMap;
@@ -305,7 +323,7 @@ export class Decorator {
       floor: LOOKS.floor[d.floor] ? d.floor : this.cur.floor,
       rug: LOOKS.rug[d.rug] ? d.rug : this.cur.rug,
       curtains: LOOKS.curtains[d.curtains] ? d.curtains : this.cur.curtains,
-      pieces: Array.isArray(d.pieces) ? [...new Set(d.pieces.filter((p) => PIECE_IDS.includes(p)))].slice(0, 2) : this.cur.pieces,
+      pieces: Array.isArray(d.pieces) ? [...new Set(d.pieces.filter((p) => PIECE_IDS.includes(p)))].slice(0, SLOTS.length) : this.cur.pieces,
     };
     this.swap(this.wall, want.wall, (id, slot) => this.wallLook(id, slot), instant);
     this.swap(this.floor, want.floor, (id, slot) => this.floorLook(id, slot), instant);
@@ -406,15 +424,17 @@ export class Decorator {
   }
 
   setPieces(ids, instant) {
-    // pieces already in the room keep their place; new ones take the free spot (right first)
+    // pieces already in the room keep their place; new ones take the first free spot (right, left, then the
+    // two further out)
     const keep = new Set(ids);
-    for (const s of ['a', 'b']) if (this.slots[s] && !keep.has(this.slots[s])) this.slots[s] = null;
+    for (const s of SLOTS) if (this.slots[s] && !keep.has(this.slots[s])) this.slots[s] = null;
     for (const id of ids) {
-      if (this.slots.a === id || this.slots.b === id) continue;
-      const s = !this.slots.a ? 'a' : 'b';
+      if (SLOTS.some((s) => this.slots[s] === id)) continue;
+      const s = SLOTS.find((k) => !this.slots[k]);
+      if (!s) break;
       this.slots[s] = id;
       if (!this.pieces[id]) {
-        const g = buildPiece(id, this.kit);
+        const g = buildPiece(id, this.kit, LOOKS.pieces[id]);
         g.visible = false;
         this.group.add(g);
         this.pieces[id] = { group: g, fader: null, wig: 0, wigV: 0, spin: 0 };
@@ -424,23 +444,56 @@ export class Decorator {
       this.pieces[id].slot = s;
       this.placePiece(id);
     }
-    for (const [id, p] of Object.entries(this.pieces)) p.fader.show(keep.has(id), { instant });
-    this.room.props.setBusy?.({ a: !!this.slots.a, b: !!this.slots.b });
+    for (const [id, p] of Object.entries(this.pieces)) {
+      if (!keep.has(id)) p.slot = null;
+      p.fader.show(keep.has(id), { instant });
+    }
+    this.room.props.setBusy?.({ a: !!this.slots.a, b: !!this.slots.b, c: !!this.slots.c, d: !!this.slots.d });
   }
 
-  // where the two spots are: either side of him against the wall, closer in on a phone
+  // where the spots are: a and b either side of him against the wall (closer in on a phone), c and d further
+  // out, angled in toward him (on a phone they are just out of the picture until he walks over)
   placePiece(id) {
     const p = this.pieces[id];
     if (!p?.slot) return;
     const look = LOOKS.pieces[id];
     const tall = this.mode !== 'wide';
-    const a = p.slot === 'a';
-    const flat = id === 'bookcase';
-    const x = (a ? 1 : -1) * (tall ? 0.31 : 0.58);
-    const ry = flat ? 0 : a ? -0.3 : 0.3;
-    const reach = (look.d / 2) * Math.cos(ry) + (look.w / 2) * Math.abs(Math.sin(ry));
-    p.group.position.set(x, 0, L.WZ + 0.03 + reach);
-    p.group.rotation.y = ry;
+    const side = p.slot === 'a' || p.slot === 'c' ? 1 : -1;
+    const outer = p.slot === 'c' || p.slot === 'd';
+    const flat = id === 'bookcase' || id === 'toy-chest';
+    if (!outer) {
+      const x = side * (tall ? 0.31 : 0.58);
+      const ry = flat ? 0 : -side * 0.3;
+      const reach = (look.d / 2) * Math.cos(ry) + (look.w / 2) * Math.abs(Math.sin(ry));
+      p.group.position.set(x, 0, L.WZ + 0.03 + reach);
+      p.group.rotation.y = ry;
+    } else {
+      // against the wall further along, or (a bed, a desk) end-on to the wall
+      const long = look.d > 0.36;
+      const x = side * (tall ? 0.72 : 1.08);
+      const ry = long ? 0 : flat ? 0 : -side * 0.45;
+      const reach = (look.d / 2) * Math.cos(ry) + (look.w / 2) * Math.abs(Math.sin(ry));
+      p.group.position.set(x, 0, L.WZ + 0.03 + reach);
+      p.group.rotation.y = ry;
+    }
+  }
+
+  // the places he can get up and go to: each piece's spot (see pieces.js) in room space, plus the window
+  useSpots(out = []) {
+    out.length = 0;
+    for (const s of SLOTS) {
+      const id = this.slots[s];
+      const p = id && this.pieces[id];
+      if (!p || !p.group.visible || p.fader.target === 0) continue;
+      const u = p.group.userData.use;
+      if (!u) continue;
+      p.group.updateMatrixWorld(true);
+      const mw = p.group.matrixWorld;
+      const at = u.at.clone().applyMatrix4(mw);
+      const approach = u.approach.map((v) => v.clone().applyMatrix4(mw).setY(0));
+      out.push({ id, kind: u.kind, at, approach, face: p.group.rotation.y + u.face, piece: p });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------------------- per frame

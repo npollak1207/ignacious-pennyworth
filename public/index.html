@@ -19,7 +19,7 @@
 
   <header class="top">
     <div class="who">
-      <h1 id="bearName">Ignacious<small>Pennyworth III</small></h1>
+      <h1 id="bearName">Ignacious <small>Pennyworth III</small></h1>
       <p id="status" class="status" aria-live="polite">Tap to talk</p>
       <p class="see-hint hidden" id="seeHint" title="The camera is on for eye contact, on this phone only"><span data-icon="eye"></span>He can see you</p>
     </div>
@@ -190,20 +190,25 @@
   <div class="sheet-card talk-sheet">
     <header class="sheet-head chat-head">
       <button class="chat-tool" data-close type="button" aria-label="Close the chat"><span data-icon="back"></span></button>
-      <h2 class="chat-name"><span data-bn>Ignacious</span></h2>
+      <h2 class="chat-name"><span data-bn>Ignacious</span><small class="chat-which hidden" id="chatWhich"></small></h2>
+      <button class="chat-tool" id="chatNew" type="button" aria-label="New chat" title="New chat (he still remembers the earlier ones)"><span data-icon="new-chat"></span></button>
+      <button class="chat-tool" id="chatPast" type="button" aria-expanded="false" aria-label="Your chats" title="Your chats"><span data-icon="chats"></span></button>
       <button class="chat-tool" id="chatVoice" type="button" aria-pressed="true" aria-label="Read his replies aloud" title="Read his replies aloud"><span data-icon="speaker"></span></button>
       <button class="chat-tool" id="chatFind" type="button" aria-expanded="false" aria-label="Find something you talked about" title="Find something you talked about"><span data-icon="search"></span></button>
     </header>
     <label class="talk-search hidden" id="talkSearchBox"><span data-icon="search"></span><input id="talkSearch" aria-label="Find something you talked about" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
     <div id="talkList" class="talk-list" aria-live="polite"></div>
+    <div id="chatsPanel" class="chats-panel hidden" role="dialog" aria-label="Your chats"></div>
+    <div id="pastBar" class="past-bar hidden"><span>An earlier chat. He remembers it.</span><button type="button" id="pastBack">Back to the current chat</button></div>
     <button id="chatDown" class="chat-down hidden" type="button" aria-label="Jump to the newest"><span data-icon="down"></span></button>
     <div class="chat-foot">
+      <div class="edit-strip hidden" id="editStrip"><span data-icon="pencil"></span><span>Editing your message: he will answer it again</span><button type="button" id="editCancel">Cancel</button></div>
       <form id="typeBar" class="type-bar" autocomplete="off">
         <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
-        <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture or document" title="Add a picture or a document (or drop one here, or paste one)"><span data-icon="image"></span></button>
+        <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture, document, recording or video" title="Add a picture, a document, a recording or a video (or drop one here, or paste one)"><span data-icon="image"></span></button>
         <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
-        <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*" multiple hidden>
-        <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
+        <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*,audio/*,video/*,.m4a,.mp3,.wav,.ogg,.aac,.mp4,.mov,.webm" multiple hidden>
+        <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="100000" aria-label="Type to Ignacious"></textarea>
         <button type="button" class="send talk-mic" id="typeMic" aria-label="Talk out loud instead" title="Talk out loud instead"><span data-icon="mic"></span></button>
         <button type="submit" class="send" id="typeSend" aria-label="Send"><span data-icon="send"></span></button>
         <button type="button" class="send stop" id="typeStop" aria-label="Stop him" title="Stop"><span data-icon="stop"></span></button>
@@ -279,6 +284,12 @@
         <legend>Notifications on this device</legend>
         <p class="fine" id="pushInfo"></p>
         <span class="row"><button type="button" class="ghost" id="pushOn"><span data-icon="bell"></span>Turn on</button><button type="button" class="ghost" id="pushTest">Send a test</button></span>
+      </fieldset>
+
+      <fieldset class="group" id="googleGroup">
+        <legend>Her Google account</legend>
+        <p class="fine" id="googleInfo">Checking…</p>
+        <span class="row"><a class="ghost btn-link hidden" id="googleConnect" href="/api/google/connect"><span data-icon="calendar"></span>Connect Google</a><button type="button" class="ghost hidden" id="googleRemove"><span data-icon="trash"></span>Disconnect</button></span>
       </fieldset>
 
       <fieldset class="group" id="calGroup">

@@ -10,6 +10,9 @@ import { saveMedia, publicItem, historyText } from './media.js';
 import { config } from './config.js';
 import { clip, log } from './util.js';
 import { setTimer, cancelTimer, listTimers } from './timers.js';
+import { gcalReady, addCalendarEvent } from './google.js';
+import { updateMedia } from './media.js';
+import { refreshCalendar } from './calendar.js';
 
 const s = (v, n = 400) => clip(String(v ?? '').trim(), n);
 
@@ -67,8 +70,26 @@ export function addToCalendar({ title = '', start = '', end = '', minutes, place
   const fmt = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', ...(a.allDay ? {} : { hour: 'numeric', minute: '2-digit' }) });
   const when = a.allDay ? `${fmt.format(a.date)} (all day)` : `${fmt.format(a.date)} to ${new Intl.DateTimeFormat(locale, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' }).format(b.date)}`;
   const card = { title: name, when, place: s(place, 200), notes: s(notes, 1000), google };
-  const item = saveMedia({ kind: 'event', title: name, card, line: `[An event he got ready for her calendar: ${name}, ${when}${place ? `, at ${place}` : ''}]` }, [{ name: 'event.ics', mime: 'text/calendar', buf: Buffer.from(ics) }]);
+  const wallOf = (d) => (a.allDay ? d.toISOString().slice(0, 10) : d.toISOString().slice(0, 16));
+  const event = { start: wallOf(a.date), end: wallOf(b.date), allDay: a.allDay };
+  const item = saveMedia({ kind: 'event', title: name, card, event, line: `[An event he got ready for her calendar: ${name}, ${when}${place ? `, at ${place}` : ''}]` }, [{ name: 'event.ics', mime: 'text/calendar', buf: Buffer.from(ics) }]);
   return { item, answer: { ok: true, when, note: "Ready: one tap opens her calendar with it filled in and she taps Save (it is not saved yet, never say it was). She can see the card, so don't describe it or say where it is; confirm in a few natural words, different from how you confirmed anything before, then carry on the conversation like a friend would." } };
+}
+
+// With her Google account connected, the event goes straight into her Google Calendar (the card offers Undo).
+export async function addToGoogle(r, { start = '', end = '' } = {}) {
+  const ev = r.item.event;
+  try {
+    const added = await addCalendarEvent({ title: r.item.card.title, start: ev.start, end: ev.end, allDay: ev.allDay, place: r.item.card.place, notes: r.item.card.notes, tz: config().timezone });
+    r.item.card.added = { id: added.id, link: added.link };
+    r.item.line = r.item.line.replace('An event he got ready for her calendar', 'An event he put in her Google Calendar');
+    updateMedia(r.item);
+    r.answer = { ok: true, when: r.answer.when, note: "It is in her Google Calendar now (the card has Undo). Confirm in a few natural words, then carry on the conversation." };
+    refreshCalendar().catch(() => {});
+  } catch (e) {
+    log('adding to google calendar failed', e.status || '', clip(e.message, 160));
+    r.answer = { ...r.answer, note: `${r.answer.note} (Adding it to her Google Calendar directly did not work just now, so it is the usual card she taps.)` };
+  }
 }
 
 // ---------- real places (Google Places) ----------
@@ -155,7 +176,9 @@ export function handyDeclarations(mode = 'live') {
     },
     {
       name: 'add_to_calendar',
-      description: "Put an event in her calendar. You can't change her calendar yourself: this shows the event on her screen with a button that opens Google Calendar with it filled in, so she only taps Save. Times are her local time.",
+      description: gcalReady()
+        ? 'Put an event in her Google Calendar (it is added straight away, and the card on her screen has Undo). Only when she asks for it or clearly agrees. Times are her local time.'
+        : "Put an event in her calendar. You can't change her calendar yourself: this shows the event on her screen with a button that opens Google Calendar with it filled in, so she only taps Save. Times are her local time.",
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -229,7 +252,10 @@ export function handyDeclarations(mode = 'live') {
 export async function runHandyTool(name, args = {}, fx = () => {}) {
   let r;
   if (name === 'compose_message') r = composeMessage(args);
-  else if (name === 'add_to_calendar') r = addToCalendar(args);
+  else if (name === 'add_to_calendar') {
+    r = addToCalendar(args);
+    if (r.item && gcalReady()) await addToGoogle(r, args);
+  }
   else if (name === 'find_places') r = await findPlaces(args);
   else if (name === 'timer') {
     if (args.action === 'set') return setTimer(args);

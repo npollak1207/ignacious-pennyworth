@@ -11,12 +11,16 @@ export const AO = {
   uShelf: { value: new THREE.Vector4(-0.2, 0.7, 0.62, 0.15) }, // x0, x1, top y, depth
   uLampPos: { value: new THREE.Vector3(1, 1, 0) },
   uLampCol: { value: new THREE.Color(0, 0, 0) },
+  // where he is on the floor (x, z), how much of the soft shadow under him there is (1 sitting on the rug,
+  // less standing, none up on a chair), and his height off the floor
+  uBear: { value: new THREE.Vector4(0, 0, 1, 0) },
 };
 
 const COMMON = /* glsl */ `
 uniform vec4 uBounce;
 uniform vec3 uBounceCol;
 uniform vec4 uShelf;
+uniform vec4 uBear;
 varying vec3 vRoomW;
 float roomAO(vec3 p, vec3 n){
   float ao = 1.;
@@ -24,8 +28,8 @@ float roomAO(vec3 p, vec3 n){
   // the floor meets the wall
   ao *= 1. - .5 * exp(-max(p.z - wz, 0.) / .09) * exp(-max(p.y, 0.) / .1);
   // under the bear
-  vec2 b = vec2(p.x / .2, (p.z + .01) / .16);
-  ao *= 1. - .62 * exp(-dot(b, b) * 1.6) * exp(-max(p.y, 0.) / .025);
+  vec2 b = vec2((p.x - uBear.x) / .2, (p.z - uBear.y + .01) / .16);
+  ao *= 1. - .62 * uBear.z * exp(-dot(b, b) * 1.6) * exp(-max(p.y - uBear.w, 0.) / .025);
   // the wall just under the shelf, and the shelf's own underside
   float sx = smoothstep(uShelf.x - .05, uShelf.x + .03, p.x) * smoothstep(uShelf.y + .05, uShelf.y - .03, p.x);
   float below = uShelf.z - .04 - p.y;

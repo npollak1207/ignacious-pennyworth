@@ -2,10 +2,16 @@
 // - Hers: a PDF, Word document or text file she shares (from the paperclip, a drop or the share sheet). Kept
 //   like her pictures; he reads it in full (PDFs natively, Word and text as their words). In a voice chat a
 //   PDF is read into words first, since a live conversation only takes pictures, sound and text.
+//   A recording or a video she shares (a voice memo, a call, a clip from her phone) is kept the same way: the
+//   quick model listens to it (or watches it) as soon as it arrives and writes a transcript and notes, and he
+//   answers from those (much cheaper than giving the whole thing to the chat model, and it works in a voice chat
+//   too). Big files go through Google's file upload, which is deleted again straight after.
 // - His: make_document writes a PDF, a Word document or a text file from what he wrote (Markdown), and puts
 //   it on her screen to open, download or share.
 import fs from 'node:fs';
 import { saveMedia, updateMedia, getMedia, mediaFile, publicItem, historyText } from './media.js';
+import { assertBudget } from './gemini.js';
+import { sleep } from './util.js';
 import { readZip, writeZip } from './zip.js';
 import { renderPdf, chromePath } from './harness.js';
 import { ai, record, textOf } from './gemini.js';
@@ -14,8 +20,42 @@ import { clip, log } from './util.js';
 
 export const MAX_DOCS = 3;
 const MAX_BYTES = 10 * 1024 * 1024; // a PDF goes to the model inline, and a request can carry about 20 MB
+export const MAX_AV_BYTES = 100 * 1024 * 1024; // a recording or a video
+const INLINE_AV = 14 * 1024 * 1024; // bigger ones go through Google's file upload
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|log|text|rtf|html?|xml|ics|vcf|srt|ya?ml)$/i;
-export const DOC_ACCEPT = '.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.xml,.rtf,.log,.ics,.vcf,.srt,.yaml,.yml,application/pdf,text/*';
+export const DOC_ACCEPT = '.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.xml,.rtf,.log,.ics,.vcf,.srt,.yaml,.yml,application/pdf,text/*,audio/*,video/*';
+
+// A recording or a video, from its bytes: { kind: 'audio' | 'video', mime (for playing it), ext } or null.
+export function avKind(buf, name = '') {
+  const n = String(name).toLowerCase();
+  const at = (i, len) => buf.subarray(i, i + len).toString('latin1');
+  if (buf.length < 16) return null;
+  const audio = (mime, ext) => ({ kind: 'audio', mime, ext });
+  const video = (mime, ext) => ({ kind: 'video', mime, ext });
+  if (at(0, 4) === 'RIFF' && at(8, 4) === 'WAVE') return audio('audio/wav', 'wav');
+  if (at(0, 4) === 'RIFF' && at(8, 4) === 'AVI ') return video('video/x-msvideo', 'avi');
+  if (at(0, 4) === 'FORM' && /^AIF[FC]$/.test(at(8, 4))) return audio('audio/aiff', 'aiff');
+  if (at(0, 4) === 'OggS') return /\.ogv$/.test(n) ? video('video/ogg', 'ogv') : audio('audio/ogg', 'ogg');
+  if (at(0, 4) === 'fLaC') return audio('audio/flac', 'flac');
+  if (at(0, 3) === 'ID3') return audio('audio/mpeg', 'mp3');
+  if (at(4, 4) === 'ftyp') {
+    const brand = at(8, 4);
+    if (/^M4[AB] $/.test(brand) || /\.(m4a|m4b|aac)$/.test(n)) return audio('audio/mp4', 'm4a');
+    if (brand === 'qt  ') return video('video/quicktime', 'mov');
+    if (/^3g/.test(brand)) return video('video/3gpp', '3gp');
+    if (/^(heic|heix|hevc|mif1|msf1|avif)/.test(brand)) return null; // a picture
+    return video('video/mp4', 'mp4');
+  }
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return /\.(weba|opus)$/.test(n) ? audio('audio/webm', 'webm') : video('video/webm', 'webm');
+  // MPEG audio frames: AAC (ADTS, layer bits 00) or MP3.
+  if (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) return audio('audio/aac', 'aac');
+  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return audio('audio/mpeg', 'mp3');
+  return null;
+}
+// The names Google's model wants (it calls a QuickTime video video/mov and MP3 audio/mp3).
+const MODEL_MIME = { 'video/quicktime': 'video/mov', 'audio/mpeg': 'audio/mp3', 'video/x-msvideo': 'video/avi' };
+export const AV_KINDS = new Set(['audio', 'video']);
+const avWord = (kind) => (kind === 'video' ? 'video' : 'recording');
 
 // What a file really is, from its bytes (the name only decides between kinds of plain text).
 export function docKind(buf, name = '') {
@@ -68,30 +108,112 @@ export function docxText(buf) {
 export function saveHerDocs(docs = []) {
   const out = [];
   for (const d of (Array.isArray(docs) ? docs : []).slice(0, MAX_DOCS)) {
-    const buf = Buffer.from(String(d?.data || ''), 'base64');
-    const name = clip(String(d?.name || 'document').replace(/[\\/]/g, '_'), 80) || 'document';
-    if (buf.length < 4 || buf.length > MAX_BYTES) continue;
+    const saved = saveHerFile(d?.name, Buffer.from(String(d?.data || ''), 'base64'));
+    if (saved) out.push(saved);
+  }
+  return out;
+}
+
+// One file she shared (bytes): a document, a recording or a video. Returns what saveHerDocs gives, or null.
+export function saveHerFile(rawName, buf) {
+  const name = clip(String(rawName || 'document').replace(/[\\/]/g, '_'), 80) || 'document';
+  const av = buf?.length > 64 && buf.length <= MAX_AV_BYTES ? avKind(buf, name) : null;
+  if (av) {
+    const word = avWord(av.kind);
+    const item = saveMedia({ kind: 'doc', from: 'her', title: name, name, docKind: av.kind, mime: av.mime, line: `[She shared a ${word}: ${name}]` }, [{ name: `${av.kind === 'video' ? 'video' : 'recording'}.${av.ext}`, mime: av.mime, buf }]);
+    // Listened to (or watched) straight away, so the notes are ready when she asks about it.
+    listen(item.id).catch((e) => log(`${word} could not be listened to`, clip(e.message, 160)));
+    return { id: item.id, name, kind: av.kind, mime: av.mime, text: '' };
+  }
+  for (const d of [{ name, buf }]) {
+    if (!buf || buf.length < 4 || buf.length > MAX_BYTES) return null;
     const kind = docKind(buf, name);
-    if (!kind) continue;
+    if (!kind) return null;
     let text = '';
     try {
       if (kind === 'docx') text = docxText(buf);
-      if (kind === 'text') text = buf.toString('utf8').replace(/^﻿/, '');
+      if (kind === 'text') text = buf.toString('utf8').replace(/^\uFEFF/, '');
     } catch (e) {
       log('document could not be read', name, e.message);
-      continue;
+      return null;
     }
     const mime = kind === 'pdf' ? 'application/pdf' : kind === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain';
     const file = kind === 'pdf' ? 'document.pdf' : kind === 'docx' ? 'document.docx' : 'document.txt';
     const item = saveMedia({ kind: 'doc', from: 'her', title: name, name, docKind: kind, ...(text ? { text: clip(text, 200_000) } : {}), line: `[She shared a document: ${name}]` }, [{ name: file, mime, buf }]);
-    out.push({ id: item.id, name, kind, mime, data: buf.toString('base64'), text });
+    return { id: item.id, name, kind, mime, data: buf.toString('base64'), text };
   }
-  return out;
+  return null;
+}
+
+// ---------- listening to a recording, watching a video ----------
+const LISTEN = {
+  audio: `Listen to this whole recording. Then write, in plain text with no preamble:
+1. What it is (a voice memo, a call, a meeting, a lecture, a song...), who is speaking when that is clear, and roughly how long it is.
+2. A faithful transcript of everything said, in the language spoken, with speaker labels when there is more than one voice and a [mm:ss] time every minute or so. For music: the lyrics as sung, and the style.
+3. A short summary: the main points, and anything to do or remember (dates, times, names, numbers, as said).`,
+  video: `Watch this whole video, pictures and sound. Then write, in plain text with no preamble:
+1. What it is, who is in it when that is clear, and roughly how long it is.
+2. What happens, in order, with [mm:ss] times: what is seen (people, animals, places, things, text on screen, actions).
+3. A faithful transcript of anything said, with speaker labels when there is more than one voice.
+4. A short summary, and anything to do or remember (dates, times, names, numbers).`,
+};
+// For tests: the model and the file upload can be swapped.
+export const docHooks = {
+  generate: (req) => ai.models.generateContent(req),
+  upload: async (file, mimeType) => {
+    let f = await ai.files.upload({ file, config: { mimeType } });
+    for (let i = 0; i < 120 && f.state === 'PROCESSING'; i++) {
+      await sleep(2000);
+      f = await ai.files.get({ name: f.name });
+    }
+    if (f.state !== 'ACTIVE') throw new Error('the file could not be prepared');
+    return f;
+  },
+  remove: (name) => ai.files.delete({ name }),
+};
+const listening = new Map(); // id -> the listening under way
+
+// Transcript and notes of a recording or video she shared (kept with it; made once).
+export function listen(id) {
+  if (listening.has(id)) return listening.get(id);
+  const p = (async () => {
+    const it = getMedia(id);
+    if (!it || !AV_KINDS.has(it.docKind)) return '';
+    if (it.text) return it.text;
+    const f = mediaFile(id, it.files?.[0]?.name);
+    if (!f) return '';
+    assertBudget(0.02);
+    const size = fs.statSync(f.file).size;
+    const mimeType = MODEL_MIME[it.mime] || it.mime;
+    let uploaded = null;
+    try {
+      const part = size <= INLINE_AV ? { inlineData: { mimeType, data: fs.readFileSync(f.file).toString('base64') } } : ((uploaded = await docHooks.upload(f.file, mimeType)), { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType || mimeType } });
+      const model = config().models.fast;
+      const resp = await docHooks.generate({
+        model,
+        contents: [{ role: 'user', parts: [part, { text: `${LISTEN[it.docKind]}\n(It was sent to her teddy-bear companion, ${config().bearName || 'Ignacious'}; if his name is said, spell it that way.)` }] }],
+        config: { maxOutputTokens: 32000, thinkingConfig: { thinkingLevel: 'LOW' }, ...(it.docKind === 'video' ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {}) },
+      });
+      record('listen', model, resp.usageMetadata);
+      const text = textOf(resp).trim();
+      if (text) updateMedia({ ...getMedia(id), text: clip(text, 200_000) });
+      return text;
+    } finally {
+      if (uploaded?.name) docHooks.remove(uploaded.name).catch(() => {});
+    }
+  })();
+  listening.set(id, p);
+  p.finally(() => listening.delete(id)).catch(() => {});
+  return p;
 }
 
 const DOC_CHARS = 120_000;
 // A document as model parts: a PDF as itself, the others as their words.
 export function docParts(d) {
+  if (AV_KINDS.has(d.kind)) {
+    if (d.text) return [{ text: `${d.kind === 'video' ? 'Video' : 'Recording'} she shared, "${d.name}". What you heard${d.kind === 'video' ? ' and saw' : ''} (your notes and the transcript, made as you ${d.kind === 'video' ? 'watched' : 'listened'}):\n<<<\n${d.text.slice(0, DOC_CHARS)}\n>>>` }];
+    return [{ text: `(She shared a ${avWord(d.kind)}, "${d.name}", but you could not ${d.kind === 'video' ? 'watch' : 'listen to'} it just now. Tell her.)` }];
+  }
   if (d.kind === 'pdf' && d.data) return [{ text: `Document she shared, "${d.name}" (PDF):` }, { inlineData: { mimeType: 'application/pdf', data: d.data } }];
   const t = d.text || '';
   return [{ text: `Document she shared, "${d.name}"${d.kind === 'docx' ? ' (Word)' : ''}${t.length > DOC_CHARS ? ', first part only' : ''}:\n<<<\n${t.slice(0, DOC_CHARS) || '(empty)'}\n>>>` }];
@@ -101,6 +223,7 @@ export function docParts(d) {
 export function storedDocParts(id) {
   const it = getMedia(id);
   if (it?.kind !== 'doc') return [];
+  if (AV_KINDS.has(it.docKind)) return docParts({ kind: it.docKind, name: it.name, text: it.text || '' });
   if (it.docKind === 'pdf') {
     const f = mediaFile(id, it.files?.[0]?.name);
     if (!f) return [];
@@ -118,6 +241,7 @@ export function herDoc(id) {
 // The words of a document, for a voice chat (which cannot take a PDF): a PDF is read once with the fast model
 // and the words are kept with it.
 export async function readDoc(d) {
+  if (AV_KINDS.has(d.kind)) return listen(d.id);
   if (d.kind !== 'pdf') return d.text || '';
   const it = getMedia(d.id);
   if (it?.text) return it.text;

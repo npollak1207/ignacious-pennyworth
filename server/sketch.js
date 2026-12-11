@@ -40,6 +40,40 @@ export function sanitizeSketch(html) {
   return s.replace(/<\/?(html|head|body)[^>]*>/gi, '').trim().slice(0, 16000);
 }
 
+// Run in the page before the picture is taken: any box whose words do not fit (a fixed size, a single line, a
+// clamp) is let out to fit them, and a row too wide for the screen wraps. Returns the page's height.
+export function fitSketch() {
+  const clips = (cs) => /hidden|clip/.test(cs.overflow + cs.overflowX + cs.overflowY) || cs.textOverflow === 'ellipsis' || cs.whiteSpace === 'nowrap' || cs.webkitLineClamp !== 'none';
+  const W = document.documentElement.clientWidth;
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = 0;
+    for (const el of document.querySelectorAll('body *')) {
+      if (/^(svg|path|img|input|select|textarea|i|hr|br|style)$/i.test(el.tagName) || el.closest('svg')) continue;
+      const cs = getComputedStyle(el);
+      const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+      const over = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+      if (hasText && over && clips(cs)) {
+        Object.assign(el.style, { whiteSpace: 'normal', textOverflow: 'clip', overflow: 'visible', height: 'auto', maxHeight: 'none', webkitLineClamp: 'unset', display: cs.display === '-webkit-box' ? 'block' : el.style.display, overflowWrap: 'break-word' });
+        changed++;
+      } else if (over && hasText === false && /hidden|clip/.test(cs.overflow) && el.scrollHeight > el.clientHeight + 1 && el.querySelector('*') && [...el.querySelectorAll('*')].some((c) => [...c.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))) {
+        // a box with a fixed height cutting off the words inside it
+        Object.assign(el.style, { height: 'auto', maxHeight: 'none', overflow: 'visible' });
+        changed++;
+      }
+      // wider than the screen: let it wrap
+      const r = el.getBoundingClientRect();
+      if (r.right > W + 2 && el.parentElement && el.parentElement !== document.body) {
+        const ps = getComputedStyle(el.parentElement);
+        if (ps.display.includes('flex') && ps.flexWrap === 'nowrap' && ps.flexDirection.startsWith('row')) (el.parentElement.style.flexWrap = 'wrap'), changed++;
+        else if (ps.display.includes('grid')) (el.parentElement.style.gridTemplateColumns = 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))'), changed++;
+        else if (r.width > W) (el.style.maxWidth = '100%'), (el.style.minWidth = '0'), changed++;
+      }
+    }
+    if (!changed) break;
+  }
+  return Math.ceil(document.documentElement.scrollHeight);
+}
+
 export function sketchPage(inner) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${KIT_STYLE}</style></head><body class="bk">${inner}</body></html>`;
 }
@@ -55,6 +89,12 @@ ${d.brief}
 # House kit (already loaded; use it)
 <body class="bk"> is set. Layout: .bk-page (centred column), .bk-header with .bk-eyebrow, .bk-title, .bk-sub (keeps the top-right 64x120 px free), .bk-card (.flat .tint), .bk-stack, .bk-inline, .bk-row, .bk-grid-2, .bk-list > li. Controls: .bk-btn (.primary .brass .forest .quiet .block .small), .bk-icon-btn, .bk-check (aria-pressed="true"), .bk-input in a label.bk-field, .bk-chip (.on), .bk-tabs > button[aria-selected=true]. Show: .bk-stat (<b>12</b><span>label</span>), .bk-empty, .bk-progress > i, .bk-badge, .bk-muted. Colours: var(--bk-linen), --bk-paper, --bk-ink, --bk-ink-2, --bk-brass, --bk-brass-soft, --bk-forest, --bk-forest-soft, --bk-line; serif headings. Inline SVG line icons are fine (stroke 1.6).
 Show the main screen with a few realistic sample entries (plain made-up examples, no real people's names), at 412 px wide. Refined and grown-up, never childish, no emoji, no images by URL.
+# Make it look finished
+- Nothing is ever cut off: every box grows to fit its words. No fixed height or width on anything that holds text, no white-space: nowrap, no text-overflow: ellipsis, no line clamps, no overflow: hidden around text. Rows of chips or buttons wrap (flex-wrap: wrap).
+- At 412 px use one column of cards, or two for short things (stats, tiles); never three columns of words.
+- Short labels: one to three words on buttons, chips and tabs; entries a few words each.
+- 16 px side margins, 12 to 16 px between cards, text 13 px or larger, one accent colour, aligned left edges, clear hierarchy (one big title, then sections).
+- Fill the screen top to bottom like a real app would, with no big empty gaps.
 Answer exactly like this:
 TITLE: two or three words naming the direction
 NOTE: one short sentence on what is special about it
@@ -76,7 +116,7 @@ export async function makeSketches({ spec, request, onWait, render, ai = generat
   const started = Date.now();
   let usd = 0;
   const jobs = DIRECTIONS.map(async (d, i) => {
-    const r = await ai({ model: models().fast, prompt: prompt(spec, request, d), thinking: 'LOW', maxOutputTokens: 7000, kind: 'sketch', onWait });
+    const r = await ai({ model: models().fast, prompt: prompt(spec, request, d), thinking: 'MEDIUM', maxOutputTokens: 9000, kind: 'sketch', onWait });
     usd += r.usd || 0;
     const sk = parseSketch(r.text, d);
     if (sk.html.length < 80) throw new Error('empty sketch');

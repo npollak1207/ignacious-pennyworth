@@ -8,6 +8,7 @@ import { clip, readJSON, dataPath } from './util.js';
 import { parts } from './clock.js';
 import { weatherLine } from './weather.js';
 import { calendarLine } from './calendar.js';
+import { listsLine } from './lists.js';
 import { listSkills, manifestOf, getStorage } from './skills.js';
 import { runAbility } from './abilities.js';
 import { highlights } from './lifemap.js';
@@ -61,6 +62,23 @@ const DOING = {
   hum: 'humming to yourself',
   knit: 'knitting a few rows of your scarf',
   polish: 'polishing your spectacles',
+  // up and about his room (public/js/world/bear/walk.js)
+  'visit-armchair': 'curled up in your armchair',
+  'visit-rocking-chair': 'rocking in your rocking chair',
+  'visit-floor-cushion': 'lounging on your floor cushion',
+  'visit-cat-bed': 'sitting in the cat bed',
+  'visit-bed': 'having a nap in your little bed',
+  'visit-desk': 'sitting at your writing desk',
+  'visit-gramophone': 'dancing to a record on the gramophone',
+  'visit-globe': 'spinning your globe',
+  'visit-easel': 'painting at your easel',
+  'visit-bookcase': 'browsing your bookcase',
+  'visit-fern': 'smelling the fern',
+  'visit-olive-tree': 'smelling the olive tree',
+  'visit-toy-chest': 'rummaging in your toy chest',
+  'visit-side-table': 'pottering by the side table',
+  'visit-window': 'standing at the window looking out',
+  'visit-stroll': 'pottering about your room',
 };
 export function doingLine(d) {
   const what = DOING[d?.kind];
@@ -187,6 +205,8 @@ export function situationLines({ now = Date.now(), senses = '', text = '', doing
   if (wx) out.push(wx);
   const day = markPastEvents(calendarLine(now), now);
   if (day) out.push(day);
+  const lists = listsLine();
+  if (lists) out.push(lists);
   const seen = cleanSenses(senses);
   if (seen) out.push(`How she seems right now (from the camera, a hint only; never mention the camera unless she does): ${seen}`);
   const was = doingLine(doing);

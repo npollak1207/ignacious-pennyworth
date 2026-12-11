@@ -52,6 +52,20 @@ export function record(kind, model, usage) {
   return usd;
 }
 
+// Something priced per item rather than per token (a song, a video): its cost in dollars, counted like the rest.
+export function recordUsd(kind, usd) {
+  usd = Math.max(0, +usd || 0);
+  const u = readJSON(USAGE, { days: {} });
+  const d = today(config().timezone);
+  const day = (u.days[d] ||= { usd: 0, calls: 0, byKind: {} });
+  day.usd += usd;
+  day.calls += 1;
+  day.byKind[kind] = (day.byKind[kind] || 0) + usd;
+  writeJSON(USAGE, u);
+  for (const fn of listeners) fn(spendToday());
+  return usd;
+}
+
 export function spendToday() {
   const u = readJSON(USAGE, { days: {} });
   const d = u.days[today(config().timezone)] || { usd: 0, calls: 0, byKind: {} };

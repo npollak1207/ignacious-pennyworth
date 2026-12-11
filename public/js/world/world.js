@@ -5,6 +5,7 @@ import { Stage, THREE } from './stage.js';
 import { Bear3D } from './bear3d.js';
 import { Room3D } from './room3d.js';
 import { attachTouch } from './touch.js';
+import { AO } from './room/shade.js';
 
 export async function createWorld({ canvas, box, quality = 'auto' }) {
   const stage = new Stage(canvas, { quality });
@@ -25,12 +26,52 @@ export async function createWorld({ canvas, box, quality = 'auto' }) {
     },
   });
 
+  // When he gets up and walks about his room (bear/walk.js) the camera follows him, pulling back a little the
+  // further he goes, the soft shadow under him goes with him and the warm key light keeps him lit.
+  const HOME = new THREE.Vector3(0, 0.23, 0);
+  const KEY_AT = new THREE.Vector3(-0.4, 1.2, 1.4);
+  const fc = HOME.clone();
+  const want = new THREE.Vector3();
+  let fh = 0.5;
+  stage.add({
+    update(dt) {
+      const w = bear3d.walker;
+      const k = 1 - Math.exp(-(dt || 1 / 60) / 0.55);
+      let h = w.active ? w.focus(want) : (want.copy(HOME), 0.5);
+      // only part of the way toward him (a computer screen has room to show more of the room: it mostly pulls
+      // back instead), so the room doesn't swing about
+      if (w.active) {
+        const wide = stage.camera.aspect >= 0.85;
+        const fx = wide ? 0.45 : 0.8;
+        const dx = want.x - HOME.x;
+        want.x = HOME.x + dx * fx;
+        want.z = HOME.z + (want.z - HOME.z) * (wide ? 0.7 : 0.9);
+        if (wide) h += Math.abs(dx) * 0.35;
+      }
+      fc.lerp(want, k);
+      fh += (h - fh) * k;
+      const settled = !w.active && fc.distanceToSquared(HOME) < 1e-8 && Math.abs(fh - 0.5) < 1e-4;
+      if (settled) {
+        if (stage.frameSpec.center.distanceToSquared(HOME) > 0 || stage.frameSpec.height !== 0.5) stage.frame({ center: HOME, height: 0.5 });
+      } else stage.frame({ center: fc, height: fh });
+      const g = bear3d.group;
+      AO.uBear.value.set(g.position.x, g.position.z, w.floorShadow(), g.position.y);
+      const key = room.lights?.key;
+      if (key) {
+        key.position.copy(KEY_AT).add(g.position);
+        key.target.position.set(g.position.x, g.position.y + 0.24, g.position.z);
+      }
+    },
+  });
+
   // While one of his apps is open the room disappears and only the bear is drawn, above the app.
   // When the bear is tucked away as well (no conversation), nothing of the world is on screen: stop drawing
   // once he has slid out of view.
   let pauseT;
   const sync = () => {
     const open = document.body.classList.contains('app-open');
+    // (he is back on his rug at once: the corner bear is always the one sitting at home)
+    if (open) bear3d.walker.snapHome();
     stage.setRoomVisible(!open);
     clearTimeout(pauseT);
     if (open && !document.body.classList.contains('bear-up')) pauseT = setTimeout(() => (stage.paused = true), 900);

@@ -2,7 +2,7 @@
 // conversation). Code gets light syntax colouring, a copy button and, when he ran it, what it printed;
 // a picture opens full size when tapped; an SVG graphic is shown as an image (nothing in it can run); an HTML
 // graphic runs in a locked frame with no network, cookies or storage.
-import { esc, api } from './ui.js';
+import { esc, api, toast } from './ui.js';
 import { CARDS, renderCard } from './cards.js';
 
 const KEYWORDS = new Set(
@@ -206,6 +206,14 @@ export function renderMedia(item, { compact = false } = {}) {
     // A voice answer has no list of sites, only what was searched (Google's strip below opens the results).
     el.innerHTML = chips ? `<div class="ms-row"><span class="ms-head">Sources</span>${chips}</div>` : `<div class="ms-row"><span class="ms-head">Searched</span>${sug ? '' : `<span class="ms-q">${esc((item.queries || []).join(' · '))}</span>`}</div>`;
     if (sug) el.insertAdjacentHTML('beforeend', `<iframe class="ms-suggest" title="Google search suggestions" src="${esc(sug.url)}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>`);
+  } else if (item.kind === 'list') {
+    listCard(el, item);
+  } else if (item.kind === 'song') {
+    songCard(el, item);
+  } else if (item.kind === 'video') {
+    videoCard(el, item);
+  } else if (item.kind === 'youtube') {
+    youtubeCard(el, item);
   } else if (CARDS[item.kind]) {
     renderCard(el, item, { compact });
   } else if (item.kind === 'graphic') {
@@ -215,6 +223,94 @@ export function renderMedia(item, { compact = false } = {}) {
     else if (item.frame) el.append(frame(item));
   }
   return el;
+}
+
+// ---------- a list he keeps for her (lists.js): a checklist she can tick, add to and clear ----------
+// Every card of a list shows it as it is now: they are found by list id when it changes (listChanged).
+const listCards = new Map(); // list id -> Set of card elements
+function listCard(el, item) {
+  const listId = item.card?.listId;
+  el.classList.add('card-item', 'list-card');
+  el.dataset.list = listId || '';
+  if (!listId) return;
+  (listCards.get(listId) || listCards.set(listId, new Set()).get(listId)).add(el);
+  el.innerHTML = '<div class="lc-head"><span class="lc-title">…</span></div>';
+  api(`/api/lists/${encodeURIComponent(listId)}`)
+    .then((l) => drawList(el, l))
+    .catch(() => drawList(el, null));
+}
+function drawList(el, l) {
+  if (!l || l.deleted) {
+    el.innerHTML = '<div class="lc-head"><span class="lc-title">A list</span></div><p class="lc-gone">This list was deleted.</p>';
+    return;
+  }
+  const left = l.items.filter((i) => !i.done);
+  const done = l.items.filter((i) => i.done);
+  const row = (i) => `<li class="lc-item${i.done ? ' done' : ''}" data-item="${esc(i.id)}"><button type="button" class="lc-check" role="checkbox" aria-checked="${i.done}" aria-label="${esc(i.text)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="lc-text">${esc(i.text)}</span><button type="button" class="lc-del" aria-label="Remove ${esc(i.text)}">×</button></li>`;
+  el.innerHTML = `
+    <div class="lc-head"><span class="lc-title">${esc(l.name)}</span><span class="lc-count">${left.length ? `${left.length} to go` : l.items.length ? 'All done' : 'Empty'}</span><button type="button" class="cd-mini lc-copy">Copy</button></div>
+    <ul class="lc-items">${left.map(row).join('')}</ul>
+    ${done.length ? `<details class="lc-done"${done.length <= 3 ? ' open' : ''}><summary>${done.length} ticked</summary><ul class="lc-items">${done.map(row).join('')}</ul><button type="button" class="cd-mini lc-clear">Clear ticked</button></details>` : ''}
+    <form class="lc-add"><input type="text" maxlength="120" placeholder="Add to ${esc(l.name.toLowerCase())}…" aria-label="Add to ${esc(l.name)}"><button type="submit" aria-label="Add">+</button></form>`;
+  const post = (body) =>
+    api(`/api/lists/${encodeURIComponent(l.id)}`, body)
+      .then(listChanged)
+      .catch((e) => toast(e.message || 'That did not work'));
+  for (const li of el.querySelectorAll('.lc-item')) {
+    const it = l.items.find((x) => x.id === li.dataset.item);
+    li.querySelector('.lc-check').onclick = () => {
+      li.classList.toggle('done', !it.done);
+      post({ item: it.id, done: !it.done });
+    };
+    li.querySelector('.lc-del').onclick = () => post({ item: it.id, remove: true });
+  }
+  el.querySelector('.lc-clear')?.addEventListener('click', () => post({ clearDone: true }));
+  el.querySelector('.lc-copy').onclick = (e) => copyText(`${l.name}:\n${left.map((i) => `- ${i.text}`).join('\n') || '(nothing left)'}`, e.currentTarget);
+  el.querySelector('.lc-add').onsubmit = (e) => {
+    e.preventDefault();
+    const input = e.currentTarget.querySelector('input');
+    const v = input.value.trim();
+    if (!v) return;
+    input.value = '';
+    post({ add: v }).then(() => el.querySelector('.lc-add input')?.focus());
+  };
+}
+export function listChanged(l) {
+  if (!l?.id) return;
+  for (const el of listCards.get(l.id) || []) {
+    if (!el.isConnected) listCards.get(l.id).delete(el);
+    else drawList(el, l);
+  }
+}
+
+// ---------- a song or a video he made (studio.js), a YouTube video he watched (watch.js) ----------
+function songCard(el, item) {
+  const c = item.card || {};
+  const f = item.files?.[0];
+  el.classList.add('card-item', 'song-card');
+  el.innerHTML = `
+    <div class="sc-head"><span class="sc-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></span>
+      <div class="sc-info"><span class="cd-kicker">A song for you</span><span class="sc-title">${esc(c.title || item.title)}</span>${c.music ? `<span class="sc-style">${esc(c.music)}</span>` : ''}</div></div>
+    ${f ? `<audio controls preload="metadata" src="${esc(f.url)}"></audio>` : ''}
+    ${c.lyrics ? `<details class="sc-lyrics"><summary>Lyrics</summary><pre>${esc(c.lyrics)}</pre></details>` : ''}
+    ${f ? `<div class="cd-actions"><a class="cd-btn" href="${esc(f.url)}" download="${esc((c.title || 'song').replace(/[^\w ]+/g, ''))}.${f.name.split('.').pop()}">Save</a></div>` : ''}`;
+}
+function videoCard(el, item) {
+  const c = item.card || {};
+  const f = item.files?.[0];
+  el.classList.add('card-item', 'video-card', c.shape === 'wide' ? 'wide' : 'tall');
+  el.innerHTML = `
+    ${f ? `<video controls playsinline preload="metadata" src="${esc(f.url)}#t=0.1"></video>` : ''}
+    <div class="vc-foot"><span class="vc-title">${esc(c.title || item.title)}</span>${f ? `<a class="cd-mini" href="${esc(f.url)}" download="${esc((c.title || 'video').replace(/[^\w ]+/g, '').slice(0, 40) || 'video')}.mp4">Save</a>` : ''}</div>`;
+}
+function youtubeCard(el, item) {
+  const c = item.card || {};
+  const thumb = item.files?.find((f) => f.name === 'thumb.jpg');
+  const url = webUrl(c.url);
+  el.classList.add('card-item', 'yt-card');
+  el.innerHTML = `<a class="yt-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+      <span class="yt-thumb">${thumb ? `<img src="${esc(thumb.url)}" alt="">` : ''}<span class="yt-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></span>
+      <span class="yt-info"><span class="yt-title">${esc(c.title || 'A YouTube video')}</span>${c.channel ? `<span class="yt-channel">${esc(c.channel)}</span>` : ''}<span class="yt-open">Watch on YouTube</span></span></a>`;
 }
 
 const NAMES = { python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript', ruby: 'Ruby', perl: 'Perl', php: 'PHP', bash: 'Bash', zsh: 'zsh', c: 'C', cpp: 'C++', objc: 'Objective-C', swift: 'Swift', java: 'Java', go: 'Go', rust: 'Rust', kotlin: 'Kotlin', lua: 'Lua', r: 'R', julia: 'Julia', haskell: 'Haskell', sql: 'SQL', tcl: 'Tcl', awk: 'awk', html: 'HTML', css: 'CSS', json: 'JSON' };

@@ -19,17 +19,22 @@ async function copy(text, btn) {
   } catch {}
 }
 const phone = () => matchMedia('(pointer: coarse)').matches;
+import { texToMathML, mathSpans } from './math.js';
 // Set by the app from /api/state: maps is on when the computer has a map key.
 export const cardOptions = { maps: false };
 
 // ---------- a little Markdown (reports; the same small part the server's documents use) ----------
 function inline(s, cite) {
+  // Maths first ($x^2$, \(...\)): set aside as MathML so nothing below touches it.
+  const maths = [];
+  s = mathSpans(s, (tex, display) => (maths.push(texToMathML(tex, display)), `\u0000${maths.length - 1}\u0000`));
   let h = esc(s);
   h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => `<a href="${esc(web(u.replace(/&amp;/g, '&')))}" target="_blank" rel="noopener noreferrer">${t}</a>`);
   h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
   if (cite) h = h.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g, (m, ns) => `<sup class="cite">${ns.split(/\s*,\s*/).map((n) => (cite(+n) ? `<a href="${esc(cite(+n))}" target="_blank" rel="noopener noreferrer">${n}</a>` : n)).join(',')}</sup>`);
-  return h;
+  return maths.length ? h.replace(/\u0000(\d+)\u0000/g, (m, i) => maths[+i] ?? '') : h;
 }
+const mathBlock = (tex) => `<div class="md-math">${texToMathML(tex.trim(), true)}</div>`;
 export function mdHtml(md, cite) {
   const out = [];
   let list = null;
@@ -40,8 +45,27 @@ export function mdHtml(md, cite) {
     list = table = null;
   };
   let code = null; // lines of a ``` block
+  let math = null; // lines of a $$ ... $$ (or \[ ... \]) block: { end, lines }
   for (const l of String(md || '').split('\n')) {
     let m;
+    if (math) {
+      if (math.end.test(l)) {
+        math.lines.push(l.replace(math.end, ''));
+        out.push(mathBlock(math.lines.join('\n')));
+        math = null;
+      } else math.lines.push(l);
+      continue;
+    }
+    if (!code && (m = /^\s*(?:\$\$([^$]+)\$\$|\\\[(.+)\\\])\s*$/.exec(l))) {
+      close();
+      out.push(mathBlock(m[1] ?? m[2]));
+      continue;
+    }
+    if (!code && (m = /^\s*(\$\$|\\\[)(.*)$/.exec(l)) && !/\$\$.*\$\$|\\\].*$/.test(m[2])) {
+      close();
+      math = { end: m[1] === '$$' ? /\$\$\s*$/ : /\\\]\s*$/, lines: [m[2]] };
+      continue;
+    }
     if (/^\s*```/.test(l)) {
       if (code) {
         out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
@@ -82,6 +106,7 @@ export function mdHtml(md, cite) {
   }
   close();
   if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); // still being written
+  if (math && math.lines.join('').trim()) out.push(mathBlock(math.lines.join('\n'))); // still being written
   return out.join('');
 }
 
@@ -138,6 +163,36 @@ function messageCard(el, item) {
 function eventCard(el, item) {
   const c = item.card || {};
   const ics = item.files?.find((f) => f.name.endsWith('.ics'));
+  // He put it straight into her Google Calendar: say so, with Open and Undo (Undo takes it out again).
+  if (c.added?.id && !c.added.undone) {
+    el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker ce-added"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>In your Google Calendar</span></div>
+    <div class="ce-title">${esc(c.title)}</div>
+    <div class="ce-when">${esc(c.when)}</div>
+    ${c.place ? `<div class="ce-place">${esc(c.place)}</div>` : ''}
+    ${c.notes ? `<div class="ce-notes">${esc(c.notes)}</div>` : ''}
+    <div class="cd-actions">
+      ${web(c.added.link) ? `<a class="cd-btn" href="${esc(web(c.added.link))}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}
+      <button type="button" class="cd-btn ce-undo">Undo</button>
+    </div>`;
+    el.querySelector('.ce-undo').onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      b.textContent = 'Taking it out…';
+      try {
+        const r = await fetch('/api/google/calendar/undo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'That did not work');
+        item.card = d.card || { ...c, added: { ...c.added, undone: true } };
+        eventCard(el, item);
+      } catch (err) {
+        b.disabled = false;
+        b.textContent = 'Undo';
+        b.title = err.message;
+      }
+    };
+    return;
+  }
   el.innerHTML = `
     <div class="cd-head"><span class="cd-kicker">For your calendar</span></div>
     <div class="ce-title">${esc(c.title)}</div>
@@ -237,6 +292,16 @@ function documentCard(el, item) {
 
 function herDocCard(el, item) {
   const f = item.files?.[0];
+  // a recording or a video she shared plays right here
+  if ((item.docKind === 'audio' || item.docKind === 'video') && f) {
+    const vid = item.docKind === 'video';
+    el.innerHTML = `<div class="cdoc her cdoc-av${vid ? ' is-video' : ''}">
+      ${vid ? `<video controls playsinline preload="metadata" src="${esc(f.url)}#t=0.1"></video>` : ''}
+      <div class="cdoc-av-row">${vid ? '' : `<div class="cdoc-icon cdoc-audio" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>`}
+      <div class="cdoc-info"><div class="cdoc-title">${esc(item.name || item.title)}</div><div class="cdoc-meta">${vid ? 'Your video' : 'Your recording'}</div></div></div>
+      ${vid ? '' : `<audio controls preload="metadata" src="${esc(f.url)}"></audio>`}</div>`;
+    return;
+  }
   const kind = item.docKind === 'pdf' ? 'pdf' : item.docKind === 'docx' ? 'docx' : 'text';
   el.innerHTML = `<a class="cdoc her" ${f ? `href="${esc(f.url)}" target="_blank" rel="noopener"` : ''}>
       <div class="cdoc-icon cdoc-${kind}" aria-hidden="true"><span>${FORMAT[kind]}</span></div>
