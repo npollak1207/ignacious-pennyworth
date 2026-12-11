@@ -277,12 +277,15 @@ export { ZONE };
 
 // hi = base layer density, lo = fur shell density (each shell multiplies it)
 // ------------------------------------------------------------------------------------ poses, for culling
-// The range his limbs move through (bear3d.js: legs rotate x = -lift about the hip; shoulders 'XZY' with
-// x = -fwd, z = side * raise): a kick while sitting to a long stride, arms tucked in to reaching up and out.
-const LIFTS = [0.8, 0.5, 0.25, -0.25, -0.55, -0.85, -1.15, -1.45, -1.7, -1.95];
+// The range his limbs move through (bear3d.js: legs rotate x = -lift, y = side * splay about the hip; shoulders
+// 'XZY' with x = -fwd, z = side * raise): a kick while sitting to a long stride with his legs drawn in under him
+// (walk.js STAND), arms tucked in to reaching up and out.
+const LIFTS = [0.8, 0.5, 0.25, -0.25, -0.55, -0.85, -1.15, -1.4, -1.6, -1.8, -2.0];
+const SPLAYS = [0, -0.13, -0.26];
 const FWDS = [-0.6, -0.2, 0.2, 0.6, 1.0, 1.4, 1.8, 2.2, 2.6];
 const RAISES = [-0.3, 0.1, 0.5, 0.9, 1.3, 1.7, 2.1, 2.5];
 const rotX = (a) => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+const rotY = (a) => [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)];
 const rotZ = (a) => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
 const mul3 = (A, B) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]));
 
@@ -314,7 +317,7 @@ export function limbHolds(torsoF, arms, legs) {
     const S = [s * DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]];
     const H = [s * DIM.hip[0], DIM.hip[1], DIM.hip[2]];
     const armRs = FWDS.flatMap((f) => RAISES.map((r) => mul3(rotX(-f), rotZ(s * r))));
-    const legRs = LIFTS.map((l) => rotX(-l));
+    const legRs = LIFTS.flatMap((l) => SPLAYS.map((sp) => mul3(rotX(-l), rotY(s * sp))));
     out.arms[i] = ever(arms[i], S, armRs, false);
     out.legs[i] = ever(legs[i], H, legRs, false);
     out.torsoFromArm[i] = ever(torsoF, S, armRs, true);

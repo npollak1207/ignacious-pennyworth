@@ -16,17 +16,21 @@ import { CHANNELS } from './motion.js';
 const PI = Math.PI;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // standing: legs straight down, feet flat, his seat 5 cm off the floor
-const STAND = { lift: -1.45, foot: -1.25, y: 0.052 };
-const SPEED = 0.17; // m/s, a small bear's toddle
+// standing up straight: legs straight down under his hips (drawn in from the sitting splay), soles flat on the
+// floor, arms hanging at his sides
+const STAND = { lift: -1.47, foot: 0, splay: -0.25, y: 0.0655, fwd: -0.3, raise: 0.12, elb: 0.2 };
+const SPEED = 0.17; // m/s
 const HOME_SPEED = 0.26; // a little quicker when she wants him
 const TURN = 2.6; // rad/s
-// the stride: hip to sole when he stands (m), and the share of each stride a foot is on the floor
-const LEG = 0.105;
-const FOOT_X = 0.062; // a foot's sole from his middle
+// the stride: his leg swings like a pendulum this long (hip to where the round of his foot meets the floor, m;
+// measured from the mesh), and the share of each stride a foot is on the floor (as ours)
+const LEG = 0.08;
+const HIKE = 0.007; // how far a swinging leg is drawn up at the hip (m)
+const FOOT_X = 0.058; // a foot's sole from his middle
 const DUTY = 0.6;
 // while he steps, these springs follow their targets closely (a planted foot must not slide); arms, spine and head
 // keep their own softer springs, so they swing and settle a beat behind
-const GAIT_KEYS = ['lLift', 'rLift', 'lFoot', 'rFoot', 'rootY', 'rootRoll', 'rootX', 'rootYaw'];
+const GAIT_KEYS = ['lLift', 'rLift', 'lFoot', 'rFoot', 'lHike', 'rHike', 'rootY', 'rootRoll', 'rootX', 'rootYaw'];
 const GAIT_K = 1600;
 
 // how long he stays, in seconds
@@ -44,6 +48,24 @@ function arm(T, side, u, pose) {
     const key = side + k;
     T[key] = lerp(T[key], pose[k], u);
   }
+}
+
+// One leg at p (0..1) through its stride, A half the angle it sweeps: a = the hip (+ forward), foot = the foot's bend
+// on the leg (+ toes up), hike = drawn up at the hip, down = on the floor. While it is down the leg pivots over the
+// planted foot (sin a falls evenly, so the foot keeps still as he passes over it); the sole meets the floor heel
+// first, lies flat, then rolls onto the toes. Lifted, it is drawn up a little as it swings through (his legs are
+// too short and round to bend at a knee) and reaches forward, toes up, for the next step.
+function stride(p, A) {
+  if (p < DUTY) {
+    const s = p / DUTY;
+    const a = Math.asin(Math.sin(A) * (1 - 2 * s));
+    const sole = 0.5 * A * (1 - smooth(s / 0.22)) - 0.5 * A * smooth((s - 0.65) / 0.35); // + toes up, to the floor
+    return { a, foot: sole - a, hike: 0, down: true };
+  }
+  const u = (p - DUTY) / (1 - DUTY);
+  const a = -A + 2 * A * smooth(Math.min(1, u / 0.9));
+  const sole = -0.5 * A + A * smooth(u);
+  return { a, foot: sole - a, hike: HIKE * Math.sin(PI * u), down: false };
 }
 
 export class Walker {
@@ -427,52 +449,58 @@ export class Walker {
   // goes, not by the clock) then swings forward; he rolls over onto the foot he stands on, the swinging side's hip
   // up; his hips turn with the forward leg and his shoulders against them; the arms swing against the legs a beat
   // behind; his head stays level and steady; he leans into speeding up and rocks back as he stops.
+  // Walking as we do: each leg swings from the hip, lands heel first, rolls flat while it carries him and pushes
+  // off from the toes; the knee bends as the leg swings through and straightens to reach for the next step. He
+  // rides up over the standing leg and down between steps, his weight moves from foot to foot, hips and shoulders
+  // turn against each other, and the arms swing against the legs. Upright, head steady, eyes ahead.
   toddle(dt, g, T) {
     const v = this.v;
-    // half the angle a leg sweeps: longer strides when he hurries, little ones turning on the spot
-    const A = clamp(0.12 + 1.15 * v, 0.12, 0.42);
-    const hz = Math.max(1.35, (v * DUTY) / (2 * LEG * Math.sin(A)));
+    // half the angle a leg sweeps: longer strides as he goes faster, little ones turning on the spot
+    const A = clamp(0.12 + 1.6 * v, 0.14, 0.5);
+    const hz = Math.max(1.2, (v * DUTY) / (2 * LEG * Math.sin(A)));
     this.cyc = (this.cyc + dt * hz) % 1;
-    const leg = (p) => {
-      if (p < DUTY) return { a: Math.asin(Math.sin(A) * (1 - (2 * p) / DUTY)), up: 0 }; // on the floor, front to back
-      const u = (p - DUTY) / (1 - DUTY); // swinging through
-      return { a: -A + 2 * A * smooth(u), up: Math.sin(PI * u) };
-    };
-    const Lg = leg(this.cyc);
-    const Rg = leg((this.cyc + 0.5) % 1);
+    const Lg = stride(this.cyc, A);
+    const Rg = stride((this.cyc + 0.5) % 1, A);
+    // hips turn with the leg going forward (shoulders against them, head steady: below); a planted foot would turn
+    // with the hips, so its leg reaches that much the other way
+    const twist = 0.07 * (Lg.a - Rg.a) * g;
+    const turn = (FOOT_X * Math.sin(twist)) / LEG;
+    if (Lg.down) Lg.a = Math.asin(clamp(Math.sin(Lg.a) - turn, -0.95, 0.95));
+    if (Rg.down) Rg.a = Math.asin(clamp(Math.sin(Rg.a) + turn, -0.95, 0.95));
     T.lLift += Lg.a * g;
     T.rLift += Rg.a * g;
-    // feet flat while they carry him, toes a little up as they swing
-    T.lFoot -= Lg.a * (Lg.up > 0 ? 0.45 : 1) * g;
-    T.rFoot -= Rg.a * (Rg.up > 0 ? 0.45 : 1) * g;
-    // he rolls over onto the standing leg (+1: his left, at -x), most at its middle: a roll about that foot (so it
-    // stays put) that lifts the swinging foot clear of the floor (he has no knees) and puts his weight over it
+    T.lFoot += Lg.foot * g;
+    T.rFoot += Rg.foot * g;
+    T.lHike += Lg.hike * g;
+    T.rHike += Rg.hike * g;
+    // up over a straight standing leg, down a little where both feet are on the floor (so neither floats)
+    let tall = -1;
+    for (const L of [Lg, Rg]) if (L.down) tall = Math.max(tall, Math.cos(L.a));
+    if (tall > 0) T.rootY -= LEG * (1 - tall) * g;
+    // his weight over the standing foot: a small roll about it (so it stays put), the shoulders kept level
     const W = Math.cos(2 * PI * (this.cyc - DUTY / 2));
     const k = clamp(A / 0.3, 0.5, 1.2) * g;
-    const roll = 0.1 * W * k;
+    const roll = 0.025 * W * k;
     T.rootRoll += roll;
     T.rootX -= STAND.y * roll;
-    T.rootY += FOOT_X * Math.abs(roll) + 0.003 * k;
-    // hips turn with the leg in front, shoulders against them, head steady
-    const twist = 0.07 * (Lg.a - Rg.a) * g;
+    T.rootY += FOOT_X * Math.abs(roll);
+    T.spineRoll -= 0.8 * roll;
+    T.headRoll -= 0.2 * roll;
     T.rootYaw += twist;
-    T.spineYaw -= 2.2 * twist;
-    T.headYaw += 1.2 * twist;
-    T.spineRoll -= 0.3 * roll;
-    T.headRoll -= 0.55 * roll;
-    // arms against the legs, elbows bending a little as they come forward
-    T.lFwd -= 1.05 * Lg.a * g;
-    T.rFwd -= 1.05 * Rg.a * g;
-    T.lElb += 0.22 * Math.max(0, -Lg.a) * g;
-    T.rElb += 0.22 * Math.max(0, -Rg.a) * g;
-    T.lRaise += 0.08 * g;
-    T.rRaise += 0.08 * g;
-    // leaning into it: a little all the time he goes, more as he speeds up, back as he stops
-    const lean = clamp(0.04 + 0.25 * v + 0.12 * this.acc, -0.14, 0.2) * g;
+    T.spineYaw -= 2 * twist;
+    T.headYaw += twist;
+    // arms against the legs, from the shoulder, the elbow bending more as each comes forward
+    T.lFwd -= 0.85 * Lg.a * g;
+    T.rFwd -= 0.85 * Rg.a * g;
+    T.lElb += 0.4 * Math.max(0, -Lg.a) * g;
+    T.rElb += 0.4 * Math.max(0, -Rg.a) * g;
+    // upright: only a touch forward, more as he sets off, back as he stops
+    const lean = clamp(0.02 + 0.12 * v + 0.1 * this.acc, -0.08, 0.1) * g;
     T.spinePitch += lean;
-    T.headPitch -= 0.55 * lean;
-    // eyes on the floor ahead now and then
-    T.gy = lerp(T.gy, 0.22, g * 0.5);
+    T.headPitch -= 0.7 * lean;
+    // eyes on the way ahead (a glance about, but no looking round over his shoulder while he goes)
+    T.gy = lerp(T.gy, 0.15, g * 0.6);
+    T.gx = lerp(T.gx, clamp(T.gx, -0.3, 0.3), g);
   }
 
   // Standing still he is never quite still: his weight drifts from foot to foot (the other knee easy), and now and
@@ -538,12 +566,12 @@ export class Walker {
       T.rLift = lerp(T.rLift, STAND.lift, st);
       T.lFoot = lerp(T.lFoot, STAND.foot, st);
       T.rFoot = lerp(T.rFoot, STAND.foot, st);
-      T.lSplay = lerp(T.lSplay, 0.06, st);
-      T.rSplay = lerp(T.rSplay, 0.06, st);
+      T.lSplay = lerp(T.lSplay, STAND.splay, st);
+      T.rSplay = lerp(T.rSplay, STAND.splay, st);
       T.rootY = lerp(T.rootY, STAND.y, st);
-      // arms hang a little lower when he stands
-      T.lRaise = lerp(T.lRaise, 0.16, st);
-      T.rRaise = lerp(T.rRaise, 0.16, st);
+      // arms down by his sides, elbows easy
+      arm(T, 'l', st, { Fwd: STAND.fwd, Raise: STAND.raise, Elb: STAND.elb });
+      arm(T, 'r', st, { Fwd: STAND.fwd, Raise: STAND.raise, Elb: STAND.elb });
     }
     // the toddle
     const g = this.gait;

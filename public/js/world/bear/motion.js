@@ -43,6 +43,7 @@ export const CHANNELS = {
   lRaise: [0.1, 95, 0.6], lFwd: [0.16, 95, 0.6], lTwist: [0, 80, 0.7], lElb: [0.14, 120, 0.58], lElbS: [0, 120, 0.58], lWrP: [0.05, 80, 0.42], lWrR: [0, 80, 0.42],
   rRaise: [0.1, 95, 0.6], rFwd: [0.16, 95, 0.6], rTwist: [0, 80, 0.7], rElb: [0.14, 120, 0.58], rElbS: [0, 120, 0.58], rWrP: [0.05, 80, 0.42], rWrR: [0, 80, 0.42],
   lLift: [0, 110, 0.5], rLift: [0, 110, 0.5], lSplay: [0, 90, 0.6], rSplay: [0, 90, 0.6], lFoot: [0, 120, 0.5], rFoot: [0, 120, 0.5],
+  lHike: [0, 400, 0.9], rHike: [0, 400, 0.9], // a leg drawn up at the hip (m), so a swinging foot clears the floor
   spec: [0, 70, 0.62], book: [0, 80, 0.7], pen: [0, 80, 0.7], cap: [0, 60, 0.6], mallet: [0, 140, 0.7],
 };
 

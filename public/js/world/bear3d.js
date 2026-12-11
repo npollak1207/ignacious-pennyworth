@@ -981,6 +981,9 @@ export class Bear3D {
     // legs
     B.legL.rotation.set(-C.lLift.x, -C.lSplay.x, 0);
     B.legR.rotation.set(-C.rLift.x, C.rSplay.x, 0);
+    this.legY0 ??= B.legL.position.y;
+    B.legL.position.y = this.legY0 + C.lHike.x;
+    B.legR.position.y = this.legY0 + C.rHike.x;
     B.ftL.rotation.x = -C.lFoot.x;
     B.ftR.rotation.x = -C.rFoot.x;
     // blush lives in the fur shader
