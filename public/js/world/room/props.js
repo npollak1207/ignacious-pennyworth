@@ -10,6 +10,24 @@ import { SHELF } from './shelf.js';
 import { glowCard } from './decor.js';
 
 const HIT = new THREE.MeshBasicMaterial({ visible: false });
+
+// the box round a group's solid parts in its own space (as if it stood at the origin, unturned)
+function localBox(g) {
+  const keep = [g.position.clone(), g.rotation.y];
+  g.position.set(0, 0, 0);
+  g.rotation.y = 0;
+  g.updateMatrixWorld(true);
+  const out = new THREE.Box3();
+  g.traverse((o) => {
+    if (!o.isMesh || !o.material || o.material.visible === false) return;
+    if (o.material.transparent && o.material.depthWrite === false) return;
+    out.union(new THREE.Box3().setFromObject(o));
+  });
+  g.position.copy(keep[0]);
+  g.rotation.y = keep[1];
+  g.updateMatrixWorld(true);
+  return out.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.05, 0, -0.05), new THREE.Vector3(0.05, 0.1, 0.05)) : out;
+}
 const SILL_Y = L.Y0;
 const SILL_Z = L.WZ - 0.06;
 
@@ -479,6 +497,56 @@ export class Props {
     }
     // the season's things sit on the sill where a phone can see them
     for (const g of Object.values(this.seasonal)) g.userData.place?.(mode, this.busy);
+    // where each one would like to be (clearFloor starts from here every time, so nothing drifts)
+    for (const g of this.group.children) g.userData.home = [g.position.x, g.position.y, g.position.z, g.rotation.y];
+    // furniture stands clear of whatever is on the wall now, and things on the floor clear of the furniture
+    if (this.room.decor) this.room.decor.unsettled = true;
+  }
+
+  // Things standing on the floor (keepsakes, the autumn pumpkins) keep out of the furniture's way: each takes
+  // the first place that touches nothing (blocks: world boxes of the furniture and of things on the wall):
+  // its own spot, then its step-aside spots, then the nearest clear floor, sideways before forwards, never
+  // in front of him.
+  clearFloor(blocks) {
+    const mode = this.mode || 'tall';
+    const placed = [];
+    const hits = (x, z, r, y0, y1) => {
+      for (const b of blocks) {
+        if (b.max.y <= y0 || b.min.y >= y1) continue;
+        const dx = Math.max(b.min.x - x, 0, x - b.max.x);
+        const dz = Math.max(b.min.z - z, 0, z - b.max.z);
+        if (dx * dx + dz * dz < (r + 0.015) * (r + 0.015)) return true;
+      }
+      for (const o of placed) if (Math.hypot(o.x - x, o.z - z) < o.r + r + 0.02) return true;
+      return false;
+    };
+    for (const [key, g] of [...Object.entries(this.built), ...Object.entries(this.seasonal)]) {
+      const home = g?.userData.home;
+      if (!g?.visible || !home) continue;
+      const lb = g.userData.localBox || (g.userData.localBox = localBox(g));
+      if (home[1] + lb.min.y > 0.02) continue; // on the wall, the sill or the shelf
+      // (round enough to hold it whichever way it is turned)
+      const r = Math.max(Math.hypot(lb.min.x, lb.min.z), Math.hypot(lb.min.x, lb.max.z), Math.hypot(lb.max.x, lb.min.z), Math.hypot(lb.max.x, lb.max.z), 0.03);
+      const y0 = home[1] + lb.min.y;
+      const y1 = home[1] + lb.max.y;
+      const tries = [home, ...(SHIFT[mode][key] || []).map(([, at]) => at)];
+      const HW = L.HW - r - 0.05;
+      const near = [];
+      for (const dz of [0, 0.1, 0.2, 0.32, 0.45]) {
+        for (let dx = -0.9; dx <= 0.9001; dx += 0.06) {
+          const x = home[0] + dx;
+          const z = Math.max(L.WZ + r + 0.03, home[2] + dz);
+          if (Math.abs(x) > HW || z > -0.3 || Math.hypot(x, z) < r + 0.32) continue;
+          near.push([Math.abs(dx) + dz * 1.6, x, z]);
+        }
+      }
+      near.sort((a, b) => a[0] - b[0]);
+      for (const [, x, z] of near) tries.push([x, home[1], z, home[3]]);
+      const at = tries.find(([x, , z]) => !hits(x, z, r, y0, y1)) || home;
+      g.position.set(at[0], at[1], at[2]);
+      g.rotation.y = at[3];
+      placed.push({ x: at[0], z: at[2], r });
+    }
   }
 
   // furniture she chose stands in spot a (right of him) and/or b (left): keepsakes there step aside

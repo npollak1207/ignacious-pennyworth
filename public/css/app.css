@@ -1131,6 +1131,10 @@ mtable.m-small { font-size: .8em; }
 /* ---------- Settings: her Google account ---------- */
 a.btn-link { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
 a.btn-link.hidden { display: none; }
+/* Google's own look for its sign-in: white, the four-colour G, dark text */
+a.google-btn { background: #fff; color: #1f1f1f; border: 1px solid #747775; gap: 10px; font-weight: 500; }
+a.google-btn:hover { background: #f2f2f2; }
+a.google-btn .g-logo { flex: none; display: block; }
 #calGroup.via-google #calUrlLabel input, #calGroup.via-google #calConnect { display: none; }
 
 /* ---------- her long messages: code keeps its lines, a long one folds ---------- */

@@ -893,8 +893,9 @@ function torsoGarment(bear, { offset, keep, bump, ku = 12, kv = 7.5, seg = [80, 
   const F = bear.body.fields;
   const sc = sculptSphere(F.torso, { c: [0, 0.12, 0], seg, s: [1, 1.15, 0.95], offset });
   if (bump) bumpAlong(sc, bump);
-  const [aL, aR] = F.arms, [lL, lR] = F.legs;
-  const { index } = cutMesh(sc.pos, sc.index, sc.count, (x, y, z) => keep(x, y, z) && Math.min(aL(x, y, z), aR(x, y, z)) > armGap && Math.min(lL(x, y, z), lR(x, y, z)) > 0.002);
+  // cut where an arm or a leg always covers it (not just where they lie when he sits: body.js limbHolds)
+  const [aL, aR] = F.hold.arms, [lL, lR] = F.hold.legs;
+  const { index } = cutMesh(sc.pos, sc.index, sc.count, (x, y, z) => keep(x, y, z) && Math.min(aL(x, y, z, armGap), aR(x, y, z, armGap)) > armGap && Math.min(lL(x, y, z, 0.002), lR(x, y, z, 0.002)) > 0.002);
   scaleUV(sc.uv, ku, kv);
   return skin(geoFrom(sc.pos, sc.nrm, sc.uv, index), torsoW(bear.body.skel.index));
 }
@@ -905,7 +906,8 @@ function sleeve(bear, s, { offset, tMax = 0.74, cuff = 0.0018 }) {
   const sc = sculptCapsule(af, { a: [s * 0.075, 0.22, -0.002], b: [s * 0.132, 0.068, 0.056], seg: [40, 30, 8], up: [0, 0, 1], offset });
   const W = armW(bear.body.skel.index, s);
   bumpAlong(sc, (x, y, z) => cuff * smooth((W.t(x, y, z) - (tMax - 0.08)) / 0.02));
-  const { index } = cutMesh(sc.pos, sc.index, sc.count, (x, y, z) => W.t(x, y, z) < tMax && F.torso(x, y, z) > offset * 0.55);
+  const inTorso = F.hold.torsoFromArm[s < 0 ? 0 : 1];
+  const { index } = cutMesh(sc.pos, sc.index, sc.count, (x, y, z) => W.t(x, y, z) < tMax && inTorso(x, y, z, offset * 0.55) > offset * 0.55);
   scaleUV(sc.uv, 4, 4);
   return skin(geoFrom(sc.pos, sc.nrm, sc.uv, index), W);
 }

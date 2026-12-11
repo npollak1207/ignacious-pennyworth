@@ -241,6 +241,7 @@ export class Room3D {
 
   setShelf(items, more = 0) {
     this.shelf.set(Array.isArray(items) ? items : [], more | 0);
+    if (this.decor) this.decor.unsettled = true;
   }
 
   setBedtime(on) {

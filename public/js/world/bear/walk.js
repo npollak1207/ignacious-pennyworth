@@ -11,6 +11,7 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { clamp, lerp, smooth, bell, rnd, noise1 } from './util.js';
 import { L } from '../room/layout.js';
+import { CHANNELS } from './motion.js';
 
 const PI = Math.PI;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -18,8 +19,15 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const STAND = { lift: -1.45, foot: -1.25, y: 0.052 };
 const SPEED = 0.17; // m/s, a small bear's toddle
 const HOME_SPEED = 0.26; // a little quicker when she wants him
-const STEP_HZ = 1.8;
 const TURN = 2.6; // rad/s
+// the stride: hip to sole when he stands (m), and the share of each stride a foot is on the floor
+const LEG = 0.105;
+const FOOT_X = 0.062; // a foot's sole from his middle
+const DUTY = 0.6;
+// while he steps, these springs follow their targets closely (a planted foot must not slide); arms, spine and head
+// keep their own softer springs, so they swing and settle a beat behind
+const GAIT_KEYS = ['lLift', 'rLift', 'lFoot', 'rFoot', 'rootY', 'rootRoll', 'rootX', 'rootYaw'];
+const GAIT_K = 1600;
 
 // how long he stays, in seconds
 const STAY = { sit: [25, 70], lie: [70, 160], dance: [16, 30], spin: [12, 22], paint: [22, 45], browse: [14, 28], water: [10, 18], play: [12, 22], look: [8, 14], window: [18, 40], stroll: [5, 10] };
@@ -54,7 +62,11 @@ export class Walker {
     this.dangle = 0; // legs hanging over the edge of a chair
     this.lie = 0; // lying back in the bed
     this.gait = 0;
-    this.step = 0;
+    this.cyc = 0; // where his left foot is in its stride (0 it lands .. DUTY it lifts .. 1)
+    this.v = 0; // how fast he is going over the floor (m/s)
+    this.acc = 0; // and speeding up (+) or slowing (-), smoothed: he leans into it
+    this.look = 0; // how far the way ahead is from the way he faces: his head turns there first
+    this.idle = { at: 0, side: 1, next: 0 }; // shifting from foot to foot while he stands
     this.act = 0; // the activity's envelope
     this.e = 0; // seconds into the phase
     this.d = {}; // per-visit state
@@ -185,6 +197,7 @@ export class Walker {
   go(phase) {
     this.phase = phase;
     this.e = 0;
+    this.landed = false;
     this.s0 = { stand: this.stand, lie: this.lie, y: this.y, x: this.pos.x, z: this.pos.z, dangle: this.dangle };
   }
 
@@ -226,6 +239,7 @@ export class Walker {
     this.y = 0;
     this.stand = this.dangle = this.lie = this.gait = this.act = 0;
     this.spot = null;
+    this.stiffen(0);
     this.write();
   }
 
@@ -240,14 +254,23 @@ export class Walker {
     this.e += dt;
     const e = this.e;
     const s = this.spot;
+    const px = this.pos.x;
+    const pz = this.pos.z;
+    this.look = 0;
     switch (this.phase) {
       case 'rise': {
-        // rock forward onto his feet
-        this.stand = lerp(this.s0.stand, 1, smooth(e / 1.0));
-        T.spinePitch += 0.35 * bell(e / 1.0);
-        arm(T, 'l', 0.6 * bell(e / 1.0), { Fwd: 0.9, Elb: 0.3 });
-        arm(T, 'r', 0.6 * bell(e / 1.0), { Fwd: 0.9, Elb: 0.3 });
-        if (e >= 1.0) {
+        // lean forward, paws down on the floor, push up onto his feet; a little wobble as he finds his balance
+        const R = 1.15;
+        this.stand = lerp(this.s0.stand, 1, smooth((e - 0.3) / (R - 0.3)));
+        const push = bell(e / 0.9);
+        T.spinePitch += 0.42 * push;
+        T.headPitch -= 0.18 * push;
+        arm(T, 'l', 0.85 * push, { Fwd: 1.05, Raise: 0.22, Elb: 0.05, WrP: -0.5 });
+        arm(T, 'r', 0.85 * push, { Fwd: 1.05, Raise: 0.22, Elb: 0.05, WrP: -0.5 });
+        T.squash = lerp(T.squash, 0.95, bell((e - 0.15) / 0.4));
+        if (e >= R) {
+          this.kick('rootRoll', (Math.random() < 0.5 ? -1 : 1) * 0.45);
+          this.kick('spinePitch', -0.5);
           this.path = this.plan(this.ap, s?.piece?.group);
           this.after = 'turnTo';
           this.go('walk');
@@ -268,8 +291,13 @@ export class Walker {
         this.yaw += clamp(dy, -TURN * dt, TURN * dt);
         const v = this.returning ? HOME_SPEED : SPEED;
         const facing = clamp(1 - Math.abs(dy) / 0.7, 0, 1);
-        const slow = clamp(dist / 0.08, 0.35, 1); // ease in at the end
-        const sp = v * facing * slow * smooth(e / 0.5);
+        // easing in at the end (only at the last point: he walks on past a corner)
+        const slow = this.path.length > 1 ? 1 : clamp(dist / 0.1, 0.3, 1);
+        const sp = v * facing * slow * smooth(e / 0.6);
+        // head first round a corner (and a blink with a big turn, as we do)
+        const ahead = this.path.length > 1 && dist < 0.12 ? wrap(Math.atan2(this.path[1].x - this.pos.x, this.path[1].z - this.pos.z) - this.yaw) : dy;
+        this.look = clamp(ahead, -0.9, 0.9);
+        if (Math.abs(dy) > 0.8 && e < 0.1) this.blink();
         if (dist < 0.012 || sp * dt >= dist) {
           this.pos.x = to.x;
           this.pos.z = to.z;
@@ -278,7 +306,7 @@ export class Walker {
           this.pos.x += (dx / dist) * sp * dt;
           this.pos.z += (dz / dist) * sp * dt;
         }
-        this.gait = lerp(this.gait, Math.max(sp / v, Math.abs(dy) > 0.05 ? 0.55 : 0), 1 - Math.exp(-dt * 8));
+        this.gait = lerp(this.gait, sp > 0.004 || Math.abs(dy) > 0.05 ? 1 : 0, 1 - Math.exp(-dt * 8));
         break;
       }
       case 'turnTo':
@@ -288,8 +316,11 @@ export class Walker {
         // (dancing he faces the room, toward her)
         const target = this.phase === 'faceHome' ? 0 : own ? s.face : s.kind === 'dance' ? Math.atan2(-this.pos.x, 2 - this.pos.z) : this.faceToward(s);
         const dy = wrap(target - this.yaw);
-        this.yaw += clamp(dy, -TURN * dt, TURN * dt);
-        this.gait = lerp(this.gait, Math.abs(dy) > 0.03 ? 0.55 : 0, 1 - Math.exp(-dt * 8));
+        if (Math.abs(dy) > 0.8 && e < dt * 1.5) this.blink();
+        this.look = clamp(dy, -0.9, 0.9);
+        // he turns in little steps (the body a moment behind the head)
+        this.yaw += clamp(dy, -TURN * dt, TURN * dt) * smooth(e / 0.25);
+        this.gait = lerp(this.gait, Math.abs(dy) > 0.03 ? 0.7 : 0, 1 - Math.exp(-dt * 8));
         if (Math.abs(dy) < 0.03 && this.gait < 0.08) {
           if (this.phase === 'faceHome') this.go('sitdown');
           else if (s.kind === 'sit' || s.kind === 'lie') this.go('mount');
@@ -351,10 +382,22 @@ export class Walker {
         break;
       }
       case 'sitdown': {
-        this.stand = this.s0.stand * (1 - smooth(e / 0.9));
-        T.spinePitch += 0.2 * bell(e / 0.9);
-        T.squash = lerp(T.squash, 0.92, bell((e - 0.7) / 0.4));
-        if (e >= 0.9) {
+        // paws reach back for the floor, bend, and plop down (a bounce as he lands)
+        const SD = 1.05;
+        this.stand = this.s0.stand * (1 - smooth((e - 0.15) / 0.75));
+        const reach = bell(e / 0.95);
+        arm(T, 'l', 0.8 * reach, { Fwd: -0.35, Raise: 0.4, Elb: 0.1, WrP: -0.4 });
+        arm(T, 'r', 0.8 * reach, { Fwd: -0.35, Raise: 0.4, Elb: 0.1, WrP: -0.4 });
+        T.spinePitch += 0.24 * bell((e - 0.1) / 0.8);
+        T.headPitch -= 0.1 * reach;
+        T.squash = lerp(T.squash, 0.88, bell((e - 0.82) / 0.32));
+        if (e >= 0.86 && !this.landed) {
+          this.landed = true;
+          this.kick('rootY', 0.18);
+          this.kick('spinePitch', 0.9);
+        }
+        if (e >= SD) {
+          this.stiffen(0);
           this.phase = 'home';
           this.returning = false;
           this.spot = null;
@@ -367,12 +410,109 @@ export class Walker {
     }
     this.yaw = wrap(this.yaw);
     if (this.phase !== 'walk' && this.phase !== 'turnTo' && this.phase !== 'faceHome') this.gait = lerp(this.gait, 0, 1 - Math.exp(-dt * 8));
+    // how fast he really went (hops onto chairs are not steps)
+    const moved = this.phase === 'walk' && dt > 0 ? Math.hypot(this.pos.x - px, this.pos.z - pz) / dt : 0;
+    const a = dt > 0 ? (moved - this.v) / dt : 0;
+    this.v = moved;
+    this.acc = lerp(this.acc, clamp(a, -3, 3), 1 - Math.exp(-dt / 0.12));
     // the activity there, faded in once he has arrived
     const there = s && (this.phase === 'stay' || this.phase === 'lie') && !this.returning;
     this.act = lerp(this.act, there ? 1 : 0, 1 - Math.exp(-dt * (there ? 1.6 : 5)));
     this.pose(dt, t, T, S);
     this.write();
     return true;
+  }
+
+  // A small bear's walk: each foot stays put on the floor while he goes over it (the stride is timed by how far he
+  // goes, not by the clock) then swings forward; he rolls over onto the foot he stands on, the swinging side's hip
+  // up; his hips turn with the forward leg and his shoulders against them; the arms swing against the legs a beat
+  // behind; his head stays level and steady; he leans into speeding up and rocks back as he stops.
+  toddle(dt, g, T) {
+    const v = this.v;
+    // half the angle a leg sweeps: longer strides when he hurries, little ones turning on the spot
+    const A = clamp(0.12 + 1.15 * v, 0.12, 0.42);
+    const hz = Math.max(1.35, (v * DUTY) / (2 * LEG * Math.sin(A)));
+    this.cyc = (this.cyc + dt * hz) % 1;
+    const leg = (p) => {
+      if (p < DUTY) return { a: Math.asin(Math.sin(A) * (1 - (2 * p) / DUTY)), up: 0 }; // on the floor, front to back
+      const u = (p - DUTY) / (1 - DUTY); // swinging through
+      return { a: -A + 2 * A * smooth(u), up: Math.sin(PI * u) };
+    };
+    const Lg = leg(this.cyc);
+    const Rg = leg((this.cyc + 0.5) % 1);
+    T.lLift += Lg.a * g;
+    T.rLift += Rg.a * g;
+    // feet flat while they carry him, toes a little up as they swing
+    T.lFoot -= Lg.a * (Lg.up > 0 ? 0.45 : 1) * g;
+    T.rFoot -= Rg.a * (Rg.up > 0 ? 0.45 : 1) * g;
+    // he rolls over onto the standing leg (+1: his left, at -x), most at its middle: a roll about that foot (so it
+    // stays put) that lifts the swinging foot clear of the floor (he has no knees) and puts his weight over it
+    const W = Math.cos(2 * PI * (this.cyc - DUTY / 2));
+    const k = clamp(A / 0.3, 0.5, 1.2) * g;
+    const roll = 0.1 * W * k;
+    T.rootRoll += roll;
+    T.rootX -= STAND.y * roll;
+    T.rootY += FOOT_X * Math.abs(roll) + 0.003 * k;
+    // hips turn with the leg in front, shoulders against them, head steady
+    const twist = 0.07 * (Lg.a - Rg.a) * g;
+    T.rootYaw += twist;
+    T.spineYaw -= 2.2 * twist;
+    T.headYaw += 1.2 * twist;
+    T.spineRoll -= 0.3 * roll;
+    T.headRoll -= 0.55 * roll;
+    // arms against the legs, elbows bending a little as they come forward
+    T.lFwd -= 1.05 * Lg.a * g;
+    T.rFwd -= 1.05 * Rg.a * g;
+    T.lElb += 0.22 * Math.max(0, -Lg.a) * g;
+    T.rElb += 0.22 * Math.max(0, -Rg.a) * g;
+    T.lRaise += 0.08 * g;
+    T.rRaise += 0.08 * g;
+    // leaning into it: a little all the time he goes, more as he speeds up, back as he stops
+    const lean = clamp(0.04 + 0.25 * v + 0.12 * this.acc, -0.14, 0.2) * g;
+    T.spinePitch += lean;
+    T.headPitch -= 0.55 * lean;
+    // eyes on the floor ahead now and then
+    T.gy = lerp(T.gy, 0.22, g * 0.5);
+  }
+
+  // Standing still he is never quite still: his weight drifts from foot to foot (the other knee easy), and now and
+  // then he shuffles a foot.
+  standAbout(dt, t, T, u) {
+    const I = this.idle;
+    const drift = noise1(t * 0.13, 7);
+    T.rootX -= 0.007 * drift * u;
+    T.rootRoll += 0.035 * drift * u;
+    T.spineRoll -= 0.015 * drift * u;
+    if (t > I.next) {
+      I.at = t;
+      I.side = drift > 0 ? 1 : -1; // the foot without his weight on it
+      I.next = t + rnd(5, 12);
+    }
+    const sh = bell((t - I.at) / 0.55);
+    if (sh > 0) {
+      // lift the free foot a touch, set it down a little differently
+      const k = sh * u;
+      if (I.side > 0) T.rLift += 0.16 * k;
+      else T.lLift += 0.16 * k;
+      T.rootRoll += 0.03 * -I.side * k;
+      T.rootX += 0.005 * I.side * k;
+    }
+  }
+
+  // while he steps, his leg and hip springs follow closely (see GAIT_KEYS)
+  stiffen(g) {
+    const ch = this.bear.ch;
+    if (!ch) return;
+    for (const key of GAIT_KEYS) if (ch[key]) ch[key].k = lerp(CHANNELS[key][1], GAIT_K, clamp(g * 1.5, 0, 1));
+  }
+
+  kick(key, dv) {
+    this.bear.ch?.[key]?.kick(dv);
+  }
+
+  blink() {
+    const b = this.bear;
+    if (b.time - (b.blinkAt ?? -10) > 0.8) b.blinkAt = b.time;
   }
 
   // which way to face something he stands in front of (the piece itself, not its spot)
@@ -405,27 +545,18 @@ export class Walker {
       T.lRaise = lerp(T.lRaise, 0.16, st);
       T.rRaise = lerp(T.rRaise, 0.16, st);
     }
-    // the toddle: legs swing, hips sway over the standing leg, arms swing against the legs
+    // the toddle
     const g = this.gait;
-    if (g > 0.002) {
-      this.step += dt * STEP_HZ * PI * 2 * Math.max(0.5, g);
-      const sn = Math.sin(this.step);
-      const cs = Math.cos(this.step);
-      T.lLift += 0.36 * sn * g;
-      T.rLift -= 0.36 * sn * g;
-      T.lFoot -= 0.25 * Math.max(0, sn) * g;
-      T.rFoot -= 0.25 * Math.max(0, -sn) * g;
-      T.rootY += 0.013 * Math.abs(cs) * g;
-      T.rootRoll -= 0.075 * sn * g;
-      T.rootYaw += 0.07 * sn * g;
-      T.spineRoll += 0.045 * sn * g;
-      T.spinePitch += 0.06 * g;
-      T.lFwd -= 0.32 * sn * g;
-      T.rFwd += 0.32 * sn * g;
-      T.headRoll += 0.03 * sn * g;
-      // looking where he is going, now and then at her
-      T.gy = lerp(T.gy, 0.25, g * 0.6);
+    this.stiffen(g);
+    if (g > 0.002) this.toddle(dt, g, T);
+    // head (and eyes) turn toward where he is going before the body does
+    if (this.look) {
+      T.headYaw += 0.55 * this.look;
+      T.spineYaw += 0.15 * this.look;
+      T.gx = clamp(T.gx + 0.45 * this.look, -1, 1);
     }
+    // standing about: weight from foot to foot, now and then a shuffle
+    if (this.phase === 'stay' && st > 0.6 && g < 0.3 && this.lie < 0.05 && this.spot?.kind !== 'dance') this.standAbout(dt, t, T, st * (1 - g / 0.3));
     // lying back in the bed: legs out along it, arms by his sides, eyes closed after a while
     if (this.lie > 0) {
       const k = this.lie;

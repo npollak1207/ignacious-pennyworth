@@ -276,6 +276,53 @@ const ZONE = { body: 0, crown: 1, chestTop: 2, belly: 3, armUp: 4, armLow: 5, ne
 export { ZONE };
 
 // hi = base layer density, lo = fur shell density (each shell multiplies it)
+// ------------------------------------------------------------------------------------ poses, for culling
+// The range his limbs move through (bear3d.js: legs rotate x = -lift about the hip; shoulders 'XZY' with
+// x = -fwd, z = side * raise): a kick while sitting to a long stride, arms tucked in to reaching up and out.
+const LIFTS = [0.8, 0.5, 0.25, -0.25, -0.55, -0.85, -1.15, -1.45, -1.7, -1.95];
+const FWDS = [-0.6, -0.2, 0.2, 0.6, 1.0, 1.4, 1.8, 2.2, 2.6];
+const RAISES = [-0.3, 0.1, 0.5, 0.9, 1.3, 1.7, 2.1, 2.5];
+const rotX = (a) => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+const rotZ = (a) => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+const mul3 = (A, B) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]));
+
+// f seen through a limb's poses: f at P + R(p - P) (move: true) or P + R^T(p - P) (the limb's own field, posed),
+// for each R. Returns (x, y, z, t) => a value above t as soon as one pose (or the rest pose) puts p more than t
+// outside, else the largest value found (so "<= t" means: within t of inside, whatever the pose).
+function ever(f, P, Rs, move) {
+  return (x, y, z, t) => {
+    let v = f(x, y, z);
+    if (v > t) return v;
+    const dx = x - P[0], dy = y - P[1], dz = z - P[2];
+    for (const R of Rs) {
+      const w = move
+        ? f(P[0] + R[0] * dx + R[1] * dy + R[2] * dz, P[1] + R[3] * dx + R[4] * dy + R[5] * dz, P[2] + R[6] * dx + R[7] * dy + R[8] * dz)
+        : f(P[0] + R[0] * dx + R[3] * dy + R[6] * dz, P[1] + R[1] * dx + R[4] * dy + R[7] * dz, P[2] + R[2] * dx + R[5] * dy + R[8] * dz);
+      if (w > t) return w;
+      if (w > v) v = w;
+    }
+    return v;
+  };
+}
+
+// For each side: arms / legs = is a point of the body ever outside that limb; torsoFromArm / torsoFromLeg = is a
+// point of the limb (in its rest place) ever outside the torso.
+export function limbHolds(torsoF, arms, legs) {
+  const out = { arms: [], legs: [], torsoFromArm: [], torsoFromLeg: [] };
+  for (const s of [-1, 1]) {
+    const i = s < 0 ? 0 : 1;
+    const S = [s * DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]];
+    const H = [s * DIM.hip[0], DIM.hip[1], DIM.hip[2]];
+    const armRs = FWDS.flatMap((f) => RAISES.map((r) => mul3(rotX(-f), rotZ(s * r))));
+    const legRs = LIFTS.map((l) => rotX(-l));
+    out.arms[i] = ever(arms[i], S, armRs, false);
+    out.legs[i] = ever(legs[i], H, legRs, false);
+    out.torsoFromArm[i] = ever(torsoF, S, armRs, true);
+    out.torsoFromLeg[i] = ever(torsoF, H, legRs, true);
+  }
+  return out;
+}
+
 export function buildBody({ hi = 0.5, lo = 0.31 } = {}) {
   const skel = buildSkeleton();
   const I = skel.index;
@@ -404,11 +451,16 @@ export function buildBody({ hi = 0.5, lo = 0.31 } = {}) {
   };
 
   // --- other-part fields for culling hidden triangles ---
+  // His arms and legs move, so a bit of one part hidden inside another is cut away only if it stays hidden in
+  // every pose (sitting, he would look whole either way; standing, his thighs swing down and his tummy and hips
+  // would show holes where they had been).
+  const hold = limbHolds(torsoF, arms, legs);
+  const D = 0.006; // = Accum.add's cullDepth: hidden deeper than a strand of fur
   const cullHead = (x, y, z) => Math.min(torsoF(x, y, z) + 0.004, muzF(x, y, z));
   const cullMuz = (x, y, z) => headF(x, y, z);
-  const cullTorso = (x, y, z) => Math.min(headF(x, y, z), arms[0](x, y, z), arms[1](x, y, z), legs[0](x, y, z), legs[1](x, y, z));
-  const cullArm = (x, y, z) => torsoF(x, y, z);
-  const cullLeg = (x, y, z) => torsoF(x, y, z);
+  const cullTorso = (x, y, z) => Math.min(headF(x, y, z), hold.arms[0](x, y, z, -D), hold.arms[1](x, y, z, -D), hold.legs[0](x, y, z, -D), hold.legs[1](x, y, z, -D));
+  const cullArm = (s) => (x, y, z) => hold.torsoFromArm[s < 0 ? 0 : 1](x, y, z, -D);
+  const cullLeg = (s) => (x, y, z) => hold.torsoFromLeg[s < 0 ? 0 : 1](x, y, z, -D);
   const cullEar = (x, y, z) => headF(x, y, z);
 
   const res = (a) => Math.max(6, Math.round(a));
@@ -422,8 +474,8 @@ export function buildBody({ hi = 0.5, lo = 0.31 } = {}) {
   for (const s of [-1, 1]) {
     const e = ears[s < 0 ? 0 : 1];
     parts.push([`ear${s}`, (k) => sculptSphere(e.f, { c: e.core, seg: [res(44 * Math.max(k, 0.5)), res(30 * Math.max(k, 0.5))], B: [e.B[0], e.B[1], e.B[2], e.B[3], e.B[4], e.B[5], e.B[6], e.B[7], e.B[8]], s: [1, 0.95, 0.35] }), earAttr(s), cullEar]);
-    parts.push([`arm${s}`, (k) => sculptCapsule(arms[s < 0 ? 0 : 1], { a: [s * 0.075, 0.22, -0.002], b: [s * 0.132, 0.068, 0.056], seg: [res(36 * k), res(28 * k), res(9 * k)], up: [0, 0, 1] }), armAttr(s), cullArm]);
-    parts.push([`leg${s}`, (k) => sculptCapsule(legs[s < 0 ? 0 : 1], { a: [s * 0.05, 0.06, -0.004], b: [s * 0.081, 0.053, 0.112], seg: [res(36 * k), res(26 * k), res(9 * k)], up: [0, 1, 0] }), legAttr(s), cullLeg]);
+    parts.push([`arm${s}`, (k) => sculptCapsule(arms[s < 0 ? 0 : 1], { a: [s * 0.075, 0.22, -0.002], b: [s * 0.132, 0.068, 0.056], seg: [res(36 * k), res(28 * k), res(9 * k)], up: [0, 0, 1] }), armAttr(s), cullArm(s)]);
+    parts.push([`leg${s}`, (k) => sculptCapsule(legs[s < 0 ? 0 : 1], { a: [s * 0.05, 0.06, -0.004], b: [s * 0.081, 0.053, 0.112], seg: [res(36 * k), res(26 * k), res(9 * k)], up: [0, 1, 0] }), legAttr(s), cullLeg(s)]);
   }
   for (const [, sculpt, attr, cull] of parts) {
     meshes.hi.add(sculpt(hi, false), attr, cull);
@@ -448,7 +500,7 @@ export function buildBody({ hi = 0.5, lo = 0.31 } = {}) {
     skel,
     hi: meshes.hi.geometry(),
     lo: meshes.lo.geometry(),
-    fields: { head: headF, muzzle: muzF, torso: torsoF, arms, legs },
+    fields: { head: headF, muzzle: muzF, torso: torsoF, arms, legs, hold },
   };
 }
 

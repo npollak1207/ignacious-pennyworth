@@ -17,6 +17,21 @@ import { glowCard, GUST } from './decor.js';
 import { buildPiece, buildRug, PIECE_IDS, pieceTexture } from './pieces.js';
 
 const _c = new THREE.Color();
+// the window stool sticks 4.5 cm out of the wall just under the glass (arch.js builds it into one mesh with the
+// whole window, so it gets its own box)
+const STOOL = new THREE.Box3(new THREE.Vector3(L.X0 - 0.075, L.Y0 - 0.03, L.WZ - 0.2), new THREE.Vector3(L.X1 + 0.075, L.Y0, L.WZ + 0.045));
+const CLEAR = 0.012; // the gap left in front of anything on the wall
+
+// world boxes of the solid parts of obj (not glows, not the invisible tap targets)
+function solidBoxes(obj, out) {
+  obj.updateMatrixWorld(true);
+  obj.traverseVisible((o) => {
+    if (!o.isMesh || !o.material || o.material.visible === false) return;
+    if (o.material.transparent && o.material.depthWrite === false) return;
+    out.push(new THREE.Box3().setFromObject(o));
+  });
+  return out;
+}
 const smooth = (v) => v * v * (3 - 2 * v);
 const lin = (hex) => new THREE.Color(hex); // sRGB hex -> linear
 
@@ -105,6 +120,7 @@ export class Decorator {
     this.pieceList = [];
     this.slots = { a: null, b: null, c: null, d: null };
     this.mode = '';
+    this.unsettled = false; // a piece moved, or something on the wall did: stand the pieces clear again
     this.installWall();
     this.installFloor();
     this.installCurtains();
@@ -476,6 +492,52 @@ export class Decorator {
       p.group.position.set(x, 0, L.WZ + 0.03 + reach);
       p.group.rotation.y = ry;
     }
+    this.unsettled = true;
+  }
+
+  // Pieces stand against the wall, but the wall has things on it: the shelf (and the season's garland under
+  // it), the curtains, his coat hook, keepsakes in frames, the window stool. Anything a piece would poke
+  // into, it stands just in front of instead (an olive tree under the shelf comes forward of it).
+  settle() {
+    this.unsettled = false;
+    const room = this.room;
+    const wall = [STOOL];
+    if (room.shelf?.group) solidBoxes(room.shelf.group, wall);
+    for (const c of room.arch?.curtains || []) if (c.visible) solidBoxes(c, wall);
+    // the props on the wall, the sill and the shelf; things standing on the floor (keepsakes, pumpkins) step
+    // aside for the spots themselves (props.js)
+    for (const g of room.props?.group?.children || []) {
+      if (!g.visible) continue;
+      const bits = solidBoxes(g, []);
+      if (bits.length && Math.min(...bits.map((b) => b.min.y)) > 0.02) wall.push(...bits);
+    }
+    const mine = [];
+    const all = [];
+    for (const id of Object.keys(this.pieces)) {
+      const p = this.pieces[id];
+      if (!p.slot) continue;
+      // (a piece fading in turns visible once its shader is ready: measure it already)
+      const shown = p.group.visible;
+      p.group.visible = true;
+      for (let k = 0; k < 4; k++) {
+        mine.length = 0;
+        solidBoxes(p.group, mine);
+        let push = 0;
+        for (const a of mine) {
+          for (const w of wall) {
+            if (a.max.x <= w.min.x || a.min.x >= w.max.x || a.max.y <= w.min.y || a.min.y >= w.max.y) continue;
+            if (a.min.z >= w.max.z + CLEAR * 0.5 || a.max.z <= w.min.z) continue;
+            push = Math.max(push, w.max.z + CLEAR - a.min.z);
+          }
+        }
+        if (push < 0.001) break;
+        p.group.position.z += push;
+      }
+      solidBoxes(p.group, all);
+      p.group.visible = shown;
+    }
+    // and then the things on the floor keep out of the furniture's way
+    room.props?.clearFloor?.([...all, ...wall]);
   }
 
   // the places he can get up and go to: each piece's spot (see pieces.js) in room space, plus the window
@@ -505,6 +567,7 @@ export class Decorator {
       this.mode = mode;
       for (const id of Object.keys(this.pieces)) this.placePiece(id);
     }
+    if (this.unsettled) this.settle();
     let moving = this.wall.step(dt);
     moving = this.floor.step(dt) || moving;
     moving = this.curt.step(dt) || moving;
