@@ -283,6 +283,14 @@ ${sdkDoc({ bearFirst: first })}
 - Use ${c.herName}'s name (bear.user.name) where it feels natural; never hard-code ${first}'s name (bear.nickname).
 - Lines he says (bear.say, ability sentences) are in his voice: warm, light, gently British (British spelling: colour, favourite; "brilliant", "well played", "lovely"), short, never a caricature.
 
+## Engineering (so it works the first time)
+- Keep the app's data in one state object and draw the screen from it with one render() function. Attach event listeners once (addEventListener, or one delegated listener on a container reading data-action), never inside render() and never as inline onclick attributes.
+- Start in one async init() inside try/catch: await the saved data (bear.storage / bear.db are async: always await them), fill in defaults for anything missing, render, and on an error show a calm message instead of a blank page.
+- Every id the code looks up exists in the markup; every function it calls is defined; every button does something. Disable a button while its action runs, so a double tap cannot add things twice.
+- Days are local: bear.date.today() and bear.date.key(date), never toISOString().slice(0, 10) (that is the UTC date, already tomorrow in her evening).
+- Put rules and sums (scoring, game moves, streaks, totals) in small pure functions with no DOM, and expose them as window.__test = { ... } so a test can check them with a "check" step (for a game: a known position in, the right move or score out).
+- Before you write the blocks, walk the main flow through your code once in your head: open with nothing saved, do the main thing, reload, see it kept. The bench also taps every control once and reports anything that throws, with the line.
+
 ## tools.js (abilities)
 Runs in a small sandboxed JavaScript engine (QuickJS), synchronously, within 1.5 s. No imports, timers, async/await, or Intl (do date maths by hand; Date works).
   tools.habit_status = function (input, ctx) { ...; return { done: 2, total: 3, sentence: "Two of three done today, well done." }; };
@@ -727,11 +735,11 @@ async function runBuild(b) {
     } else if (spec.kind === 'both') {
       const ui = `${today}\nBuild this skill from the spec. ${c.herName} asked: "${b.request}"\n${specBlock}${libBlock}${sketchBlock}${lessons}\nA second bench is writing tools.js and the abilities part of manifest.json at the same time, from the same spec: use exactly the saved data shapes and ability names the spec gives.\nWrite ui.html first, then manifest.json with everything except "tools", "toolTests" and "schedules" (they are merged in).`;
       const tools = `${today}\nWrite the abilities of this skill from the spec. ${c.herName} asked: "${b.request}"\n${specBlock}${lessons}\nA second bench is writing ui.html at the same time, from the same spec: read and write exactly the saved data shapes the spec gives (bear.db('x') is storage["db:x"], an array of items with id and createdAt).\nWrite tools.js first, then a block <<<file:abilities.json>>> holding {"tools": [...], "toolTests": [...], "schedules": [...]} exactly as they go into manifest.json (toolTests with "storage" fixtures where the ability reads saved data).`;
-      writers = [run({ prompt: ui, model: models().big, thinking: 'LOW', label: 'writeUi' }), run({ prompt: tools, model: models().big, thinking: 'LOW', label: 'writeTools', extraFiles: { 'abilities.json': true } })];
+      writers = [run({ prompt: ui, model: models().big, thinking: writeThinking(spec), label: 'writeUi' }), run({ prompt: tools, model: models().big, thinking: 'LOW', label: 'writeTools', extraFiles: { 'abilities.json': true } })];
     } else {
       const order = spec.kind === 'ability' ? 'Write tools.js, then manifest.json.' : spec.abilities?.length ? 'Write ui.html first, then tools.js with only the abilities the spec lists (summary reads the same storage keys ui.html saves), then manifest.json with their "tools" declarations and a "toolTests" entry each.' : 'Write ui.html first, then manifest.json.';
       const prompt = `${today}\nBuild this skill from the spec. ${c.herName} asked: "${b.request}"\n${specBlock}${spec.kind === 'ability' ? '' : libBlock + sketchBlock}${lessons}\n${order}`;
-      writers = [run({ prompt, model: models().big, thinking: 'LOW', label: 'write' })];
+      writers = [run({ prompt, model: models().big, thinking: writeThinking(spec), label: 'write' })];
     }
     const outs = await Promise.all(writers);
     // A writer that only talked (no file or patch block at all) is asked once more at once: far cheaper than a fix round.
@@ -922,6 +930,13 @@ async function runBuild(b) {
   emit(b, 'done', { ok: outcome.ok, summary: outcome.summary, howTo: outcome.howTo, skill: updated.id, name: updated.name, icon: updated.icon, version: b.version, usd: +b.usd.toFixed(4), gaveUp: !!outcome.gaveUp, dataRefused: !!outcome.dataRefused, origin: b.origin || 'her', revision: b.revision, timings: b.timings, datasafe: b.datasafe || null, tester: b.tester ? { goals: b.tester.goals.map((g) => ({ goal: g.goal, ok: g.ok, status: g.status })), findings: b.tester.findings.length } : null, library: b.library || [], reusedPrep: b.reusedPrep || null });
 }
 
+// A large new app (several screens, a game with an opponent, real rules) is written with more thinking: a few
+// cents more and some seconds longer, against whole fix rounds saved. Everything else keeps light thinking.
+export function writeThinking(spec) {
+  const text = `${spec?.pitch || ''} ${(spec?.features || []).join(' ')} ${(spec?.acceptance || []).join(' ')}`;
+  return spec?.size === 'large' || /\b(opponent|computer player|plays against|chess|draughts|checkers|physics|simulat|solver|pathfind|algorithm)\b/i.test(text) ? 'MEDIUM' : 'LOW';
+}
+
 function summarizeFailures(r) {
   if (!r) return '';
   return [...r.problems, ...r.tests.filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`), ...r.toolTests.filter((t) => !t.ok).map((t) => `${t.tool}: ${t.detail}`)].join(' | ');
@@ -961,6 +976,8 @@ function fixPrompt({ b, spec, files, report, review, issues, polishing, pendingP
   for (const t of report.toolTests.filter((x) => !x.ok)) fails.push(`- ability test ${t.tool}(${clip(JSON.stringify(t.input), 160)}): ${t.detail}`);
   if (fails.length) L.push(`# Test report (run on a 412x915 phone)\n${fails.join('\n')}`);
   if (report.console.length) L.push(`# Console\n${report.console.slice(0, 8).join('\n')}`);
+  const sites = (report.errorSites || []).filter((x) => x.excerpt);
+  if (sites.length) L.push(`# Where it broke (ui.html as it is now; > marks the line that threw)\n${sites.map((x) => `${x.msg}, while ${x.during}${x.fn ? `, in ${x.fn}()` : ''}:\n${x.excerpt}`).join('\n\n')}`);
   if (report.dom?.outline && report.tests.some((t) => !t.ok)) L.push(`# The page when "${report.dom.test}" failed (DOM outline)\n${clip(report.dom.outline, 3200)}`);
   if (report.bridgeCalls?.length) L.push(`# Calls to window.bear during the tests\n${report.bridgeCalls.slice(0, 12).join('\n')}`);
   const warn = (report.warnings || []).filter((w) => !/No UI tests|No ability tests/.test(w));

@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { ai, Modality, record, spendToday } from './gemini.js';
 import { config } from './config.js';
 import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
-import { addTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
+import { addTurn, addMediaTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses } from './situation.js';
 import { noteReply } from './gaps.js';
@@ -87,6 +87,7 @@ export class LiveSession {
     this.audioThisTurn = false;
     this.batch = { express: [], jobs: [] };
     this.batchTimer = null;
+    this.pendingMedia = [];
     this.ready = false;
     this.closed = false;
     this.queue = [];
@@ -304,6 +305,7 @@ export class LiveSession {
       this.lastHer = u;
       this.memoryNote(u);
     }
+    for (const m of this.pendingMedia.splice(0)) addMediaTurn(m.item.id, m.text, { via: 'voice' });
     if (b) {
       addTurn('bear', b, { via: 'voice', newTurn: true });
       this.turns.push({ role: 'bear', text: b });
@@ -327,7 +329,11 @@ export class LiveSession {
   //  - alone, with audio already flowing: SILENT, the model just keeps talking;
   //  - alone, and the turn ended with nothing said: WHEN_IDLE, so the model goes on to say its reply.
   runTools(calls) {
-    const fx = (effect) => this.send({ type: 'fx', fx: effect });
+    const fx = (effect) => {
+      // Code, pictures and graphics he shows join the history when this turn is written down, after her words.
+      if (effect?.type === 'media' && effect.item?.id) this.pendingMedia.push(effect);
+      this.send({ type: 'fx', fx: effect });
+    };
     for (const c of calls) {
       if (c.name === 'think_deeply') {
         this.startThink(c);

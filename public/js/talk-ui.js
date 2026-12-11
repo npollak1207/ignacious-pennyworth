@@ -3,6 +3,7 @@
 // Opened from the conversation card on the home screen (or the journal's Chats tab). While it is open, new
 // words appear in it as they are said.
 import { $, esc, api, openSheet, closeSheet, isOpen } from './ui.js';
+import { mediaSlot, renderMedia } from './media-ui.js';
 
 const PAGE = 60;
 
@@ -40,6 +41,8 @@ export function initTalk(app) {
     const who = t.role === 'user' ? 'her' : 'his';
     const same = prev && prev.role === t.role && Date.parse(t.at) - Date.parse(prev.at) < 15 * 60000;
     const how = t.via === 'voice' ? 'said aloud' : t.via === 'text' ? 'typed' : 'just now';
+    // Something he showed (code, a picture, a graphic) fills in once it has loaded.
+    if (t.media) return out + `<div class="talk-media${t.hit ? ' hit' : ''}" data-media-id="${esc(t.media)}"></div>`;
     return out + `<p class="talk-line ${who}${same ? ' same' : ''}${t.hit ? ' hit' : ''}" title="${esc(clock(t.at))}, ${how}">${mark(t.text)}</p>`;
   };
   const html = (arr) => arr.map((t, i) => piece(t, arr[i - 1])).join('');
@@ -51,10 +54,14 @@ export function initTalk(app) {
       : `<p class="talk-empty">Nothing said yet. Tap the microphone or type, ${esc(her)}, and it will all be here.</p>`;
   };
 
+  const fillMedia = () => {
+    for (const slot of list.querySelectorAll('.talk-media[data-media-id]:empty')) slot.append(mediaSlot(slot.dataset.mediaId));
+  };
   const render = () => {
     live = null;
     if (!turns.length) return empty();
     list.innerHTML = (more && !query ? '<div class="talk-more">Earlier…</div>' : '') + html(turns);
+    fillMedia();
   };
 
   const load = async ({ before } = {}) => {
@@ -111,6 +118,19 @@ export function initTalk(app) {
   };
 
   return {
+    // Something he shows while the sheet is open.
+    media(item) {
+      live = null;
+      if (!isOpen('sheetTalk') || query || !item?.id) return;
+      if (!turns.length) list.innerHTML = '';
+      turns.push({ role: 'bear', text: '', media: item.id, at: new Date().toISOString(), via: 'live' });
+      const box = document.createElement('div');
+      box.className = 'talk-media';
+      box.dataset.mediaId = item.id;
+      box.append(renderMedia(item));
+      list.append(box);
+      list.scrollTop = list.scrollHeight;
+    },
     open() {
       query = '';
       search.value = '';

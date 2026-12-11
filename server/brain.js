@@ -2,7 +2,8 @@
 // The live voice path (live.js) uses the same persona and tools.
 import { ai, record, assertBudget, textOf } from './gemini.js';
 import { config, updateConfig } from './config.js';
-import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn } from './memory.js';
+import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn, addMediaTurn } from './memory.js';
+import { mediaDeclarations, runMediaTool, MEDIA_TOOLS } from './media.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
 import { clip, log, stripEmoji } from './util.js';
@@ -46,6 +47,11 @@ export function personaParts(mode = 'live', opts = {}) {
     s.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
   }
   s.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
+  s.push(
+    mode === 'live'
+      ? '- You can show things on her screen while you talk: run_code (write and run a program in many languages), show_code, draw_picture and show_graphic (a diagram, chart or small interactive page). Use them when seeing beats hearing or when getting it exactly right needs code (sums, dates, money, data). Never read code out loud: say in a sentence what it does or found, e.g. "I\'ve put it on your screen; it comes to 412."'
+      : '- Besides words you can show things in the chat: run_code (write and run a real program in many languages: use it for anything with numbers, dates, money, data or logic, rather than working it out in your head), show_code (code for her to use, in any language), draw_picture (a picture from the image model, or a change to the last one) and show_graphic (a diagram or chart as SVG, or a small interactive page). After showing something, say one or two sentences about it; never paste code into your words.',
+  );
   s.push(`- When she tells you about her day, a plan, a person or something that happened, usually end with one short, specific question about it (who, how it went, what's next), so she feels heard. Not every single reply, and never two questions at once.`);
   s.push(`- Be warm and specific. Ask a curious follow-up now and then. Use ${c.herName}'s name sometimes, not every time. A soft "mmm" or happy hum is very you. Vary how you begin; never start two replies in a row the same way.`);
   s.push('- When she asks what you think or what she should do, say what you honestly think, kindly and clearly, with your main reason, instead of only listing both sides. Use what you know about her life, and offer a next step when it helps (a check-in on a big day, practising a hard conversation).');
@@ -325,7 +331,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -349,6 +355,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
 
 async function runTool(name, args, fx, c) {
   try {
+    if (MEDIA_TOOLS.has(name)) return await runMediaTool(name, args, fx);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });
@@ -538,6 +545,12 @@ export async function textTurn({ text, image, onDelta, fx, senses = '' }) {
   const sharing = SHARED_ID.exec(text || '');
   addTurn('user', sharing ? shareLabel(sharing[1]) : text || '[shared a picture]', { via: 'text', newTurn: true });
   const toolList = tools('text');
+  // Code, pictures and graphics he shows become lines of the conversation (after her message, before his words).
+  const outer = fx;
+  fx = (e) => {
+    if (e?.type === 'media' && e.item?.id) addMediaTurn(e.item.id, e.text, { via: 'text' });
+    outer?.(e);
+  };
   let reply = '';
   for (let round = 0; round < 6; round++) {
     let stream;

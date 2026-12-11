@@ -35,6 +35,7 @@ ${specText(spec)}
 # Files
 ${filesText(files)}
 
+Trace the main flows through the code: opening with nothing saved, the main action, a reload. Common causes: a missing await on bear.storage / bear.db, a listener attached inside render() (so it fires twice), an id looked up that the markup does not have, state read before it is loaded, an off-by-one in a loop or a board, a day key from toISOString (UTC).
 List only DEFINITE bugs that a user or a test would hit: an exception, a flow from the spec that cannot work, a missing screen or feature the spec requires, a test in manifest.json that cannot pass against this code, the app and tools.js disagreeing about saved data, a control under the top-right 64x120 corner. No style opinions, no maybes, no "consider". Most good code has none; an empty list is a fine answer.
 Answer with JSON only: {"bugs": [{"severity": "high|medium", "file": "ui.html", "problem": "what breaks and where", "fix": "the concrete change"}]}`;
   const r = await generate({ model: models().fast, prompt, thinking: 'LOW', maxOutputTokens: 4000, json: true, kind: 'build', onWait });

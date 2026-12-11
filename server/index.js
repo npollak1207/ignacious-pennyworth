@@ -11,6 +11,8 @@ import { textTurn } from './brain.js';
 import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
 import { buildFrameHtml, FRAME_CSP } from './frame.js';
+import { getMedia, mediaFile, publicItem, mediaFrameHtml, checkMediaToken } from './media.js';
+import { languages as codeLanguages } from './coderun.js';
 import { startBuild, buildSnapshot, onBuildEvent, activeBuilds, recentBuilds, setBaseUrl } from './builder.js';
 import { attachLive, liveSessions, noteToSessions } from './live.js';
 import * as moments from './moments.js';
@@ -225,6 +227,15 @@ async function route(req, res) {
     return sendFile(res, f, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   }
 
+  // An HTML graphic he showed in the chat runs here, locked down like a skill frame (signed token, no cookie).
+  if ((mm = p.match(/^\/mframe\/(m[a-z0-9]{6,20})$/))) {
+    if (!checkMediaToken(mm[1], url.searchParams.get('t'))) return sendJSON(res, 403, { error: 'bad token' });
+    const html = mediaFrameHtml(mm[1]);
+    if (!html) return sendJSON(res, 404, { error: 'not found' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': FRAME_CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin' });
+    return res.end(html);
+  }
+
   if (p === '/api/login' && m === 'POST') {
     const { passphrase } = await readBody(req);
     if (!PASS) return sendJSON(res, 200, { ok: true });
@@ -290,6 +301,19 @@ async function api(req, res, url, p, m) {
     res.on('close', () => appStreams.delete(s));
     return;
   }
+
+  // Code, pictures and graphics he showed in the chat (media.js).
+  if ((mm = p.match(/^\/api\/media\/(m[a-z0-9]{6,20})$/)) && m === 'GET') {
+    const item = publicItem(getMedia(mm[1]));
+    return item ? sendJSON(res, 200, item) : sendJSON(res, 404, { error: 'not found' });
+  }
+  if ((mm = p.match(/^\/api\/media\/(m[a-z0-9]{6,20})\/([^/]+)$/)) && m === 'GET') {
+    const f = mediaFile(mm[1], decodeURIComponent(mm[2]));
+    if (!f) return sendJSON(res, 404, { error: 'not found' });
+    // An SVG is only ever shown as an image; opened on its own it still cannot run anything.
+    return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' });
+  }
+  if (p === '/api/code/languages' && m === 'GET') return sendJSON(res, 200, { languages: codeLanguages() });
 
   if (p === '/api/chat' && m === 'POST') {
     const body = await readBody(req);

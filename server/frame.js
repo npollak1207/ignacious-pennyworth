@@ -32,10 +32,8 @@ const TEST_QUIZ = [
 ];
 
 // This runs inside the skill. Keep it small and dependency-free.
-const BRIDGE = String.raw`(() => {
-  const INIT = __INIT__;
-  const TEST = INIT.test === true;
-  // Frame pacing for whatever the app animates: requestAnimationFrame callbacks run at most 60 times a second
+// Frame pacing, shared by skill frames and the graphics he shows in the chat.
+export const PACER = String.raw`  // Frame pacing for whatever the app animates: requestAnimationFrame callbacks run at most 60 times a second
   // (a 120 Hz screen would otherwise double the work for no visible gain), and none run while the app is
   // hidden. Counts frames for the test bench's idle check (window.__bearFrames).
   (() => {
@@ -71,7 +69,12 @@ const BRIDGE = String.raw`(() => {
       return id;
     };
     window.cancelAnimationFrame = (id) => void cbs.delete(id);
-  })();
+  })();`;
+
+const BRIDGE = String.raw`(() => {
+  const INIT = __INIT__;
+  const TEST = INIT.test === true;
+  __PACER__
   const pending = new Map();
   let seq = 0;
   const calls = [];
@@ -340,7 +343,8 @@ export function composeFrame(html, { test = false, assets = {}, lib = [] } = {})
     assets,
     ...(test ? { testQuiz: TEST_QUIZ } : {}),
   };
-  const script = BRIDGE.replace('__KIT__', () => KIT_JS)
+  const script = BRIDGE.replace('__PACER__', () => PACER)
+    .replace('__KIT__', () => KIT_JS)
     .replace('__ICONS__', () => KIT_ICON_JSON)
     .replace('__INIT__', () => JSON.stringify(init).replace(/</g, '\\u003c'));
   const libCss = lib.map((c) => c.css || '').join('\n');

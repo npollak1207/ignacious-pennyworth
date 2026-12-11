@@ -674,3 +674,51 @@ body.app-open.reviewing #bubble { bottom: calc(118px + var(--safe-b)); }
 .talk-type .ic { width: 18px; height: 18px; }
 .journal .talk-open { width: 100%; margin: 0 0 10px; }
 
+
+/* ---------- what he shows in the chat: code, pictures, graphics (media-ui.js) ---------- */
+.chat-media { display: flex; flex-direction: column; gap: 8px; }
+.chat-media:empty { display: none; }
+.media { position: relative; max-width: 100%; text-align: left; }
+.media-loading { min-height: 60px; border-radius: 14px; background: linear-gradient(90deg, rgba(36,29,24,.05), rgba(36,29,24,.09), rgba(36,29,24,.05)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.media-code { border-radius: 14px; overflow: hidden; background: #1f1a16; border: 1px solid rgba(36,29,24,.25); box-shadow: 0 6px 18px rgba(36,29,24,.12); }
+.mc-head { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; background: #2a231e; color: #cdbfae; font: 600 11.5px/1 var(--sans); letter-spacing: .02em; }
+.mc-lang { color: #e0b46c; text-transform: none; }
+.mc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a99a88; font-weight: 500; }
+.mc-ok, .mc-bad { font: 600 10.5px/1 var(--sans); padding: 4px 7px; border-radius: 999px; }
+.mc-ok { background: rgba(141,184,160,.18); color: #a9d1b8; }
+.mc-bad { background: rgba(228,111,126,.16); color: #f0a7b0; }
+.mc-copy { margin-left: auto; min-height: 30px; padding: 0 11px; border-radius: 9px; background: rgba(255,250,240,.08); color: #eadfce; font: 600 12px var(--sans); border: 1px solid rgba(255,250,240,.1); }
+.mc-title + .mc-copy, .mc-ok + .mc-copy, .mc-bad + .mc-copy { margin-left: 0; }
+.mc-code { margin: 0; padding: 11px 13px 12px; overflow: auto; max-height: 420px; font: 12.5px/1.55 var(--mono); color: #eadfce; white-space: pre; tab-size: 4; -webkit-user-select: text; user-select: text; }
+.mc-code.folded { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.mc-more { display: block; width: 100%; min-height: 36px; background: #2a231e; color: #e0b46c; font: 600 12.5px var(--sans); border-top: 1px solid rgba(255,250,240,.06); }
+.hl-k { color: #e0b46c; } .hl-s { color: #a9c99a; } .hl-n { color: #f0a0a8; } .hl-c { color: #8f8273; font-style: italic; } .hl-f { color: #9cc3e0; }
+.mc-out-label { padding: 7px 13px 0; background: #f4eee5; color: var(--ink-3); font: 600 10.5px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; }
+.mc-out { margin: 0; padding: 5px 13px 11px; max-height: 260px; overflow: auto; background: #f4eee5; color: var(--ink); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.mc-err { display: block; color: var(--oxblood); }
+.mc-none { color: var(--ink-3); font-style: italic; }
+.mc-file { display: inline-block; margin: 0 13px 10px; font: 600 12.5px var(--sans); color: var(--brass); }
+.media-code .media-pic.small { display: block; margin: 0; width: 100%; max-height: 340px; object-fit: contain; background: #fbf8f3; border-radius: 0; border: 0; border-top: 1px solid var(--line); }
+.media-pic { display: block; width: 100%; max-width: 420px; max-height: 360px; object-fit: cover; border-radius: 16px; border: 1px solid var(--line); background: var(--paper-2); cursor: zoom-in; box-shadow: 0 6px 18px rgba(36,29,24,.12); }
+.media-graphic { border-radius: 16px; background: #fff; border: 1px solid var(--line); padding: 10px; box-shadow: 0 6px 18px rgba(36,29,24,.08); }
+.mg-title { font: 600 13px/1.3 var(--sans); color: var(--ink-2); margin: 0 2px 8px; }
+.media-svg { display: block; width: 100%; max-height: 420px; object-fit: contain; cursor: zoom-in; }
+.media-frame { position: relative; }
+.media-frame iframe { display: block; width: 100%; height: 300px; border: 0; border-radius: 10px; background: #fbf8f3; }
+.media-big { margin-top: 8px; min-height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink); font: 600 12.5px var(--sans); }
+.media-viewer { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: calc(16px + var(--safe-t)) 12px calc(16px + var(--safe-b)); background: rgba(20,16,13,.9); animation: fade .2s; }
+.media-viewer img { max-width: 100%; max-height: calc(100% - 70px); object-fit: contain; border-radius: 10px; background: #fbf8f3; }
+.media-viewer.frame iframe { width: min(100%, 900px); flex: 1; border: 0; border-radius: 12px; background: #fbf8f3; }
+.mv-bar { display: flex; gap: 10px; }
+.mv-btn { min-height: 44px; padding: 0 20px; border-radius: 12px; background: rgba(255,250,240,.12); color: #f4ebdd; border: 1px solid rgba(255,250,240,.2); font: 600 14px var(--sans); text-decoration: none; display: inline-flex; align-items: center; }
+#bubble .chat-media .media-pic { max-height: 220px; }
+#bubble .chat-media .media-frame iframe { height: 220px; }
+#bubble .chat-media .mc-code { max-height: 260px; font-size: 12px; }
+.talk-media { align-self: flex-start; width: min(92%, 560px); margin-top: 6px; }
+.talk-media.hit { outline: 2px solid var(--brass-2); outline-offset: 3px; border-radius: 16px; }
+.sky-night .media-graphic, body.bedtime .media-graphic { background: #fbf8f3; }
+/* the card makes room when he is showing something */
+#bubble .chat-card:has(.chat-media:not(:empty)) { max-height: min(50vh, 50dvh, 460px); }
+body.app-open #bubble .chat-card:has(.chat-media:not(:empty)) { max-height: 40vh; }
+.mc-code.folded.short { max-height: 120px; }

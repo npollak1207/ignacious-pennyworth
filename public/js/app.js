@@ -16,6 +16,7 @@ import { setupLock } from './passkeys-ui.js';
 import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
 import { initTalk } from './talk-ui.js';
+import { renderMedia, remember as rememberMedia } from './media-ui.js';
 
 const app = {
   state: null,
@@ -77,10 +78,13 @@ chatCard()?.addEventListener(
   },
   { passive: true },
 );
+const cardEmpty = () => !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim() && !$('#chatMedia').childElementCount;
 app.caption = (who, text, { append = false } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
   el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
-  $('#bubble').classList.toggle('empty', !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim());
+  // Her new words start a new exchange: what he showed for the last one leaves the card (it stays in the history).
+  if (who === 'her' && !append) $('#chatMedia').replaceChildren();
+  $('#bubble').classList.toggle('empty', cardEmpty());
   app.talk?.live(who, el.textContent, { append });
   if (who === 'her' && !append) cardPinned = true;
   requestAnimationFrame(() => {
@@ -120,6 +124,25 @@ app.fx = (e) => {
     case 'renamed':
       app.applyName(e.name);
       break;
+    case 'media': {
+      // Code, a picture or a graphic he is showing: on the card over the room, and in the conversation if open.
+      if (!e.item) break;
+      rememberMedia(e.item);
+      $('#chatMedia').append(renderMedia(e.item, { compact: true }));
+      $('#bubble').classList.toggle('empty', cardEmpty());
+      cardPinned = true;
+      requestAnimationFrame(() => {
+        const c = chatCard();
+        if (c) c.scrollTop = c.scrollHeight;
+      });
+      app.talk?.media(e.item);
+      if (document.body.classList.contains('app-open')) {
+        $('#bubble').classList.add('show');
+        clearTimeout(bubbleTimer);
+        bubbleTimer = setTimeout(() => $('#bubble').classList.remove('show'), 30000);
+      }
+      break;
+    }
     case 'bedtime':
       app.setBedtime(e);
       break;

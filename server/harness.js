@@ -180,6 +180,127 @@ function pageAudit() {
   return { lowContrast: low.slice(0, 6), lowContrastCount: low.length, tinyText: tiny, unnamedButtons: unnamed, corner, offRight };
 }
 
+// ---------- where an error happened ----------
+// The page Chrome runs is ui.html with the bridge and the kit injected at the top of <head>, so a line number in
+// a stack trace is a few hundred lines off. This finds the first frame that lands in the app's own code and
+// returns its ui.html line, the function and the lines around it, so a fix can go straight to the cause.
+export function locateError(stack, served, ui) {
+  if (!stack || !served || !ui) return null;
+  const S = served.split('\n');
+  const U = ui.split('\n');
+  const k = S.length - U.length;
+  for (const raw of String(stack).split('\n')) {
+    const m = /^\s*at (?:(.*?) \()?(\S*?\/frame\/\S*?):(\d+):(\d+)\)?\s*$/.exec(raw);
+    if (!m) continue;
+    const L = +m[3];
+    const text = S[L - 1];
+    if (text == null || !text.trim()) continue;
+    let line = null;
+    if (U[L - k - 1] === text) line = L - k;
+    else if (U[L - 1] === text) line = L;
+    else {
+      let bd = Infinity;
+      U.forEach((u, i) => {
+        if (u === text && Math.abs(i + 1 - (L - k)) < bd) {
+          bd = Math.abs(i + 1 - (L - k));
+          line = i + 1;
+        }
+      });
+    }
+    if (!line) continue;
+    const from = Math.max(1, line - 3);
+    const to = Math.min(U.length, line + 2);
+    const excerpt = [];
+    for (let i = from; i <= to; i++) excerpt.push(`${i === line ? '>' : ' '}${String(i).padStart(5)} | ${U[i - 1].slice(0, 160)}`);
+    const fn = (m[1] || '').replace(/^async /, '');
+    return { line, fn: /^(HTML\w*Element|Object|Promise|EventTarget)\.|<anonymous>/.test(fn) ? '' : fn, excerpt: excerpt.join('\n') };
+  }
+  return null;
+}
+
+// Up to four distinct errors with their place in ui.html.
+function errorSites(errs, served, ui) {
+  const out = [];
+  const seen = new Set();
+  for (const e of errs) {
+    const loc = locateError(e.stack, served, ui);
+    const key = `${e.msg}|${loc?.line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ msg: clip(e.msg, 240), during: e.during, line: loc?.line || null, fn: loc?.fn || '', excerpt: loc?.excerpt || '' });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+// A curious first visit: taps every control once in page order (at most 3 of a kind, so a board of 64 squares
+// costs 3 taps), notes any tap that throws, and any plain button whose tap changed nothing at all (no page
+// change, no field change, no call to the bear, no scroll).
+const CRAWL_SEL = 'button, [role=button], [role=tab], [role=switch], a[href^="#"], summary, label, input[type=checkbox], input[type=radio], [onclick], [data-action]';
+async function explore(page, { maxTaps = 24, budgetMs = 6000 } = {}) {
+  const thrown = [];
+  const dead = [];
+  let current = 'opening the app';
+  page.on('pageerror', (e) => thrown.push({ during: current, msg: e.message, stack: String(e.stack || '') }));
+  const done = [];
+  const kinds = {};
+  const end = Date.now() + budgetMs;
+  const print = () =>
+    page.evaluate(() => {
+      let h = 5381;
+      const str = document.body ? document.body.innerHTML : '';
+      for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+      const fields = [...document.querySelectorAll('input, select, textarea')].map((e) => `${e.value}|${e.checked}`).join(',');
+      return { sig: `${h}|${str.length}|${fields}|${window.__bearTest ? window.__bearTest.calls.length : 0}|${Math.round(scrollY)}`, canvas: !!document.querySelector('canvas') };
+    }).catch(() => null);
+  for (let n = 0; n < maxTaps && Date.now() < end; n++) {
+    const next = await page
+      .evaluate(
+        (sel, done, kinds) => {
+          for (const e of document.querySelectorAll('[data-bear-crawl]')) e.removeAttribute('data-bear-crawl');
+          const vis = (e) => {
+            const r = e.getBoundingClientRect();
+            const cs = getComputedStyle(e);
+            return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05 && cs.pointerEvents !== 'none' && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.closest('[inert], [aria-hidden="true"]');
+          };
+          for (const e of document.querySelectorAll(sel)) {
+            if (!vis(e) || e.closest('label') !== null && e.tagName === 'INPUT') continue;
+            const text = (e.getAttribute('aria-label') || e.innerText || e.value || e.title || '').trim().replace(/\s+/g, ' ').slice(0, 36);
+            const tag = e.tagName.toLowerCase() + (e.id ? `#${e.id}` : '');
+            const sig = `${tag}|${text}|${e.getAttribute('data-action') || ''}`;
+            if (done.includes(sig)) continue;
+            const kind = `${e.tagName}.${(typeof e.className === 'string' && e.className.trim().split(/\s+/)[0]) || ''}`;
+            if ((kinds[kind] || 0) >= 3) continue;
+            e.setAttribute('data-bear-crawl', '1');
+            // Squares on a board or cards in a hand may rightly do nothing when tapped: only a named control (an id or a
+            // data-action) outside a big group of look-alikes is judged.
+            const peers = e.parentElement ? [...e.parentElement.children].filter((x) => x.className === e.className).length : 1;
+            return { sig, kind, label: text ? `"${text}" (${tag})` : tag, button: e.tagName === 'BUTTON' && !e.closest('form') && !!(e.id || e.dataset.action) && peers < 5 };
+          }
+          return null;
+        },
+        CRAWL_SEL,
+        done,
+        kinds,
+      )
+      .catch(() => null);
+    if (!next) break;
+    done.push(next.sig);
+    kinds[next.kind] = (kinds[next.kind] || 0) + 1;
+    const el = await page.$('[data-bear-crawl]');
+    if (!el) continue;
+    const before = await print();
+    const errs = thrown.length;
+    current = `tapping ${next.label}`;
+    await el.click({ delay: 10 }).catch(() => {});
+    await sleep(160);
+    const after = await print();
+    if (thrown.length === errs && next.button && before && after && !after.canvas && before.sig === after.sig) dead.push(next.label);
+    await el.dispose().catch(() => {});
+  }
+  return { thrown, dead, taps: done.length };
+}
+
 // ---------- static checks on the source ----------
 export function staticChecks(files) {
   const problems = [];
@@ -218,7 +339,60 @@ export function staticChecks(files) {
     if (/(?<![.\w$])(?:window\.)?(alert|confirm|prompt)\s*\(/.test(ui.replace(/(?:window\.)(alert|confirm|prompt)/g, ' $1'))) problems.push('ui.html uses alert/confirm/prompt; use bear.ui.confirm / bear.ui.ask instead');
   }
   if (tools && /\b(require|import)\s*\(|\bimport\s+[\w{*]/.test(tools)) problems.push('tools.js cannot import anything; it runs alone in a sandbox');
+  if (ui) {
+    const cc = codeChecks(ui, { library: (manifest?.library || []).length > 0 });
+    problems.push(...cc.problems);
+    warn.push(...cc.warn);
+  }
+  if (tools && UTC_DAY.test(tools)) warn.push('tools.js makes a day key with toISOString(), which is the UTC date (tomorrow after 6 pm in her timezone); build YYYY-MM-DD from ctx.localTime or local getFullYear/getMonth/getDate');
   return { problems, warn, manifest };
+}
+
+const UTC_DAY = /toISOString\(\)\s*(?:\.slice\(\s*0\s*,\s*10\s*\)|\.substring\(\s*0\s*,\s*10\s*\)|\.substr\(\s*0\s*,\s*10\s*\)|\.split\(\s*['"]T['"]\s*\)\s*\[\s*0\s*\])/;
+const NOT_NAMES = new Set(['if', 'return', 'this', 'event', 'window', 'document', 'bear', 'void', 'typeof', 'new', 'await', 'function', 'alert', 'confirm', 'prompt', 'console', 'setTimeout', 'Math', 'JSON']);
+
+// Mistakes that pass a syntax check but break when she taps something: handlers that call functions which are
+// not global, elements looked up by an id nothing creates, ids used twice, day keys in UTC.
+export function codeChecks(ui, { library = false } = {}) {
+  const problems = [];
+  const warn = [];
+  const scripts = [...ui.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map((m) => ({ module: /type\s*=\s*["']?module/i.test(m[1] || ''), code: m[2] }));
+  const classic = scripts.filter((x) => !x.module).map((x) => x.code).join('\n');
+  const modules = scripts.filter((x) => x.module).map((x) => x.code).join('\n');
+  const defines = (code, name) => new RegExp(`(?:function\\s*\\*?\\s+${name}\\s*\\(|\\b(?:var|let|const)\\s+${name}\\s*=|(?:^|[;\\s])${name}\\s*=\\s*(?:async\\s+)?(?:function|\\(|[\\w$]+\\s*=>))`, 'm').test(code);
+  const onWindow = (name) => new RegExp(`(?:window|globalThis|self)\\s*\\.\\s*${name}\\s*=|(?:window|globalThis)\\s*\\[\\s*['"]${name}['"]\\s*\\]\\s*=|Object\\.assign\\(\\s*window`).test(ui);
+  // Inline handlers (onclick="start()") only see global functions.
+  const seen = new Set();
+  for (const m of ui.matchAll(/\son[a-z]+\s*=\s*["'`]\s*(?:return\s+)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = m[1];
+    if (seen.has(name) || NOT_NAMES.has(name)) continue;
+    seen.add(name);
+    if (defines(classic, name) || onWindow(name)) continue;
+    if (defines(modules, name)) problems.push(`An inline handler calls ${name}(), but ${name} is defined inside a <script type="module">, so it is not global and the tap throws ReferenceError; attach the listener with addEventListener in the module instead (or set window.${name} = ${name})`);
+    else problems.push(`An inline handler calls ${name}(), which is never defined in ui.html`);
+  }
+  // Elements looked up by a literal id that nothing in the file creates.
+  const ids = new Set([...ui.matchAll(/\bid\s*=\s*["'`]?([\w:.-]+)/g), ...ui.matchAll(/\.id\s*=\s*["'`]([\w:.-]+)/g), ...ui.matchAll(/\bid\s*:\s*["'`]([\w:.-]+)/g), ...ui.matchAll(/setAttribute\(\s*["']id["']\s*,\s*["'`]([\w:.-]+)/g)].map((m) => m[1]));
+  // Ids built from a prefix (id="row-${i}", el.id = 'row-' + i) cover every lookup that starts with it.
+  const prefixes = [...ui.matchAll(/(?:\bid\s*=\s*|\.id\s*=\s*|\bid\s*:\s*|setAttribute\(\s*["']id["']\s*,\s*)["'`]?([\w:.-]*)(?:\$\{|["'`]\s*\+)/g)].map((m) => m[1]);
+  const missing = new Set();
+  for (const m of ui.matchAll(/getElementById\(\s*["'`]([\w:.-]+)["'`]\s*\)|querySelector(?:All)?\(\s*["'`]#([\w-]+)["'`]\s*\)|\$\(\s*["'`]#([\w-]+)["'`]\s*\)/g)) {
+    const id = m[1] || m[2] || m[3];
+    if (!ids.has(id) && !prefixes.some((p) => id.startsWith(p))) missing.add(id);
+  }
+  if (missing.size) {
+    const list = [...missing].slice(0, 6).map((x) => `#${x}`).join(', ');
+    const msg = `The code looks up ${list}, but nothing in ui.html has ${missing.size > 1 ? 'those ids' : 'that id'}, so the lookup returns null`;
+    (library ? warn : problems).push(library ? `${msg} (unless a library component makes it)` : msg);
+  }
+  // The same id twice in the markup: getElementById finds only the first.
+  const markup = ui.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
+  const counts = {};
+  for (const m of markup.matchAll(/<[a-zA-Z][^>]*?\sid\s*=\s*["']?([\w:.-]+)/g)) counts[m[1]] = (counts[m[1]] || 0) + 1;
+  const twice = Object.keys(counts).filter((k) => counts[k] > 1);
+  if (twice.length) warn.push(`The same id is used more than once in the markup: ${twice.slice(0, 5).map((x) => `#${x}`).join(', ')} (lookups find only the first)`);
+  if (UTC_DAY.test(ui)) problems.push('ui.html makes a day key with toISOString(), which is the UTC date: after 6 pm in her timezone it is already tomorrow; use bear.date.today() / bear.date.key(date)');
+  return { problems, warn };
 }
 
 async function evalUntil(page, expr, timeout) {
@@ -340,7 +514,7 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
   if (wantsUi && syntax.length) {
     report.tests.push({ name: 'page scripts parse', ok: false, steps: 0, detail: syntax[0] });
   } else if (wantsUi && prev && prev.hashes?.ui === report.hashes.ui && prev.uiResult && !desktop === !prev.uiResult.desktop) {
-    Object.assign(report, { tests: prev.uiResult.tests, console: prev.uiResult.console, layout: prev.uiResult.layout, audit: prev.uiResult.audit, dom: prev.uiResult.dom });
+    Object.assign(report, { tests: prev.uiResult.tests, console: prev.uiResult.console, layout: prev.uiResult.layout, audit: prev.uiResult.audit, dom: prev.uiResult.dom, errorSites: prev.uiResult.errorSites || [], explore: prev.uiResult.explore || null, idle: prev.uiResult.idle || null });
     report.shots = prev.uiResult.shots || {};
     report.problems.push(...(prev.uiResult.problems || []));
     report.warnings.push(...(prev.uiResult.warnings || []));
@@ -348,6 +522,11 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
   } else if (wantsUi) {
     const uiProblems = [];
     const uiWarnings = [];
+    const stacks = [];
+    // The page exactly as Chrome gets it, to turn stack-trace lines back into ui.html lines.
+    const servedP = fetch(frameUrl, { signal: AbortSignal.timeout(5000) })
+      .then((r) => (r.ok ? r.text() : null))
+      .catch(() => null);
     let ctx;
     try {
       const b = await browser();
@@ -366,6 +545,7 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
         });
         page.on('pageerror', (e) => errors.push(`uncaught: ${clip(e.message, 300)}${e.stack ? ` @ ${clip(String(e.stack).split('\n').slice(1, 3).join(' ').trim(), 160)}` : ''}`));
         const result = { name: clip(test.name || `test ${i + 1}`, 80), ok: true, steps: 0, detail: '' };
+        page.on('pageerror', (e) => stacks.push({ during: `test "${result.name}"`, msg: e.message, stack: String(e.stack || '') }));
         try {
           // A test may start with saved data ("storage": {...}), e.g. data shaped like an older version's.
           if (test.storage && typeof test.storage === 'object') await seedStorage(page, test.storage);
@@ -453,7 +633,36 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
             await page.close().catch(() => {});
           })()
         : null;
+      // Alongside the tests: tap everything once, the way she might on a first visit.
+      const crawl = (async () => {
+        const page = await ctx.newPage();
+        await page.setViewport(PHONE);
+        try {
+          await page.goto(frameUrl, { waitUntil: 'load', timeout: 10000 });
+          await sleep(400);
+          return await explore(page);
+        } catch {
+          return null;
+        } finally {
+          await page.close().catch(() => {});
+        }
+      })();
       await Promise.all([...workers, desk]);
+      const ex = await crawl;
+      const served = await servedP;
+      if (ex) {
+        report.explore = { taps: ex.taps, threw: ex.thrown.length, dead: ex.dead };
+        const seenMsg = new Set();
+        for (const t of ex.thrown) {
+          if (seenMsg.has(t.msg) || seenMsg.size >= 3) continue;
+          seenMsg.add(t.msg);
+          const loc = locateError(t.stack, served, files['ui.html']);
+          uiProblems.push(`${t.during[0].toUpperCase()}${t.during.slice(1)} threw ${clip(t.msg, 200)}${loc ? ` (ui.html line ${loc.line}${loc.fn ? `, in ${loc.fn}` : ''})` : ''}; no UI test covers it, so fix the code (and add a test for that tap if it is a main flow)`);
+          stacks.push(t);
+        }
+        if (ex.dead.length && ex.dead.length <= 4) uiWarnings.push(`Tapping ${ex.dead.join(', ')} changed nothing on the page and called nothing (dead ${ex.dead.length > 1 ? 'buttons' : 'button'}?); wire ${ex.dead.length > 1 ? 'them' : 'it'} up or remove ${ex.dead.length > 1 ? 'them' : 'it'}`);
+      }
+      report.errorSites = errorSites(stacks, served, files['ui.html']);
       for (const r of results) {
         if (r.console) report.console.push(...r.console);
         if (r.shot) report.shots.end = r.shot; // last failing (or last) test's end state
@@ -470,7 +679,7 @@ export async function testSkill({ frameUrl, files, prev = null, desktop = false,
     }
     report.problems.push(...uiProblems);
     report.warnings.push(...uiWarnings);
-    report.uiResult = { tests: report.tests, console: report.console, layout: report.layout, audit: report.audit, dom: report.dom, shots: report.shots, problems: uiProblems, warnings: uiWarnings, desktop };
+    report.uiResult = { tests: report.tests, console: report.console, layout: report.layout, audit: report.audit, dom: report.dom, shots: report.shots, problems: uiProblems, warnings: uiWarnings, desktop, errorSites: report.errorSites || [], explore: report.explore || null, idle: report.idle || null };
   }
 
   report.bridgeCalls = [...new Set(report.bridgeCalls)].slice(0, 20);

@@ -429,12 +429,21 @@ export function addTurn(role, text, extra = {}) {
   const h = history();
   const last = h[h.length - 1];
   // Live transcripts arrive in fragments; merge into the last line when the same speaker keeps going.
-  if (last && last.role === role && Date.now() - Date.parse(last.at) < 20000 && !extra.newTurn) {
+  if (last && last.role === role && !last.media && Date.now() - Date.parse(last.at) < 20000 && !extra.newTurn) {
     last.text = (last.text + (/^[,.!?']/.test(text) ? '' : ' ') + text).replace(/\s+/g, ' ').slice(-4000);
     last.at = new Date().toISOString();
   } else {
     h.push({ role, text: text.slice(0, 4000), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}) });
   }
+  while (h.length > 1500) h.shift();
+  writeJSON(HISTORY, h);
+}
+
+// Something he showed (code, a picture, a graphic: media.js) becomes its own line: `text` is what he sees of
+// it in later turns and what search finds; `media` is the id the screen shows it from.
+export function addMediaTurn(id, text, { via } = {}) {
+  const h = history();
+  h.push({ role: 'bear', text: String(text || '[Something he showed]').slice(0, 4000), media: String(id), at: new Date().toISOString(), ...(via ? { via } : {}) });
   while (h.length > 1500) h.shift();
   writeJSON(HISTORY, h);
 }
