@@ -118,7 +118,11 @@ export async function quickText({ prompt, system, model, maxOutputTokens = 800, 
 
 // Returns { mime, data(base64), sampleRate } of 16-bit PCM wrapped in a WAV.
 const ttsCache = new Map();
-const TTS_BACKUPS = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
+let ttsCacheBytes = 0;
+const TTS_CACHE_MAX = 48 * 1024 * 1024; // what is kept for saying again (bytes of base64): oldest go first
+// When his own voice model has used its day, the next of these speaks (same voice name, but each model says it
+// a little differently): the same generation first, as the nearest to his usual voice.
+const TTS_BACKUPS = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
 const ttsResting = new Map();
 export const speechRestingUntil = (m) => ttsResting.get(m) || 0;
 const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation from southern England, never American' };
@@ -146,6 +150,8 @@ const TONES = {
   focused: 'calm and clear',
 };
 const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+// (Telling the voice what he had just said, so a long reply's pieces flow on, made it say a piece and then start
+// it again, 3 times in 4, quoted or not; with no note, 0 in 4. So each piece stands alone, and pieces are big.)
 export function speechPrompt(text, cfg, { tone, her } = {}) {
   const note = ACCENT_NOTES[cfg.accent];
   const feel = TONES[tone];
@@ -166,8 +172,17 @@ export function speechPrompt(text, cfg, { tone, her } = {}) {
 }
 const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${text}`;
 function keepSpeech(key, out) {
+  if (out.data.length > TTS_CACHE_MAX / 4) return;
+  const had = ttsCache.get(key);
+  if (had) ttsCacheBytes -= had.data.length;
+  ttsCache.delete(key);
   ttsCache.set(key, out);
-  if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
+  ttsCacheBytes += out.data.length;
+  while (ttsCacheBytes > TTS_CACHE_MAX || ttsCache.size > 200) {
+    const [k, v] = ttsCache.entries().next().value;
+    ttsCache.delete(k);
+    ttsCacheBytes -= v.data.length;
+  }
 }
 // A quota (429) or a model that is gone (404) rests that speech model until Google says it resets. Without a
 // time from Google: a per-minute limit (10 a minute on Tier 1) rests it a minute, a daily one an hour, a missing
@@ -178,7 +193,10 @@ export function restSpeech(m, e) {
   const told = /retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1];
   const wait = told ? +told + 2 : /404|not found/i.test(msg) ? 86400 : /per ?day|PerDay|daily/i.test(msg) ? 3600 : 65;
   ttsResting.set(m, Date.now() + Math.min(wait, 86400) * 1000);
-  log('speech model resting', m, wait < 120 ? `${wait} s` : `${Math.round(wait / 60)} min`);
+  // and what the limit was (Google says it with a quota error), to know how many a day each model allows
+  const limit = /quotaValue"?:\s*"?(\d+)/.exec(msg)?.[1];
+  const per = /quota(?:Id|Metric)"?:\s*"?([\w./-]+)/.exec(msg)?.[1];
+  log('speech model resting', m, wait < 120 ? `${wait} s` : `${Math.round(wait / 60)} min`, limit ? `(limit ${limit}${per ? ` ${per.split('/').pop()}` : ''})` : '');
   return true;
 }
 

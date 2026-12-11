@@ -1,5 +1,47 @@
 // Audio: microphone capture, gapless playback of the bear's streamed voice, and the analysis that
 // drives the mouth (loudness) and mouth shape (brightness).
+
+// His voice on its way out: the low rumble a phone's speaker cannot play taken off (it only muddies the words and
+// costs loudness), a touch of presence where words are made, and a gentle leveller so every piece of a reply, and
+// every speech model, comes out about as loud as the rest; a limiter on the end so nothing ever crackles.
+// makeup: the leveller's make-up gain (tuned so ordinary speech comes out about as loud as before).
+export function voiceChain(ctx, { makeup = 0.8 } = {}) {
+  const low = ctx.createBiquadFilter();
+  low.type = 'highpass';
+  low.frequency.value = 110;
+  low.Q.value = 0.7;
+  const presence = ctx.createBiquadFilter();
+  presence.type = 'peaking';
+  presence.frequency.value = 3200;
+  presence.Q.value = 0.9;
+  presence.gain.value = 2.5;
+  const level = ctx.createDynamicsCompressor();
+  level.threshold.value = -34;
+  level.knee.value = 12;
+  level.ratio.value = 3.5;
+  level.attack.value = 0.006;
+  level.release.value = 0.3;
+  const gain = ctx.createGain();
+  gain.gain.value = makeup;
+  const limit = ctx.createDynamicsCompressor();
+  limit.threshold.value = -6;
+  limit.knee.value = 0;
+  limit.ratio.value = 20;
+  limit.attack.value = 0.001;
+  limit.release.value = 0.08;
+  // and whatever still gets past it rounded off gently below full scale (as tape would), never clipped hard
+  const soft = ctx.createWaveShaper();
+  const curve = new Float32Array(1025);
+  for (let i = 0; i < curve.length; i++) {
+    const x = i / 512 - 1; // the curve spans input -1..1 (beyond that it holds its ends)
+    const a = Math.abs(x);
+    curve[i] = Math.sign(x) * (a <= 0.8 ? a : 0.8 + 0.18 * Math.tanh((a - 0.8) / 0.18));
+  }
+  soft.curve = curve;
+  low.connect(presence).connect(level).connect(gain).connect(limit).connect(soft);
+  return { input: low, output: soft };
+}
+
 export class Audio {
   constructor() {
     this.ctx = null;
@@ -18,7 +60,9 @@ export class Audio {
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 1024;
       this.analyser.smoothingTimeConstant = 0.35;
-      this.out.connect(this.analyser);
+      const voice = voiceChain(this.ctx);
+      this.out.connect(voice.input);
+      voice.output.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
       this.td = new Float32Array(this.analyser.fftSize);
       this.fd = new Uint8Array(this.analyser.frequencyBinCount);

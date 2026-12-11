@@ -664,10 +664,15 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
   const words = revealer(() => (app.awaiting = false), { quiet: !voiced });
   let lastPiece = Promise.resolve();
   // He says the whole reply in one go, so it flows like one thought in one voice (sentence by sentence, the
-  // voice shifted between sentences). A long one (a story) goes in paragraph-sized pieces, so he starts soon.
+  // voice shifted between sentences). A long one (a story) goes in pieces: a short first one, so he starts soon,
+  // then big ones (fewer seams, and each piece is one of the speech service's 100 requests a day).
+  let saidLast = '';
   const sayNow = () => {
     if (voiced && toSay.trim() && !stop.signal.aborted) {
-      for (const piece of speechPieces(toSay, 480)) lastPiece = app.speak(piece, null, { tone, her: text }, { onVoice: () => words.voice() });
+      for (const piece of speechPieces(toSay, saidLast ? 1000 : 480)) {
+        lastPiece = app.speak(piece, null, { tone, her: text }, { onVoice: () => words.voice() });
+        saidLast = piece;
+      }
     }
     toSay = '';
   };
@@ -687,7 +692,7 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
       if (!m || !m[1].trim()) return;
       toSay += (toSay ? ' ' : '') + m[1].trim();
       sentence = force ? '' : (m[2] || '').trimStart();
-      if (toSay.length > 380) sayNow();
+      if (toSay.length > (saidLast ? 900 : 380)) sayNow();
       if (force || !m[2]) return;
     }
   };

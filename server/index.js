@@ -8,6 +8,9 @@ import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, cl
 import { config, updateConfig, validTimezone, VOICES } from './config.js';
 import { speak, speakStream, spendToday, usageHistory, onUsage, quickText, describeError, pcmToWav } from './gemini.js';
 import { speechPieces } from '../public/js/speech-pieces.js';
+// the most said in one request to the speech service (characters, about a minute of him talking): longer is said in
+// pieces one after another
+const SPEECH_PIECE = 1100;
 import { textTurn } from './brain.js';
 import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
@@ -528,7 +531,7 @@ async function api(req, res, url, p, m) {
     const body = await readBody(req);
     const ctl = new AbortController();
     res.on('close', () => !res.writableEnded && ctl.abort());
-    const pieces = speechPieces(clip(body.text, 6000), 600);
+    const pieces = speechPieces(clip(body.text, 6000), SPEECH_PIECE);
     let i = 0;
     try {
       for (; i < pieces.length && !ctl.signal.aborted; i++) {
@@ -553,7 +556,7 @@ async function api(req, res, url, p, m) {
     const body = await readBody(req);
     try {
       const how = { voice: body.voice, tone: body.tone, her: body.her };
-      const pieces = speechPieces(clip(body.text, 6000), 600);
+      const pieces = speechPieces(clip(body.text, 6000), SPEECH_PIECE);
       if (pieces.length <= 1) return sendJSON(res, 200, await speak(pieces[0] || '', how));
       // several pieces: one recording (they all come back as 16-bit WAV at the same rate)
       const parts = [];
