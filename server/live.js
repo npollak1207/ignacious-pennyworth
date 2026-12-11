@@ -7,6 +7,7 @@ import { ai, Modality, record, spendToday } from './gemini.js';
 import { config } from './config.js';
 import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
 import { addTurn, addMediaTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
+import { saveHerPictures } from './media.js';
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses } from './situation.js';
 import { noteReply } from './gaps.js';
@@ -88,6 +89,7 @@ export class LiveSession {
     this.batch = { express: [], jobs: [] };
     this.batchTimer = null;
     this.pendingMedia = [];
+    this.herMedia = [];
     this.ready = false;
     this.closed = false;
     this.queue = [];
@@ -299,7 +301,7 @@ export class LiveSession {
     const u = this.userTx.trim();
     const b = this.bearTx.trim();
     if (u) {
-      addTurn('user', u, { via: 'voice', newTurn: true });
+      addTurn('user', u, { via: 'voice', newTurn: true, media: this.herMedia.splice(0) });
       this.turns.push({ role: 'user', text: u });
       milestonesSoon();
       this.lastHer = u;
@@ -556,25 +558,25 @@ export class LiveSession {
         break;
       case 'text':
         if (!msg.text?.trim()) return;
+        // Typed words in a voice chat are not transcribed, so they are written down here.
+        this.userTx = `${this.userTx} ${String(msg.text).slice(0, 4000)}`.trim();
         this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: String(msg.text).slice(0, 4000) }] }], turnComplete: true }));
         break;
-      case 'photo':
-        if (!msg.data) return;
-        this.whenReady(() =>
-          this.session.sendClientContent({
-            turns: [
-              {
-                role: 'user',
-                parts: [
-                  { inlineData: { mimeType: msg.mime || 'image/jpeg', data: msg.data } },
-                  { text: msg.text ? String(msg.text).slice(0, 4000) : '(She is showing you this through her camera.)' },
-                ],
-              },
-            ],
-            turnComplete: true,
-          }),
-        );
+      case 'photo': {
+        const pics = saveHerPictures(Array.isArray(msg.images) ? msg.images : msg.data ? [{ data: msg.data, mime: msg.mime }] : []);
+        if (!pics.length) return;
+        this.herMedia.push(...pics.map((p) => p.id));
+        const typed = msg.text ? String(msg.text).slice(0, 4000) : '';
+        this.userTx = `${this.userTx} ${typed} ${pics.length > 1 ? `[shared ${pics.length} pictures]` : '[shared a picture]'}`.trim();
+        const parts = [];
+        pics.forEach((p, i) => {
+          if (pics.length > 1) parts.push({ text: `Picture ${i + 1}:` });
+          parts.push({ inlineData: { mimeType: p.mime, data: p.data } });
+        });
+        parts.push({ text: typed || (msg.camera ? '(She is showing you this through her camera.)' : pics.length > 1 ? '(She shared these pictures.)' : '(She shared this picture.)') });
+        this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts }], turnComplete: true }));
         break;
+      }
       case 'video':
         if (!msg.data || !this.ready) return;
         try {

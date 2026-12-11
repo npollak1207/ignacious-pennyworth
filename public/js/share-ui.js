@@ -20,7 +20,7 @@ export async function openShared(app, id) {
   let photo = null;
   if (it.image) photo = await shrink(it.image).catch(() => null);
   if (app.sleepy) return;
-  app.photo = photo ? { data: photo } : null;
+  app.photos = photo ? [{ data: photo, mime: 'image/jpeg' }] : [];
   const sending = app.send(r.prompt + (it.image && !photo ? '\n(The picture could not be opened on this device.)' : ''));
   app.caption('her', `Shared: ${titleOf(it)}`);
   await sending;

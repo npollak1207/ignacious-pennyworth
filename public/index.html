@@ -56,6 +56,7 @@
     </div>
     <div id="bubble" class="bubble empty" aria-live="polite">
       <div id="chatCard" class="chat-card" title="See the whole conversation">
+        <div id="herPics" class="her-pics"></div>
         <p id="herLine" class="her"></p>
         <p id="bearLine" class="said"></p>
         <div id="chatMedia" class="chat-media"></div>
@@ -74,7 +75,9 @@
   <div class="cam-preview hidden" id="camWrap"><video id="camVideo" playsinline muted></video><button id="camSnap" class="snap" data-bn-aria="Show this to {n}" aria-label="Show this to Ignacious"><span data-icon="camera"></span></button></div>
 
   <form id="typeBar" class="type-bar hidden" autocomplete="off">
-    <button type="button" class="attach hidden" id="photoChip" aria-label="Remove photo"></button>
+    <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
+    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture" title="Add a picture (or drop or paste one)"><span data-icon="image"></span></button>
+    <input type="file" id="photoInput" accept="image/*" multiple hidden>
     <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
     <button type="submit" class="send" aria-label="Send"><span data-icon="send"></span></button>
   </form>

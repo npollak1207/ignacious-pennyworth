@@ -60,6 +60,9 @@ const copyText = async (text, btn) => {
 };
 
 // Full-size view of a picture (tap anywhere to close).
+export function openViewer(url, alt) {
+  viewer(url, alt);
+}
 function viewer(url, alt) {
   const v = document.createElement('div');
   v.className = 'media-viewer';
@@ -154,9 +157,9 @@ export function renderMedia(item, { compact = false } = {}) {
       if (/^image\//.test(f.mime)) el.append(pictureEl(f.url, f.name, 'media-pic small'));
       else el.insertAdjacentHTML('beforeend', `<a class="mc-file" href="${esc(f.url)}" download="${esc(f.name)}">${esc(f.name)}</a>`);
     }
-  } else if (item.kind === 'picture') {
+  } else if (item.kind === 'picture' || item.kind === 'photo') {
     const f = item.files?.[0];
-    if (f) el.append(pictureEl(f.url, item.prompt || item.title));
+    if (f) el.append(pictureEl(f.url, item.kind === 'photo' ? 'A picture you shared' : item.prompt || item.title));
   } else if (item.kind === 'graphic') {
     if (item.title) el.insertAdjacentHTML('beforeend', `<div class="mg-title">${esc(item.title)}</div>`);
     const svg = item.files?.find((f) => f.mime === 'image/svg+xml');

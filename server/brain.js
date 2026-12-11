@@ -3,7 +3,7 @@
 import { ai, record, assertBudget, textOf } from './gemini.js';
 import { config, updateConfig } from './config.js';
 import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn, addMediaTurn } from './memory.js';
-import { mediaDeclarations, runMediaTool, MEDIA_TOOLS } from './media.js';
+import { mediaDeclarations, runMediaTool, MEDIA_TOOLS, saveHerPictures, pictureParts } from './media.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
 import { clip, log, stripEmoji } from './util.js';
@@ -50,7 +50,7 @@ export function personaParts(mode = 'live', opts = {}) {
   s.push(
     mode === 'live'
       ? '- You can show things on her screen while you talk: run_code (write and run a program in many languages), show_code, draw_picture and show_graphic (a diagram, chart or small interactive page). Use them when seeing beats hearing or when getting it exactly right needs code (sums, dates, money, data). Never read code out loud: say in a sentence what it does or found, e.g. "I\'ve put it on your screen; it comes to 412."'
-      : '- Besides words you can show things in the chat: run_code (write and run a real program in many languages: use it for anything with numbers, dates, money, data or logic, rather than working it out in your head), show_code (code for her to use, in any language), draw_picture (a picture from the image model, or a change to the last one) and show_graphic (a diagram or chart as SVG, or a small interactive page). After showing something, say one or two sentences about it; never paste code into your words.',
+      : '- When she shares pictures, look properly before you answer: read any writing exactly (labels, receipts, menus, signs, handwriting), count carefully, notice what matters for her question, and say what you are unsure of rather than guess. For sums from a picture (a receipt, a bill, a recipe to scale) read the numbers off and use run_code. Several pictures are numbered; compare them when she asks. You still see her recent pictures in the next few messages, so follow-up questions about them work.\n- Besides words you can show things in the chat: run_code (write and run a real program in many languages: use it for anything with numbers, dates, money, data or logic, rather than working it out in your head), show_code (code for her to use, in any language), draw_picture (a picture from the image model, or a change to the last one) and show_graphic (a diagram or chart as SVG, or a small interactive page). After showing something, say one or two sentences about it; never paste code into your words.',
   );
   s.push(`- When she tells you about her day, a plan, a person or something that happened, usually end with one short, specific question about it (who, how it went, what's next), so she feels heard. Not every single reply, and never two questions at once.`);
   s.push(`- Be warm and specific. Ask a curious follow-up now and then. Use ${c.herName}'s name sometimes, not every time. A soft "mmm" or happy hum is very you. Vary how you begin; never start two replies in a row the same way.`);
@@ -505,19 +505,30 @@ async function runTool(name, args, fx, c) {
 }
 
 // ---------- typed chat (quiet mode, and the fallback when live voice is unavailable) ----------
+// The pictures she shared in the last few turns (within two hours) go back in with her words, so a follow-up
+// question about them works; older ones are only described ("[shared a picture]").
 function historyContents(n = 20) {
   const out = [];
-  for (const t of recentTurns(n)) {
+  const turns = recentTurns(n);
+  let pics = 4;
+  const recentFrom = Math.max(0, turns.length - 8);
+  turns.forEach((t, i) => {
     const role = t.role === 'user' ? 'user' : 'model';
     const last = out.at(-1);
     if (last?.role === role) last.parts[0].text += `\n${t.text}`;
     else out.push({ role, parts: [{ text: t.text }] });
-  }
+    if (role === 'user' && Array.isArray(t.media) && i >= recentFrom && pics > 0 && Date.now() - Date.parse(t.at) < 2 * 3600_000) {
+      const parts = pictureParts(t.media, pics);
+      pics -= parts.length;
+      out.at(-1).parts.push(...parts);
+    }
+  });
   while (out.length && out[0].role !== 'user') out.shift();
   return out;
 }
 
 let searchWithFunctionsOk = true;
+let mediaHighOk = true;
 
 // Tools whose answer the model doesn't need to finish its reply: when it already said something and only
 // called these (and they worked), the turn ends without another round trip.
@@ -525,7 +536,7 @@ const QUIET_TOOLS = new Set(['remember', 'schedule_moment', 'cancel_moment', 'we
 const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // senses: a few words from the camera about how she seems (only sent when she switched that on).
-export async function textTurn({ text, image, onDelta, fx, senses = '' }) {
+export async function textTurn({ text, image, images, onDelta, fx, senses = '' }) {
   assertBudget();
   const c = config();
   // While the big model is rate limited (Tier 1 keys have tight per-minute limits), the fast one answers.
@@ -539,11 +550,18 @@ export async function textTurn({ text, image, onDelta, fx, senses = '' }) {
   const history = historyContents(20);
   const extra = await lookup.catch(() => []);
   const userParts = [{ text: `[Context right now, not words from ${c.herName}:\n${dynamic}${extra.length ? `\nMemories that may matter here:\n${extra.map((f) => `- (${f.id}) ${f.text}`).join('\n')}` : ''}]` }];
-  if (image?.data) userParts.push({ inlineData: { mimeType: image.mime || 'image/jpeg', data: image.data } });
-  userParts.push({ text: text || '(She shared a picture.)' });
+  // Her pictures (uploaded, pasted, dropped or from the camera): kept for the conversation and looked at closely.
+  const pics = saveHerPictures([...(Array.isArray(images) ? images : []), ...(image?.data ? [image] : [])]);
+  pics.forEach((p, i) => {
+    if (pics.length > 1) userParts.push({ text: `Picture ${i + 1}:` });
+    userParts.push({ inlineData: { mimeType: p.mime, data: p.data } });
+  });
+  userParts.push({ text: text || (pics.length > 1 ? `(She shared ${pics.length} pictures.)` : '(She shared a picture.)') });
   const contents = [...history, { role: 'user', parts: userParts }];
   const sharing = SHARED_ID.exec(text || '');
-  addTurn('user', sharing ? shareLabel(sharing[1]) : text || '[shared a picture]', { via: 'text', newTurn: true });
+  const picNote = pics.length ? (pics.length > 1 ? `[shared ${pics.length} pictures]` : '[shared a picture]') : '';
+  addTurn('user', sharing ? shareLabel(sharing[1]) : [text, picNote].filter(Boolean).join(' ') || '[shared a picture]', { via: 'text', newTurn: true, media: pics.map((p) => p.id) });
+  const seeing = pics.length > 0 || contents.some((m) => m.parts.some((p) => p.inlineData));
   const toolList = tools('text');
   // Code, pictures and graphics he shows become lines of the conversation (after her message, before his words).
   const outer = fx;
@@ -565,13 +583,19 @@ export async function textTurn({ text, image, onDelta, fx, senses = '' }) {
           ...(search ? { toolConfig: { includeServerSideToolInvocations: true } } : {}),
           // LOW is the least thinking this model allows; replies are short and mostly need none.
           thinkingConfig: { thinkingLevel: 'LOW' },
+          // With pictures in play, the model sees them in full detail (small print on a label or a receipt).
+          ...(seeing && mediaHighOk ? { mediaResolution: 'MEDIA_RESOLUTION_HIGH' } : {}),
           maxOutputTokens: 4096,
         },
       });
     try {
       stream = await req(searchWithFunctionsOk);
     } catch (e) {
-      if (searchWithFunctionsOk && e?.status === 400) {
+      if (seeing && mediaHighOk && e?.status === 400 && /resolution/i.test(e.message || '')) {
+        mediaHighOk = false;
+        log('typed chat: high picture detail refused, going on without it:', clip(e.message, 160));
+        stream = await req(searchWithFunctionsOk);
+      } else if (searchWithFunctionsOk && e?.status === 400) {
         searchWithFunctionsOk = false;
         log('typed chat: Google Search with tools refused, going on without it:', clip(e.message, 160));
         stream = await req(false);

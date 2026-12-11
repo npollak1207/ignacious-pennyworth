@@ -9,6 +9,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+
+// The node to start: Homebrew's version folder (Cellar/node/26.x/bin/node) disappears when node is updated, so
+// its stable link (opt/node/bin/node) is used instead whenever it points at the same program.
+const NODE = (() => {
+  const m = /^(.*)\/Cellar\/node(@[\d.]+)?\/[^/]+\/bin\/node$/.exec(process.execPath);
+  const stable = m && `${m[1]}/opt/node${m[2] || ''}/bin/node`;
+  return stable && fs.existsSync(stable) ? stable : process.execPath;
+})();
 import { fileURLToPath } from 'node:url';
 
 if (process.platform !== 'darwin') {
@@ -71,13 +79,13 @@ if (cmd === 'off') {
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${x(process.execPath)}</string>
+    <string>${x(NODE)}</string>
     <string>--env-file-if-exists=.env</string>
     <string>server/index.js</string>
   </array>
   <key>WorkingDirectory</key><string>${x(ROOT)}</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${x(path.dirname(process.execPath))}:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <dict><key>PATH</key><string>${x(path.dirname(NODE))}:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -89,7 +97,15 @@ if (cmd === 'off') {
 `,
   );
   lc('bootout', `${domain}/${LABEL}`);
-  const out = lc('bootstrap', domain, PLIST);
-  if (out.trim()) console.log(out.trim());
-  console.log(`Auto-start is on: the bear starts when you log in and restarts if he crashes.\nLog: ${LOG}`);
+  // Unloading finishes in the background; loading straight after it can fail ("Bootstrap failed: 5"), so it
+  // is tried again for a few seconds.
+  let out = '';
+  for (let i = 0; i < 10; i++) {
+    out = lc('bootstrap', domain, PLIST);
+    if (/state = running|state = waiting/.test(lc('print', `${domain}/${LABEL}`))) break;
+    execFileSync('/bin/sleep', ['0.5']);
+  }
+  const loaded = /state = \w+/.test(lc('print', `${domain}/${LABEL}`));
+  if (!loaded && out.trim()) console.log(out.trim());
+  console.log(loaded ? `Auto-start is on: the bear starts when you log in and restarts if he crashes.\nLog: ${LOG}` : 'Auto-start could not be switched on; try again in a moment.');
 }

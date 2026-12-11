@@ -65,6 +65,7 @@ export function publicItem(item) {
     at,
     ...(kind === 'code' ? { language, code, ran: !!ran, ok, stdout, stderr, stopped, exitCode, phase, version } : {}),
     ...(kind === 'picture' ? { prompt } : {}),
+    ...(kind === 'photo' ? { from: 'her' } : {}),
     ...(kind === 'graphic' ? { svg: !!svg, frame: item.html ? `/mframe/${id}?t=${mediaToken(id)}` : null } : {}),
     files: (item.files || []).map((f) => ({ name: f.name, mime: f.mime, bytes: f.bytes, url: `/api/media/${id}/${encodeURIComponent(f.name)}` })),
   };
@@ -262,6 +263,40 @@ export function mediaDeclarations(mode) {
       },
     },
   ];
+}
+
+// ---------- pictures she shares (uploaded, pasted, dropped or taken with the camera) ----------
+const PIC_KIND = (buf) => (buf[0] === 0xff && buf[1] === 0xd8 ? 'jpeg' : buf.slice(0, 4).toString('hex') === '89504e47' ? 'png' : buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP' ? 'webp' : buf.slice(0, 4).toString() === 'GIF8' ? 'gif' : null);
+export const MAX_PICTURES = 6;
+
+// Keeps her pictures (checked to really be pictures, at most six, 8 MB each) so they show in the conversation
+// and he can look at them again in the next few turns. Returns [{ id, mime, data }] (data: base64).
+export function saveHerPictures(images = []) {
+  const out = [];
+  for (const img of (Array.isArray(images) ? images : []).slice(0, MAX_PICTURES)) {
+    const buf = Buffer.from(String(img?.data || ''), 'base64');
+    const kind = buf.length > 64 && buf.length <= 8 * 1024 * 1024 ? PIC_KIND(buf) : null;
+    if (!kind) continue;
+    const mime = `image/${kind}`;
+    const item = save({ kind: 'photo', from: 'her', title: 'A picture she shared' }, [{ name: `photo.${kind.replace('jpeg', 'jpg')}`, mime, buf }]);
+    out.push({ id: item.id, mime, data: buf.toString('base64') });
+  }
+  return out;
+}
+
+// Her recent pictures again, as model parts, for follow-up questions ("and the one on the left?").
+export function pictureParts(ids = [], max = 4) {
+  const parts = [];
+  for (const id of ids) {
+    if (parts.length >= max) break;
+    const it = getMedia(id);
+    const f = it?.kind === 'photo' && it.files?.[0];
+    if (!f) continue;
+    try {
+      parts.push({ inlineData: { mimeType: f.mime, data: fs.readFileSync(path.join(dirOf(id), f.name)).toString('base64') } });
+    } catch {}
+  }
+  return parts;
 }
 
 export const MEDIA_TOOLS = new Set(['run_code', 'show_code', 'draw_picture', 'show_graphic']);

@@ -131,3 +131,27 @@ test('shown code, graphics and pictures are kept and described for later turns',
   assert.equal(media.historyText(pic.item), '[A picture he drew: a bear by a fire]');
   assert.equal(media.getMedia('../../etc'), null);
 });
+
+test('pictures she shares are checked, kept, and come back for follow-up questions', async () => {
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(200, 1)]).toString('base64');
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200, 2)]).toString('base64');
+  const notPic = Buffer.from('<script>alert(1)</script>'.repeat(10)).toString('base64');
+  const kept = media.saveHerPictures([{ data: png }, { data: notPic }, { data: jpg }, { data: '' }]);
+  assert.deepEqual(kept.map((k) => k.mime), ['image/png', 'image/jpeg']);
+  const item = media.getMedia(kept[0].id);
+  assert.equal(item.kind, 'photo');
+  assert.equal(media.publicItem(item).from, 'her');
+  assert.equal(media.saveHerPictures(Array.from({ length: 9 }, () => ({ data: png }))).length, media.MAX_PICTURES);
+  const parts = media.pictureParts(kept.map((k) => k.id));
+  assert.equal(parts.length, 2);
+  assert.equal(parts[0].inlineData.mimeType, 'image/png');
+  assert.equal(parts[0].inlineData.data, png);
+  assert.deepEqual(media.pictureParts(['mnothere1234', '../x']), []);
+
+  const { addTurn, history } = await load('server/memory.js');
+  addTurn('user', 'what is this? [shared 2 pictures]', { via: 'text', newTurn: true, media: kept.map((k) => k.id) });
+  addTurn('user', 'and that one', { via: 'text' });
+  const turns = history().slice(-2);
+  assert.deepEqual(turns[0].media, kept.map((k) => k.id));
+  assert.equal(turns[1].text, 'and that one');
+});

@@ -429,11 +429,11 @@ export function addTurn(role, text, extra = {}) {
   const h = history();
   const last = h[h.length - 1];
   // Live transcripts arrive in fragments; merge into the last line when the same speaker keeps going.
-  if (last && last.role === role && !last.media && Date.now() - Date.parse(last.at) < 20000 && !extra.newTurn) {
+  if (last && last.role === role && !last.media && !extra.media && Date.now() - Date.parse(last.at) < 20000 && !extra.newTurn) {
     last.text = (last.text + (/^[,.!?']/.test(text) ? '' : ' ') + text).replace(/\s+/g, ' ').slice(-4000);
     last.at = new Date().toISOString();
   } else {
-    h.push({ role, text: text.slice(0, 4000), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}) });
+    h.push({ role, text: text.slice(0, 4000), at: new Date().toISOString(), ...(extra.via ? { via: extra.via } : {}), ...(extra.media?.length ? { media: extra.media } : {}) });
   }
   while (h.length > 1500) h.shift();
   writeJSON(HISTORY, h);

@@ -42,7 +42,12 @@ export function initTalk(app) {
     const same = prev && prev.role === t.role && Date.parse(t.at) - Date.parse(prev.at) < 15 * 60000;
     const how = t.via === 'voice' ? 'said aloud' : t.via === 'text' ? 'typed' : 'just now';
     // Something he showed (code, a picture, a graphic) fills in once it has loaded.
-    if (t.media) return out + `<div class="talk-media${t.hit ? ' hit' : ''}" data-media-id="${esc(t.media)}"></div>`;
+    if (t.media && t.role !== 'user') return out + `<div class="talk-media${t.hit ? ' hit' : ''}" data-media-id="${esc(t.media)}"></div>`;
+    // Pictures she shared sit above her words (her words without the "[shared a picture]" note).
+    if (Array.isArray(t.media) && t.media.length) {
+      const words = String(t.text || '').replace(/\s*\[shared (a picture|\d+ pictures)\]\s*$/, '').trim();
+      return out + `<div class="talk-her-pics">${t.media.map((id) => `<span class="talk-her-pic" data-pic-id="${esc(id)}"></span>`).join('')}</div>` + (words ? `<p class="talk-line her same" title="${esc(clock(t.at))}, ${how}">${mark(words)}</p>` : '');
+    }
     return out + `<p class="talk-line ${who}${same ? ' same' : ''}${t.hit ? ' hit' : ''}" title="${esc(clock(t.at))}, ${how}">${mark(t.text)}</p>`;
   };
   const html = (arr) => arr.map((t, i) => piece(t, arr[i - 1])).join('');
@@ -56,6 +61,7 @@ export function initTalk(app) {
 
   const fillMedia = () => {
     for (const slot of list.querySelectorAll('.talk-media[data-media-id]:empty')) slot.append(mediaSlot(slot.dataset.mediaId));
+    for (const slot of list.querySelectorAll('.talk-her-pic[data-pic-id]:empty')) slot.append(mediaSlot(slot.dataset.picId));
   };
   const render = () => {
     live = null;

@@ -12,7 +12,7 @@ import { publicFacts, diary, history, historyPage, forget, setPinned } from './m
 import * as skills from './skills.js';
 import { buildFrameHtml, FRAME_CSP } from './frame.js';
 import { getMedia, mediaFile, publicItem, mediaFrameHtml, checkMediaToken } from './media.js';
-import { languages as codeLanguages } from './coderun.js';
+import { languages as codeLanguages, detectLanguages } from './coderun.js';
 import { startBuild, buildSnapshot, onBuildEvent, activeBuilds, recentBuilds, setBaseUrl } from './builder.js';
 import { attachLive, liveSessions, noteToSessions } from './live.js';
 import * as moments from './moments.js';
@@ -322,6 +322,7 @@ async function api(req, res, url, p, m) {
       await textTurn({
         text: clip(body.text, 4000),
         image: body.image,
+        images: Array.isArray(body.images) ? body.images.slice(0, 6) : undefined,
         senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
         onDelta: (t) => s.send('delta', { text: t }),
         fx: (e) => s.send('fx', e),
@@ -637,6 +638,8 @@ attachLive(servers, { isAuthed });
 server.listen(PORT, HOST, () => {
   const c = config();
   log(`${c.bearName} is awake at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  // Which programming languages he can run (checked in the background; a few seconds).
+  detectLanguages().then((l) => log(`code runner: ${l.length} languages (${l.map((x) => x.id).join(', ')})`)).catch(() => {});
   if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
   if (!chromePath()) log('Chrome not found: skills cannot be tested until CHROME_PATH is set.');
   applyKeepAwake();

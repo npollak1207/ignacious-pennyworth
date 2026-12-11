@@ -16,7 +16,7 @@ import { setupLock } from './passkeys-ui.js';
 import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
 import { initTalk } from './talk-ui.js';
-import { renderMedia, remember as rememberMedia } from './media-ui.js';
+import { renderMedia, remember as rememberMedia, openViewer } from './media-ui.js';
 
 const app = {
   state: null,
@@ -32,7 +32,7 @@ const app = {
   herTurnOpen: false,
   sleepy: false,
   building: 0,
-  photo: null,
+  photos: [],
   cam: null,
 };
 window.__brumm = app;
@@ -78,12 +78,15 @@ chatCard()?.addEventListener(
   },
   { passive: true },
 );
-const cardEmpty = () => !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim() && !$('#chatMedia').childElementCount;
+const cardEmpty = () => !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim() && !$('#chatMedia').childElementCount && !$('#herPics').childElementCount;
 app.caption = (who, text, { append = false } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
   el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
   // Her new words start a new exchange: what he showed for the last one leaves the card (it stays in the history).
-  if (who === 'her' && !append) $('#chatMedia').replaceChildren();
+  if (who === 'her' && !append) {
+    $('#chatMedia').replaceChildren();
+    $('#herPics').replaceChildren();
+  }
   $('#bubble').classList.toggle('empty', cardEmpty());
   app.talk?.live(who, el.textContent, { append });
   if (who === 'her' && !append) cardPinned = true;
@@ -358,19 +361,23 @@ function goSleepy() {
 // ---------- typed chat ----------
 app.send = async (text) => {
   text = (text || '').trim();
-  const photo = app.photo;
-  if (!text && !photo) return;
-  setPhoto(null);
+  const photos = app.photos.slice();
+  if (!text && !photos.length) return;
+  clearPhotos();
+  const images = photos.map((p) => ({ data: p.data, mime: p.mime }));
+  const label = text || (photos.length > 1 ? `${photos.length} pictures` : 'A picture');
   if (app.session.ready && app.ws?.readyState === 1) {
-    app.caption('her', text || 'A photo');
+    app.caption('her', label);
+    showHerPics(photos);
     app.herTurnOpen = true;
-    if (photo) app.ws.send(JSON.stringify({ type: 'photo', data: photo.data, mime: 'image/jpeg', text }));
+    if (images.length) app.ws.send(JSON.stringify({ type: 'photo', images, text }));
     else app.ws.send(JSON.stringify({ type: 'text', text }));
     app.awaiting = true;
     return;
   }
   if (app.sleepy) return toast(`${app.nick} is asleep until tomorrow`);
-  app.caption('her', text || 'A photo');
+  app.caption('her', label);
+  showHerPics(photos);
   app.caption('bear', '');
   app.awaiting = true;
   app.setStatus('Thinking…');
@@ -385,7 +392,7 @@ app.send = async (text) => {
     }
   };
   try {
-    await streamPost('/api/chat', { text, image: photo, senses: app.senses?.summary?.() || '' }, (ev, d) => {
+    await streamPost('/api/chat', { text, images, senses: app.senses?.summary?.() || '' }, (ev, d) => {
       if (ev === 'delta') {
         pending += d.text;
         // pull out [[cue]] tags; hold back a half-written one
@@ -429,11 +436,87 @@ app.send = async (text) => {
   }
 };
 
-function setPhoto(p) {
-  app.photo = p;
-  const chip = $('#photoChip');
-  chip.classList.toggle('hidden', !p);
-  if (p) chip.style.backgroundImage = `url(data:image/jpeg;base64,${p.data})`;
+// ---------- pictures she sends: from the camera, her photos or files, dropped on the window, or pasted ----------
+const MAX_PICS = 6;
+function renderChips() {
+  const box = $('#photoChips');
+  box.replaceChildren(
+    ...app.photos.map((p, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'photo-chip';
+      b.style.backgroundImage = `url(data:${p.mime};base64,${p.data})`;
+      b.setAttribute('aria-label', `Remove picture ${i + 1}`);
+      b.innerHTML = '<span aria-hidden="true">×</span>';
+      b.onclick = () => {
+        app.photos.splice(i, 1);
+        renderChips();
+      };
+      return b;
+    }),
+  );
+  box.classList.toggle('hidden', !app.photos.length);
+  $('#typeBar').classList.toggle('has-pics', app.photos.length > 0);
+}
+function addPhoto(p) {
+  if (app.photos.length >= MAX_PICS) return toast(`Up to ${MAX_PICS} pictures at a time`);
+  app.photos.push(p);
+  renderChips();
+}
+function clearPhotos() {
+  app.photos = [];
+  renderChips();
+}
+// Big photos are scaled to at most 2048 px (enough to read small print) and sent as JPEG; the turn the camera
+// took them at is kept.
+async function readPicture(file) {
+  if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name || '')) return null;
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    toast(/heic|heif/i.test(file.type + file.name) ? 'That is an iPhone HEIC picture this browser cannot open; save it as a JPEG first' : 'That picture could not be opened');
+    return null;
+  }
+  const s = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s);
+  c.height = Math.round(bmp.height * s);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return { data: c.toDataURL('image/jpeg', 0.86).split(',')[1], mime: 'image/jpeg' };
+}
+async function takeFiles(files) {
+  const list = [...(files || [])].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name || ''));
+  if (!list.length) return false;
+  $('#typeBar').classList.remove('hidden');
+  for (const f of list.slice(0, MAX_PICS - app.photos.length)) {
+    const p = await readPicture(f);
+    if (p) addPhoto(p);
+  }
+  if (list.length > MAX_PICS) toast(`Up to ${MAX_PICS} pictures at a time`);
+  $('#typeInput').focus();
+  return true;
+}
+// Her pictures as small thumbnails above her words on the card (tap one to see it full size).
+function showHerPics(photos) {
+  const box = $('#herPics');
+  box.replaceChildren(
+    ...photos.map((p) => {
+      const img = document.createElement('img');
+      img.alt = 'A picture you sent';
+      img.src = `data:${p.mime};base64,${p.data}`;
+      img.onclick = (e) => {
+        e.stopPropagation();
+        openViewer(img.src, img.alt);
+      };
+      return img;
+    }),
+  );
+  $('#bubble').classList.toggle('empty', cardEmpty());
 }
 
 // ---------- camera ----------
@@ -667,7 +750,37 @@ async function boot() {
       $('#typeBar').requestSubmit();
     }
   });
-  $('#photoChip').onclick = () => setPhoto(null);
+  $('#btnAttach').onclick = () => $('#photoInput').click();
+  $('#photoInput').onchange = async (e) => {
+    await takeFiles(e.target.files);
+    e.target.value = '';
+  };
+  // Pasting a picture (a screenshot, an image copied from a page) adds it.
+  document.addEventListener('paste', async (e) => {
+    const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean);
+    if (files.length && (await takeFiles(files))) e.preventDefault();
+  });
+  // Dropping pictures anywhere on the window adds them.
+  let dragDepth = 0;
+  const dragging = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  window.addEventListener('dragenter', (e) => {
+    if (!dragging(e)) return;
+    dragDepth++;
+    document.body.classList.add('dropping');
+  });
+  window.addEventListener('dragleave', () => {
+    if (--dragDepth <= 0) document.body.classList.remove('dropping');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (dragging(e)) e.preventDefault();
+  });
+  window.addEventListener('drop', async (e) => {
+    if (!dragging(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove('dropping');
+    if (!(await takeFiles(e.dataTransfer.files))) toast('Only pictures can be shared here');
+  });
   $('#btnCam').onclick = () => (app.cam ? stopCamera() : startCamera());
   $('#camVideo').ondblclick = () => {
     app.camFacing = app.camFacing === 'environment' ? 'user' : 'environment';
@@ -678,11 +791,11 @@ async function boot() {
     const data = grabFrame(1024, 0.8);
     if (!data) return;
     if (app.session.ready && app.ws?.readyState === 1) {
-      app.ws.send(JSON.stringify({ type: 'photo', data, mime: 'image/jpeg' }));
+      app.ws.send(JSON.stringify({ type: 'photo', images: [{ data, mime: 'image/jpeg' }], camera: true }));
       app.awaiting = true;
       toast(`Shown to ${app.nick}`);
     } else {
-      setPhoto({ data });
+      addPhoto({ data, mime: 'image/jpeg' });
       $('#typeBar').classList.remove('hidden');
       $('#typeInput').focus();
       stopCamera();

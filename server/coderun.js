@@ -11,7 +11,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { log, clip } from './util.js';
 
 const SANDBOX = '/usr/bin/sandbox-exec';
@@ -41,14 +42,14 @@ const LANGS = {
   cpp: { names: ['cpp', 'c++', 'cxx'], file: 'main.cpp', bin: '$CLANGXX', build: ['$CLANGXX', '-isysroot', '$SDK', '-O2', '-std=c++20', '-Wall', '-o', 'main', 'main.cpp'], run: ['./main'], version: ['$CLANGXX', '--version'], env: { CLANG_MODULE_CACHE_PATH: '$C/mc', SDKROOT: '$SDK' } },
   objc: { names: ['objc', 'objective-c', 'objectivec'], file: 'main.m', bin: '$CLANG', build: ['$CLANG', '-isysroot', '$SDK', '-O2', '-fobjc-arc', '-framework', 'Foundation', '-o', 'main', 'main.m'], run: ['./main'], version: ['$CLANG', '--version'], env: { CLANG_MODULE_CACHE_PATH: '$C/mc', SDKROOT: '$SDK' } },
   swift: { names: ['swift'], file: 'main.swift', bin: '$SWIFTC', build: ['$SWIFTC', '-sdk', '$SDK', '-O', '-module-cache-path', '$C/mc', '-o', 'main', 'main.swift'], run: ['./main'], version: ['$SWIFTC', '--version'], env: { CLANG_MODULE_CACHE_PATH: '$C/mc', SDKROOT: '$SDK' } },
-  java: { names: ['java'], file: 'Main.java', bin: '$JAVA_HOME/bin/java', run: ['$JAVA_HOME/bin/java', '-XX:-UsePerfData', '-Xshare:auto', '-Xmx512m', '-Xss8m', 'Main.java'], version: ['$JAVA_HOME/bin/javac', '--version'], env: { JAVA_HOME: '$JAVA_HOME' } },
-  go: { names: ['go', 'golang'], file: 'main.go', bin: 'go', build: ['go', 'build', '-o', 'main', 'main.go'], run: ['./main'], version: ['go', 'version'], env: { GOCACHE: '$J/.gocache', GOPATH: '$J/.gopath', GOFLAGS: '-mod=mod', GOTOOLCHAIN: 'local', GO111MODULE: 'off' } },
-  rust: { names: ['rust', 'rs'], file: 'main.rs', bin: 'rustc', build: ['rustc', '-O', '-o', 'main', 'main.rs'], run: ['./main'], version: ['rustc', '--version'] },
-  kotlin: { names: ['kotlin', 'kt'], file: 'main.kts', bin: 'kotlinc', run: ['kotlinc', '-script', 'main.kts'], version: ['kotlinc', '-version'] },
+  java: { names: ['java'], file: 'Main.java', bin: '$JAVA_HOME/bin/java', run: ['$JAVA_HOME/bin/java', '-XX:-UsePerfData', '-Xshare:auto', '-Xmx512m', '-Xss8m', 'Main.java'], version: ['$JAVA_HOME/bin/javac', '--version'], env: { JAVA_HOME: '$JAVA_HOME' }, slow: 10 },
+  go: { names: ['go', 'golang'], file: 'main.go', bin: 'go', build: ['go', 'build', '-o', 'main', 'main.go'], run: ['./main'], version: ['go', 'version'], env: { GOCACHE: '$C/gocache', GOPATH: '$C/gopath', GOTOOLCHAIN: 'local', GOPROXY: 'off', GOTELEMETRY: 'off', CGO_ENABLED: '0' } },
+  rust: { names: ['rust', 'rs'], file: 'main.rs', bin: 'rustc', build: ['rustc', '-O', '-C', 'linker=$CLANG', '-o', 'main', 'main.rs'], run: ['./main'], version: ['rustc', '--version'], env: { SDKROOT: '$SDK' } },
+  kotlin: { names: ['kotlin', 'kt', 'kts'], file: 'main.kts', bin: 'kotlinc', run: ['kotlinc', '-script', 'main.kts'], version: ['kotlinc', '-version'], env: { JAVA_OPTS: '-Xmx640m -XX:-UsePerfData' }, slow: 25 },
   lua: { names: ['lua'], file: 'main.lua', bin: 'lua', run: ['lua', 'main.lua'], version: ['lua', '-v'] },
   r: { names: ['r', 'rscript'], file: 'main.R', bin: 'Rscript', run: ['Rscript', '--vanilla', 'main.R'], version: ['Rscript', '--version'] },
-  julia: { names: ['julia', 'jl'], file: 'main.jl', bin: 'julia', run: ['julia', '--startup-file=no', 'main.jl'], version: ['julia', '--version'], env: { JULIA_DEPOT_PATH: '$J/.julia' } },
-  haskell: { names: ['haskell', 'hs'], file: 'main.hs', bin: 'runghc', run: ['runghc', 'main.hs'], version: ['ghc', '--version'] },
+  julia: { names: ['julia', 'jl'], file: 'main.jl', bin: 'julia', run: ['julia', '--startup-file=no', '--history-file=no', 'main.jl'], version: ['julia', '--version'], env: { JULIA_DEPOT_PATH: '$C/julia:', JULIA_PKG_OFFLINE: 'true' }, slow: 10 },
+  haskell: { names: ['haskell', 'hs', 'ghc'], file: 'main.hs', bin: 'runghc', run: ['runghc', 'main.hs'], version: ['ghc', '--version'], slow: 10 },
   sql: { names: ['sql', 'sqlite'], file: 'main.sql', bin: 'sqlite3', run: ['sqlite3', '-batch', '-bail', '-header', '-column', ':memory:', '.read main.sql'], version: ['sqlite3', '--version'] },
   tcl: { names: ['tcl'], file: 'main.tcl', bin: 'tclsh', run: ['tclsh', 'main.tcl'], version: ['tclsh'] },
   awk: { names: ['awk'], file: 'main.awk', bin: 'awk', run: ['awk', '-f', 'main.awk'], version: ['awk', '--version'] },
@@ -83,27 +84,38 @@ const which = (bin) => {
 };
 
 let detected = null;
-// The languages this computer can run now, with versions (checked once; quick).
+let detecting = null;
+const execFileP = promisify(execFile);
+const usable = () => (process.platform === 'darwin' && fs.existsSync(SANDBOX) ? Object.entries(LANGS).filter(([id, L]) => which(L.bin)) : []);
+const row = (id, L, version = '') => ({ id, names: L.names, file: L.file, version: clip(String(version).replace(/^info:\s*/, '').replace(/\s+/g, ' '), 80), compiled: !!L.build });
+
+// The languages this computer can run now. The version check runs in the background (a JVM or R takes a few
+// seconds to answer, and the server must never wait on it); until it is done, the installed ones are listed.
 export function languages() {
   if (detected) return detected;
-  const out = [];
-  if (process.platform !== 'darwin' || !fs.existsSync(SANDBOX)) return (detected = out);
-  for (const [id, L] of Object.entries(LANGS)) {
-    const bin = which(L.bin);
-    if (!bin) continue;
-    // macOS ships stubs for java and swift that only offer to install them; a version check tells them apart.
-    let version = '';
-    try {
-      version = execFileSync(which(L.version[0]) || fill(L.version[0]), L.version.slice(1), { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'pipe'], input: L.version[0] === 'tclsh' ? 'puts [info patchlevel]\n' : undefined })
-        .trim()
-        .split('\n')[0];
-    } catch (e) {
-      if (L.version[0] === 'tclsh') version = 'Tcl';
-      else continue;
-    }
-    out.push({ id, names: L.names, file: L.file, version: clip(version.replace(/\s+/g, ' '), 80), compiled: !!L.build });
-  }
-  return (detected = out);
+  detectLanguages();
+  return usable().map(([id, L]) => row(id, L));
+}
+
+export function detectLanguages() {
+  if (detecting) return detecting;
+  detecting = (async () => {
+    const rows = await Promise.all(
+      usable().map(async ([id, L]) => {
+        if (id === 'tcl') return row(id, L, 'Tcl');
+        // macOS ships stubs for java and swift that only offer to install them; a version check tells them apart.
+        try {
+          const { stdout, stderr } = await execFileP(which(L.version[0]) || fill(L.version[0]), L.version.slice(1), { timeout: 30000, encoding: 'utf8' });
+          return row(id, L, (String(stdout).trim() || String(stderr).trim()).split('\n')[0]);
+        } catch {
+          return null;
+        }
+      }),
+    );
+    detected = rows.filter(Boolean);
+    return detected;
+  })();
+  return detecting;
 }
 
 export function resolveLanguage(name) {
@@ -233,7 +245,7 @@ export async function runCode({ language, code, stdin = '', files = {}, timeoutS
         phase = 'run';
         r = await step(job, sub(L.run), { stdin: String(stdin || ''), timeoutSec: limit, cpuSec: limit, env });
       }
-    } else r = await step(job, sub(L.run), { stdin: String(stdin || ''), timeoutSec: limit + (id === 'java' || id === 'kotlin' ? 10 : 0), cpuSec: limit + 10, env });
+    } else r = await step(job, sub(L.run), { stdin: String(stdin || ''), timeoutSec: limit + (L.slow || 0), cpuSec: limit + 10 + (L.slow || 0) * 2, env });
     // What the program made: new files at the top level of its folder.
     const made = [];
     for (const name of fs.readdirSync(job)) {

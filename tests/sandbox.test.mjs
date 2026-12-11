@@ -53,7 +53,8 @@ test('errors come back as { ok: false } with a message', async () => {
   assert.deepEqual(await runTool('tools.x = () => 1;', '"]; throw 1; //', {}, ctx()), { ok: false, error: 'Error: No tool named "]; throw 1; //' });
   assert.match((await runTool('this is not javascript(', 'x', {}, ctx())).error, /SyntaxError/);
   assert.deepEqual(await runTool("tools.x = () => 'x'.repeat(250000);", 'x', {}, ctx()), { ok: false, error: 'Result too large' });
-  const oom = await runTool('tools.x = () => { const a = []; while (true) a.push(new Array(10000).fill(1)); };', 'x', {}, ctx(), { memoryMb: 8 });
+  // QuickJS collects garbage hard at the limit (over a second on a busy Mac), so this case gets time to reach it.
+  const oom = await runTool('tools.x = () => { const a = []; while (true) a.push(new Array(10000).fill(1)); };', 'x', {}, ctx(), { memoryMb: 8, timeoutMs: 8000 });
   assert.equal(oom.ok, false);
   assert.match(oom.error, /out of memory/);
 });
