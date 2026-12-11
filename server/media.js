@@ -17,7 +17,7 @@ import { history } from './memory.js';
 const DIR = () => dataPath('media');
 const dirOf = (id) => path.join(DIR(), id);
 const okId = (id) => /^m[a-z0-9]{6,20}$/.test(String(id || ''));
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', html: 'text/html', csv: 'text/csv', txt: 'text/plain', json: 'application/json', md: 'text/markdown' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', html: 'text/html', csv: 'text/csv', txt: 'text/plain', json: 'application/json', md: 'text/markdown', ics: 'text/calendar', pdf: 'application/pdf' };
 
 const newId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -76,6 +76,9 @@ export function publicItem(item) {
     ...(kind === 'graphic' ? { svg: !!svg, frame: item.html ? `/mframe/${id}?t=${mediaToken(id)}` : null } : {}),
     ...(kind === 'link' ? { url: item.url, site: item.site, description: item.description, note: item.note } : {}),
     ...(kind === 'links' ? { sources: item.sources, queries: item.queries } : {}),
+    // cards from his everyday helpers (handy.js, research.js): a message to send, an event, places, a report
+    ...(CARD_KINDS.has(kind) ? { card: item.card } : {}),
+    ...(kind === 'doc' ? { from: 'her', name: item.name, docKind: item.docKind } : {}),
     files: (item.files || []).map((f) => ({ name: f.name, mime: f.mime, bytes: f.bytes, url: `/api/media/${id}/${encodeURIComponent(f.name)}` })),
   };
 }
@@ -94,8 +97,10 @@ export function historyText(item) {
     if (!item.sources?.length) return `[He searched Google for: ${(item.queries || []).join('; ')}]`;
     return `[Sources of his answer${item.queries?.length ? ` (searched: ${item.queries.join('; ')})` : ''}: ${item.sources.map((s) => `${s.title} <${s.url}>`).join(', ')}]`;
   }
+  if (CARD_KINDS.has(item.kind) || item.kind === 'doc') return item.line || '[Something he showed]';
   return '[Something he showed]';
 }
+export const CARD_KINDS = new Set(['message', 'event', 'places', 'report', 'document']);
 
 // The page an HTML graphic runs in (served with the skill frames' locked-down policy).
 export function mediaFrameHtml(id) {

@@ -1,0 +1,231 @@
+// Cards for his everyday helpers (server/handy.js, docs.js, research.js): a message for her to send, an event
+// for her calendar, places with directions, a research report, a document he made, and a document she shared.
+// Every action is hers to take: the buttons open her own apps with things filled in.
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const web = (u) => {
+  try {
+    const x = new URL(u);
+    return ['http:', 'https:'].includes(x.protocol) ? x.href : '';
+  } catch {
+    return '';
+  }
+};
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const was = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(() => (btn.textContent = was), 1400);
+  } catch {}
+}
+const phone = () => matchMedia('(pointer: coarse)').matches;
+
+// ---------- a little Markdown (reports; the same small part the server's documents use) ----------
+function inline(s, cite) {
+  let h = esc(s);
+  h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => `<a href="${esc(web(u.replace(/&amp;/g, '&')))}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+  h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<em>$2</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  if (cite) h = h.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g, (m, ns) => `<sup class="cite">${ns.split(/\s*,\s*/).map((n) => (cite(+n) ? `<a href="${esc(cite(+n))}" target="_blank" rel="noopener noreferrer">${n}</a>` : n)).join(',')}</sup>`);
+  return h;
+}
+export function mdHtml(md, cite) {
+  const out = [];
+  let list = null;
+  let table = null;
+  const close = () => {
+    if (list) out.push(`</${list}>`);
+    if (table) out.push(`<table>${table.map((r, i) => `<tr>${r.map((c) => `<${i ? 'td' : 'th'}>${inline(c, cite)}</${i ? 'td' : 'th'}>`).join('')}</tr>`).join('')}</table>`);
+    list = table = null;
+  };
+  for (const l of String(md || '').split('\n')) {
+    let m;
+    if (/^\s*\|.*\|\s*$/.test(l)) {
+      const cells = l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+      if (list) close();
+      (table ||= []).push(cells);
+      continue;
+    }
+    if ((m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(l))) {
+      const kind = /\d/.test(m[1]) ? 'ol' : 'ul';
+      if (list !== kind) {
+        close();
+        out.push(`<${kind}>`);
+        list = kind;
+      }
+      out.push(`<li>${inline(m[2], cite)}</li>`);
+      continue;
+    }
+    close();
+    if (!l.trim()) continue;
+    if ((m = /^(#{1,4})\s+(.*)$/.exec(l))) out.push(`<h${Math.min(5, m[1].length + 2)}>${inline(m[2], cite)}</h${Math.min(5, m[1].length + 2)}>`);
+    else if ((m = /^>\s?(.*)$/.exec(l))) out.push(`<blockquote>${inline(m[1], cite)}</blockquote>`);
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) out.push('<hr>');
+    else out.push(`<p>${inline(l, cite)}</p>`);
+  }
+  close();
+  return out.join('');
+}
+
+// ---------- the cards ----------
+function messageCard(el, item) {
+  const c = item.card || {};
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">${c.to ? `Message to ${esc(c.to)}` : 'Message to send'}</span><button class="cd-mini" data-edit type="button">Edit</button></div>
+    ${c.subject ? `<div class="cd-sub">${esc(c.subject)}</div>` : ''}
+    <div class="cd-msg" spellcheck="true">${esc(c.text)}</div>
+    <div class="cd-actions"></div>
+    <div class="cd-hint">Opens your app with it filled in; you choose who and tap send.</div>`;
+  const box = el.querySelector('.cd-msg');
+  const text = () => box.innerText.trim();
+  el.querySelector('[data-edit]').onclick = (e) => {
+    const on = box.contentEditable !== 'true';
+    box.contentEditable = on ? 'true' : 'false';
+    e.currentTarget.textContent = on ? 'Done' : 'Edit';
+    if (on) box.focus();
+  };
+  const open = (url) => () => (location.href = url());
+  const acts = [
+    ['text', 'Messages', open(() => `sms:?&body=${encodeURIComponent(text())}`)],
+    ['whatsapp', 'WhatsApp', () => window.open(`https://wa.me/?text=${encodeURIComponent(text())}`, '_blank', 'noopener')],
+    ['email', 'Email', open(() => `mailto:?subject=${encodeURIComponent(c.subject || '')}&body=${encodeURIComponent(text())}`)],
+  ];
+  // The way he was asked to send it goes first.
+  acts.sort((a, b) => (b[0] === c.via) - (a[0] === c.via));
+  const row = el.querySelector('.cd-actions');
+  for (const [k, label, fn] of acts) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `cd-btn${k === c.via || (c.via === 'any' && k === 'text') ? ' primary' : ''}`;
+    b.textContent = label;
+    b.onclick = fn;
+    row.append(b);
+  }
+  if (navigator.share) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cd-btn';
+    b.textContent = 'Share';
+    b.onclick = () => navigator.share({ text: text() }).catch(() => {});
+    row.append(b);
+  }
+  const cp = document.createElement('button');
+  cp.type = 'button';
+  cp.className = 'cd-btn';
+  cp.textContent = 'Copy';
+  cp.onclick = () => copy(text(), cp);
+  row.append(cp);
+}
+
+function eventCard(el, item) {
+  const c = item.card || {};
+  const ics = item.files?.find((f) => f.name.endsWith('.ics'));
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">For your calendar</span></div>
+    <div class="ce-title">${esc(c.title)}</div>
+    <div class="ce-when">${esc(c.when)}</div>
+    ${c.place ? `<div class="ce-place">${esc(c.place)}</div>` : ''}
+    ${c.notes ? `<div class="ce-notes">${esc(c.notes)}</div>` : ''}
+    <div class="cd-actions">
+      ${web(c.google) ? `<a class="cd-btn primary" href="${esc(web(c.google))}" target="_blank" rel="noopener noreferrer">Add to Google Calendar</a>` : ''}
+      ${ics ? `<a class="cd-btn" href="${esc(ics.url)}" download="${esc(c.title || 'event')}.ics">Other calendar</a>` : ''}
+    </div>`;
+}
+
+function placesCard(el, item) {
+  const c = item.card || {};
+  const stars = (r) => (r ? `<span class="cp-rating">${r.toFixed(1)}<span class="cp-star" aria-hidden="true">★</span></span>` : '');
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">${esc(c.query)}</span></div>
+    <ol class="cp-list">${(c.places || [])
+      .map(
+        (p) => `<li class="cp-place">
+          <div class="cp-name">${esc(p.name)}</div>
+          <div class="cp-meta">${[p.type && esc(p.type), p.rating && `${stars(p.rating)}${p.ratings ? ` <span class="cp-n">(${p.ratings.toLocaleString()})</span>` : ''}`, p.price && esc(p.price)].filter(Boolean).join(' · ')}</div>
+          ${p.open != null || p.today ? `<div class="cp-hours"><span class="${p.open ? 'cp-open' : 'cp-closed'}">${p.open === true ? 'Open now' : p.open === false ? 'Closed now' : ''}</span>${p.today ? ` ${esc(p.today)}` : ''}</div>` : ''}
+          <div class="cp-addr">${esc(p.address)}</div>
+          <div class="cd-actions">
+            <a class="cd-btn primary" href="${esc(web(p.directions))}" target="_blank" rel="noopener noreferrer">Directions</a>
+            ${p.phone ? `<a class="cd-btn" href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">Call</a>` : ''}
+            ${web(p.website) ? `<a class="cd-btn" href="${esc(web(p.website))}" target="_blank" rel="noopener noreferrer">Website</a>` : ''}
+            ${web(p.maps) ? `<a class="cd-btn" href="${esc(web(p.maps))}" target="_blank" rel="noopener noreferrer">Map</a>` : ''}
+          </div>
+        </li>`,
+      )
+      .join('')}</ol>`;
+}
+
+function reportCard(el, item, { compact }) {
+  const c = item.card || {};
+  const src = (c.sources || []).filter((s) => web(s.url));
+  const cite = (n) => web(c.sources?.[n - 1]?.url);
+  const body = String(c.markdown || '').replace(/^#\s+.+\n?/, '');
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">Research report</span></div>
+    <div class="cr-title">${esc(c.title)}</div>
+    ${c.summary ? `<p class="cr-sum">${esc(c.summary)}</p>` : ''}
+    <div class="cr-body${compact ? ' folded' : ''}">${mdHtml(body, cite)}
+      ${src.length ? `<h5>Sources</h5><ol class="cr-src">${src.map((s) => `<li><a href="${esc(web(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ol>` : ''}
+    </div>
+    <div class="cd-actions">
+      ${compact ? '<button class="cd-btn primary" data-more type="button">Read the report</button>' : ''}
+      <button class="cd-btn" data-copy type="button">Copy</button>
+      ${item.files?.[0] ? `<a class="cd-btn" href="${esc(item.files[0].url)}" download="${esc((c.title || 'report').replace(/[\\/:*?"<>|]/g, ''))}.md">Download</a>` : ''}
+    </div>`;
+  const more = el.querySelector('[data-more]');
+  if (more)
+    more.onclick = () => {
+      const b = el.querySelector('.cr-body');
+      const folded = b.classList.toggle('folded');
+      more.textContent = folded ? 'Read the report' : 'Show less';
+    };
+  el.querySelector('[data-copy]').onclick = (e) => copy(`${c.markdown}\n\nSources:\n${src.map((s, i) => `${i + 1}. ${s.title} ${s.url}`).join('\n')}`, e.currentTarget);
+}
+
+const FORMAT = { pdf: 'PDF', docx: 'Word', text: 'Text' };
+function documentCard(el, item) {
+  const c = item.card || {};
+  const f = item.files?.[0];
+  el.innerHTML = `
+    <div class="cdoc">
+      <div class="cdoc-icon cdoc-${esc(c.format)}" aria-hidden="true"><span>${esc(FORMAT[c.format] || 'Doc')}</span></div>
+      <div class="cdoc-info"><div class="cdoc-title">${esc(c.title)}</div><div class="cdoc-meta">${esc(FORMAT[c.format] || '')} document · ${Number(c.words || 0).toLocaleString()} words</div></div>
+    </div>
+    ${c.preview ? `<div class="cdoc-preview">${esc(c.preview)}</div>` : ''}
+    <div class="cd-actions">
+      ${f ? `<a class="cd-btn primary" href="${esc(f.url)}" target="_blank" rel="noopener">Open</a><a class="cd-btn" href="${esc(f.url)}" download="${esc(f.name)}">Download</a>` : ''}
+    </div>`;
+  if (f && navigator.share && navigator.canShare) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cd-btn';
+    b.textContent = 'Share';
+    b.onclick = async () => {
+      try {
+        const blob = await (await fetch(f.url)).blob();
+        const file = new File([blob], f.name, { type: f.mime });
+        if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: c.title });
+        else await navigator.share({ title: c.title, url: new URL(f.url, location.href).href });
+      } catch {}
+    };
+    el.querySelector('.cd-actions').append(b);
+  }
+}
+
+function herDocCard(el, item) {
+  const f = item.files?.[0];
+  const kind = item.docKind === 'pdf' ? 'pdf' : item.docKind === 'docx' ? 'docx' : 'text';
+  el.innerHTML = `<a class="cdoc her" ${f ? `href="${esc(f.url)}" target="_blank" rel="noopener"` : ''}>
+      <div class="cdoc-icon cdoc-${kind}" aria-hidden="true"><span>${FORMAT[kind]}</span></div>
+      <div class="cdoc-info"><div class="cdoc-title">${esc(item.name || item.title)}</div><div class="cdoc-meta">You shared this</div></div></a>`;
+}
+
+export const CARDS = { message: messageCard, event: eventCard, places: placesCard, report: reportCard, document: documentCard, doc: herDocCard };
+export function renderCard(el, item, opts = {}) {
+  const fn = CARDS[item.kind];
+  if (!fn) return false;
+  el.classList.add('card-item');
+  fn(el, item, opts);
+  return true;
+}
+export const isPhone = phone;

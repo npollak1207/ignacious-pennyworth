@@ -5,6 +5,7 @@
 // a link he reads the page's title and description, fetched here on the server (public addresses only).
 // Each item gets a line in his journal, with what he said about it.
 import fs from 'node:fs';
+import { saveHerDocs } from './docs.js';
 import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
@@ -116,14 +117,21 @@ export async function handleShareTarget(req, res, { isAuthed }) {
   }
   const fields = itemFromForm({ title: form.get('title'), text: form.get('text'), url: form.get('url') });
   let picture = null;
+  let doc = null;
   for (const f of form.getAll('image').slice(0, 4)) {
-    if (typeof f === 'string' || !f?.size || f.size > MAX_IMAGE) continue;
+    if (typeof f === 'string' || !f?.size || f.size > Math.max(MAX_IMAGE, 10 * 1024 * 1024)) continue;
     const buf = Buffer.from(await f.arrayBuffer());
-    const kind = sniffImage(buf);
+    const kind = buf.length <= MAX_IMAGE && sniffImage(buf);
     if (kind) {
       picture = { buf, ...kind, name: clip(String(f.name || ''), 120) };
       break;
     }
+    // A document (PDF, Word, text): it waits in the typing bar for her to send, with her words if she adds any.
+    if (!doc) doc = saveHerDocs([{ name: String(f.name || 'document'), data: buf.toString('base64') }])[0] || null;
+  }
+  if (doc && !picture) {
+    res.writeHead(303, { location: `/?doc=${doc.id}`, 'cache-control': 'no-store' });
+    return res.end();
   }
   const r = saveShared({ ...fields, picture });
   res.writeHead(303, { location: r ? `/?shared=${r.id}` : '/?shared=empty', 'cache-control': 'no-store' });

@@ -365,6 +365,10 @@ async function worker() {
     design_outfit: () => ({ ok: true, started: true, note: 'Designing now; it takes about a minute.' }),
     tweak_skill: () => ({ ok: false, error: 'No app is open. Ask which one, or use change_skill with its id.' }),
     open_skill: () => ({ ok: false, error: 'That skill is an ability you use yourself; it has no screen.' }),
+    // No real place lookups, reports or documents during an eval.
+    find_places: (a) => ({ ok: true, near: 'home', places: [{ name: `${a.query || 'A place'} on Main Street`, address: '12 Main St', rating: 4.5, open_now: true, hours_today: '8 AM to 9 PM', phone: '(555) 010-0100' }], note: 'They are on her screen with directions and call buttons. Mention the best one or two in a sentence (open or not, rating); do not read addresses or numbers out unless she asks.' }),
+    research: () => ({ ok: true, started: true, note: 'Started. Tell her in a few words that you are looking into it properly and will tell her when it is ready (a minute or two); keep chatting meanwhile. Do not guess the findings.' }),
+    make_document: (a) => ({ ok: true, format: a.format === 'docx' ? 'Word' : a.format === 'text' ? 'text' : 'PDF', words: String(a.content || '').split(/\s+/).length, note: "Made (she can open, download or share it). She can see the card, so don't describe it or say where it is; confirm in a few natural words, different from how you confirmed anything before, then carry on the conversation like a friend would. Do not read it out unless she asks." }),
   };
   brain.toolHooks.stub = (name, a) => (STUBS[name] ? STUBS[name](a) : undefined);
   brain.toolHooks.onCall = (name, a) => {

@@ -3,6 +3,7 @@
 // a picture opens full size when tapped; an SVG graphic is shown as an image (nothing in it can run); an HTML
 // graphic runs in a locked frame with no network, cookies or storage.
 import { esc, api } from './ui.js';
+import { CARDS, renderCard } from './cards.js';
 
 const KEYWORDS = new Set(
   (
@@ -205,6 +206,8 @@ export function renderMedia(item, { compact = false } = {}) {
     // A voice answer has no list of sites, only what was searched (Google's strip below opens the results).
     el.innerHTML = chips ? `<div class="ms-row"><span class="ms-head">Sources</span>${chips}</div>` : `<div class="ms-row"><span class="ms-head">Searched</span>${sug ? '' : `<span class="ms-q">${esc((item.queries || []).join(' · '))}</span>`}</div>`;
     if (sug) el.insertAdjacentHTML('beforeend', `<iframe class="ms-suggest" title="Google search suggestions" src="${esc(sug.url)}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>`);
+  } else if (CARDS[item.kind]) {
+    renderCard(el, item, { compact });
   } else if (item.kind === 'graphic') {
     if (item.title) el.insertAdjacentHTML('beforeend', `<div class="mg-title">${esc(item.title)}</div>`);
     const svg = item.files?.find((f) => f.mime === 'image/svg+xml');

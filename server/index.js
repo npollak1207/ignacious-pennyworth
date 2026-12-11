@@ -35,6 +35,8 @@ import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
+import { saveHerDocs } from './docs.js';
+import { initTimers, timersNow, cancelTimer } from './timers.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -144,6 +146,7 @@ onBuildEvent((ev) => broadcast('build', ev));
 skills.onSkillsChanged((s) => broadcast('skill', skills.publicSkill(s)));
 onUsage((s) => broadcast('spend', s));
 moments.initMoments({ apps: () => appStreams.size, live: liveSessions, broadcast, note: noteToSessions });
+initTimers();
 initDoctor();
 initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
 initSkillApi();
@@ -186,6 +189,8 @@ function state() {
     units: c.units === 'C' ? 'C' : 'F',
     location: c.location ? { name: c.location.name } : null,
     bedtime: bedtime(),
+    timers: timersNow(),
+    places: !!process.env.GOOGLE_PLACES_KEY,
     remote: remote(),
     keepAwake: c.keepAwake !== false,
   };
@@ -331,6 +336,20 @@ async function api(req, res, url, p, m) {
   }
   if (p === '/api/code/languages' && m === 'GET') return sendJSON(res, 200, { languages: codeLanguages() });
 
+  // A kitchen timer stopped from her screen.
+  if (p === '/api/timers/cancel' && m === 'POST') {
+    const body = await readBody(req);
+    return sendJSON(res, 200, cancelTimer({ id: String(body.id || '') }));
+  }
+
+  // Documents she shares (PDF, Word, text), kept before the message that goes with them: { docs: [{ name, data }] }.
+  if (p === '/api/docs' && m === 'POST') {
+    const body = await readBody(req, 3 * 14 * 1024 * 1024);
+    const saved = saveHerDocs(Array.isArray(body.docs) ? body.docs : []);
+    if (!saved.length) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files work, up to 10 MB.' });
+    return sendJSON(res, 200, { docs: saved.map(({ id, name, kind }) => ({ id, name, kind })) });
+  }
+
   if (p === '/api/chat' && m === 'POST') {
     const body = await readBody(req);
     const s = sse(res);
@@ -339,6 +358,7 @@ async function api(req, res, url, p, m) {
         text: clip(body.text, 4000),
         image: body.image,
         images: Array.isArray(body.images) ? body.images.slice(0, 6) : undefined,
+        docIds: Array.isArray(body.docs) ? body.docs.map(String).slice(0, 3) : undefined,
         senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
         doing: body.doing && typeof body.doing === 'object' ? { kind: String(body.doing.kind || ''), ago: +body.doing.ago } : null,
         onDelta: (t) => s.send('delta', { text: t }),

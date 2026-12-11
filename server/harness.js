@@ -1003,6 +1003,21 @@ export async function screenshotUrl(url, viewport = PHONE, waitMs = 600) {
 }
 
 // Renders a page and returns a PNG. `setup(page)` can drive the page first (e.g. dress the bear).
+// A PDF of a page (documents he makes, docs.js). Nothing outside the page itself is loaded.
+export async function renderPdf(html) {
+  const b = await browser();
+  const ctx = await b.createBrowserContext();
+  try {
+    const page = await ctx.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', (r) => (/^(data:|about:)/.test(r.url()) ? r.continue() : r.abort()));
+    await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
+    return Buffer.from(await page.pdf({ format: 'A4', printBackground: true, margin: { top: '22mm', bottom: '22mm', left: '20mm', right: '20mm' }, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: '<div style="width:100%;text-align:center;font:9px Georgia,serif;color:#998"><span class="pageNumber"></span></div>' }));
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 export async function renderPage({ url, html, viewport = { width: 420, height: 510, deviceScaleFactor: 1 }, setup, waitMs = 300, transparent = false }) {
   const b = await browser();
   const ctx = await b.createBrowserContext();

@@ -35,6 +35,8 @@
     <span class="hh" data-icon="pencil"></span><span class="bp-text">Building…</span><span class="bp-bar"><i></i></span>
   </button>
 
+  <div class="tray hidden" id="tray" aria-live="polite"></div>
+
   <div class="room-shelf hidden" id="roomShelf" aria-label="Skills on the shelf"></div>
 
   <main id="stage" class="stage">
@@ -76,9 +78,9 @@
 
   <form id="typeBar" class="type-bar hidden" autocomplete="off">
     <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
-    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture" title="Add a picture (or drop one here, or paste one)"><span data-icon="image"></span></button>
+    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture or document" title="Add a picture or a document (or drop one here, or paste one)"><span data-icon="image"></span></button>
     <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
-    <input type="file" id="photoInput" accept="image/*" multiple hidden>
+    <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*" multiple hidden>
     <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
     <button type="submit" class="send" aria-label="Send"><span data-icon="send"></span></button>
   </form>
@@ -90,8 +92,26 @@
       <span class="mic-ico" data-icon="mic"></span>
     </button>
     <button class="round" id="btnType" aria-label="Type"><span data-icon="keyboard"></span></button>
+    <button class="round hidden" id="btnScreen" aria-label="Share your screen" title="Share your screen"><span data-icon="screen"></span></button>
     <span class="wake-hint hidden" id="wakeHint"><i></i>Say “Hey <span data-bn>Ignacious</span>”</span>
   </footer>
+</div>
+
+<!-- His phone call -->
+<div class="call-screen hidden" id="callScreen" role="dialog" aria-modal="true" aria-labelledby="callWho" aria-hidden="true">
+  <div class="call-ring"><div class="call-face" aria-hidden="true"><span data-icon="phone"></span></div></div>
+  <p class="call-who" id="callWho"><span data-bn>Ignacious</span> is calling…</p>
+  <p class="call-why" id="callWhy"></p>
+  <div class="call-btns">
+    <button type="button" class="call-no" id="callDecline"><span data-icon="close"></span><b>Not now</b></button>
+    <button type="button" class="call-yes" id="callAnswer"><span data-icon="phone"></span><b>Answer</b></button>
+  </div>
+</div>
+
+<!-- A shortcut from the app icon: one tap starts it (the microphone needs a tap) -->
+<div class="start-prompt hidden" id="startPrompt" role="dialog" aria-labelledby="startText">
+  <button type="button" class="start-go" id="startGo"><span data-icon="mic"></span><b id="startText"></b></button>
+  <button type="button" class="start-no" id="startNo">Not now</button>
 </div>
 
 <!-- Skills shelf -->

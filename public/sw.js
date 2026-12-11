@@ -1,7 +1,7 @@
 // Keeps the app shell available so it opens instantly; everything live (voice, chat, skills) needs the server.
 // Also shows the bear's notifications (good mornings, reminders) when the app is closed.
-const CACHE = 'brumm-shell-v17';
-const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/bear.js', '/js/svgsafe.js', '/js/audio.js', '/js/ui.js', '/js/skills-ui.js', '/js/workshop.js', '/js/panels.js', '/js/pip.js', '/js/room.js', '/js/notices.js', '/js/mic-worklet.js', '/js/icons.js', '/js/wake.js', '/js/wake-worklet.js', '/js/calendar-ui.js', '/js/passkeys-ui.js', '/js/share-ui.js', '/js/voice-warm.js', '/js/talk-ui.js', '/js/media-ui.js', '/js/turns.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'brumm-shell-v18';
+const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/bear.js', '/js/svgsafe.js', '/js/audio.js', '/js/ui.js', '/js/skills-ui.js', '/js/workshop.js', '/js/panels.js', '/js/pip.js', '/js/room.js', '/js/notices.js', '/js/mic-worklet.js', '/js/icons.js', '/js/wake.js', '/js/wake-worklet.js', '/js/calendar-ui.js', '/js/passkeys-ui.js', '/js/share-ui.js', '/js/voice-warm.js', '/js/talk-ui.js', '/js/media-ui.js', '/js/turns.js', '/js/cards.js', '/js/sounds.js', '/js/extras.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -57,7 +57,9 @@ self.addEventListener('push', (e) => {
         tag: d.tag,
         icon: '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
-        data: { url: d.url || '/' },
+        data: { url: d.url || '/', call: !!d.call },
+        // His call rings (vibrates) and stays until she answers or says not now.
+        ...(d.call ? { requireInteraction: true, renotify: true, vibrate: [600, 300, 600, 300, 600, 300, 600], actions: [{ action: 'answer', title: 'Answer' }, { action: 'decline', title: 'Not now' }] } : {}),
       });
     }),
   );
@@ -65,11 +67,16 @@ self.addEventListener('push', (e) => {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data?.url || '/', self.location.origin).href;
+  if (e.action === 'decline') return;
+  const url = new URL(e.notification.data?.url || '/', self.location.origin);
+  const call = e.notification.data?.call ? url.searchParams.get('call') : null;
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       const w = wins.find((x) => new URL(x.url).origin === self.location.origin);
-      return w ? w.focus() : self.clients.openWindow(url);
+      if (!w) return self.clients.openWindow(url.href);
+      // The app is open in the background: it shows his call (Answer needs a tap there, for the microphone).
+      if (call) w.postMessage({ type: 'call', id: call });
+      return w.focus();
     }),
   );
 });

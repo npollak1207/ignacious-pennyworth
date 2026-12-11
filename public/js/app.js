@@ -18,6 +18,7 @@ import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
 import { initTalk } from './talk-ui.js';
 import { renderMedia, remember as rememberMedia, openViewer } from './media-ui.js';
+import { setupExtras } from './extras.js';
 
 const app = {
   state: null,
@@ -34,6 +35,7 @@ const app = {
   sleepy: false,
   building: 0,
   photos: [],
+  docs: [], // documents she is about to send: { name, id, ready (a promise while it uploads) }
   cam: null,
 };
 window.__brumm = app;
@@ -150,6 +152,12 @@ app.fx = (e) => {
     case 'bedtime':
       app.setBedtime(e);
       break;
+    case 'sound':
+      app.playSound?.(e);
+      break;
+    case 'translator':
+      app.setTranslator?.(e);
+      break;
     case 'ability':
       app.bear.act('think');
       // She asked out loud to change something in an app that is open right now: refresh it.
@@ -257,7 +265,8 @@ function micUi() {
   $('#btnCam').classList.toggle('on', !!app.cam);
 }
 
-async function startVoice() {
+// opts.call: she is answering a call he planned (moments.js), so his hello is about why he rang.
+async function startVoice(opts = {}) {
   if (app.session.on || app.sleepy) return;
   app.wake?.pause(true);
   app.session = { on: true, ready: false, connecting: true };
@@ -268,7 +277,8 @@ async function startVoice() {
   } catch {}
   // A session opened ahead of time (voice-warm.js) is taken over if there is one: it is usually ready already.
   const warm = app.takeWarmVoice?.();
-  const ws = warm?.ws || new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
+  const call = opts.call ? String(opts.call) : '';
+  const ws = warm?.ws || new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live${call ? `?call=${encodeURIComponent(call)}` : ''}`);
   ws.binaryType = 'arraybuffer';
   app.ws = ws;
   ws.onmessage = (e) => (typeof e.data === 'string' ? onLive(JSON.parse(e.data)) : onLiveAudio(e.data));
@@ -278,7 +288,7 @@ async function startVoice() {
   ws.onopen = async () => {
     const seen = app.senses?.summary?.() || '';
     const doing = app.bear.doing?.() || null;
-    if (warm) ws.send(JSON.stringify({ type: 'start', senses: seen, doing }));
+    if (warm) ws.send(JSON.stringify({ type: 'start', senses: seen, doing, ...(call ? { call } : {}) }));
     else if (seen || doing) ws.send(JSON.stringify({ type: 'senses', text: seen, doing }));
     try {
       await app.audio.startMic((pcm) => {
@@ -453,16 +463,26 @@ const SPOKEN_TONES = new Set(['happy', 'excited', 'love', 'sad', 'curious', 'thi
 app.send = async (text) => {
   text = (text || '').trim();
   const photos = app.photos.slice();
-  if (!text && !photos.length) return;
+  const papers = app.docs.slice();
+  if (!text && !photos.length && !papers.length) return;
   clearPhotos();
+  // Documents still uploading are waited for (a second or two).
+  if (papers.some((d) => !d.id)) {
+    app.setStatus('Sending…');
+    await Promise.all(papers.map((d) => d.ready));
+  }
+  const docIds = papers.filter((d) => d.id).map((d) => d.id);
+  const docNames = papers.filter((d) => d.id).map((d) => d.name);
+  if (!text && !photos.length && !docIds.length) return;
   const images = photos.map((p) => ({ data: p.data, mime: p.mime }));
-  const label = text || (photos.length > 1 ? `${photos.length} pictures` : 'A picture');
+  const label = [text || (photos.length ? (photos.length > 1 ? `${photos.length} pictures` : 'A picture') : ''), ...docNames].filter(Boolean).join(' · ');
   if (app.session.ready && app.ws?.readyState === 1) {
     app.caption('her', label);
     showHerPics(photos);
     app.herTurnOpen = true;
-    if (images.length) app.ws.send(JSON.stringify({ type: 'photo', images, text }));
-    else app.ws.send(JSON.stringify({ type: 'text', text }));
+    if (images.length) app.ws.send(JSON.stringify({ type: 'photo', images, text: docIds.length ? '' : text }));
+    if (docIds.length) app.ws.send(JSON.stringify({ type: 'doc', ids: docIds, text }));
+    else if (!images.length) app.ws.send(JSON.stringify({ type: 'text', text }));
     app.awaiting = true;
     return;
   }
@@ -495,7 +515,7 @@ app.send = async (text) => {
     }
   };
   try {
-    await streamPost('/api/chat', { text, images, senses: app.senses?.summary?.() || '', doing }, (ev, d) => {
+    await streamPost('/api/chat', { text, images, docs: docIds, senses: app.senses?.summary?.() || '', doing }, (ev, d) => {
       if (ev === 'delta') {
         pending += d.text;
         // pull out [[cue]] tags; hold back a half-written one
@@ -559,9 +579,25 @@ function renderChips() {
       };
       return b;
     }),
+    ...app.docs.map((d, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `doc-chip${d.id ? '' : ' loading'}`;
+      b.setAttribute('aria-label', `Remove ${d.name}`);
+      b.title = d.name;
+      b.innerHTML = `<span class="dc-ico" data-icon="file"></span><span class="dc-name"></span><span class="dc-x" aria-hidden="true">×</span>`;
+      b.querySelector('.dc-name').textContent = d.name;
+      b.onclick = () => {
+        app.docs.splice(i, 1);
+        renderChips();
+      };
+      return b;
+    }),
   );
-  box.classList.toggle('hidden', !app.photos.length);
-  $('#typeBar').classList.toggle('has-pics', app.photos.length > 0);
+  hydrateIcons(box);
+  const any = app.photos.length + app.docs.length > 0;
+  box.classList.toggle('hidden', !any);
+  $('#typeBar').classList.toggle('has-pics', any);
 }
 function addPhoto(p) {
   if (app.photos.length >= MAX_PICS) return toast(`Up to ${MAX_PICS} pictures at a time`);
@@ -570,6 +606,51 @@ function addPhoto(p) {
 }
 function clearPhotos() {
   app.photos = [];
+  app.docs = [];
+  renderChips();
+}
+
+// ---------- documents she shares: PDF, Word (.docx) and text files ----------
+const MAX_DOCS = 3;
+const DOC_EXT = /\.(pdf|docx|txt|md|markdown|csv|tsv|json|html?|rtf|log|ics|vcf|srt|ya?ml|xml)$/i;
+const isDoc = (f) => f.type === 'application/pdf' || /wordprocessingml/.test(f.type) || /^text\//.test(f.type) || DOC_EXT.test(f.name || '');
+const readB64 = (f) =>
+  new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] || '');
+    r.onerror = () => no(r.error);
+    r.readAsDataURL(f);
+  });
+// A document shared from another app (already kept by the server): waits in the typing bar for her words.
+app.attachDoc = async (id) => {
+  try {
+    const it = await api(`/api/media/${encodeURIComponent(id)}`);
+    if (it.kind !== 'doc') return;
+    app.docs.push({ name: it.name || it.title || 'document', id: it.id, ready: Promise.resolve() });
+    renderChips();
+    $('#typeBar').classList.remove('hidden');
+    $('#typeInput').focus();
+  } catch {
+    toast('That document could not be opened');
+  }
+};
+function addDoc(f) {
+  if (app.docs.length >= MAX_DOCS) return toast(`Up to ${MAX_DOCS} documents at a time`);
+  if (f.size > 10 * 1024 * 1024) return toast(`${f.name} is too big (up to 10 MB)`);
+  if (/\.doc$/i.test(f.name)) return toast('Old .doc files cannot be read; save it as .docx or PDF first');
+  const d = { name: f.name || 'document', id: null };
+  d.ready = readB64(f)
+    .then((data) => api('/api/docs', { docs: [{ name: d.name, data }] }))
+    .then((r) => {
+      d.id = r.docs[0].id;
+      renderChips();
+    })
+    .catch((e) => {
+      app.docs = app.docs.filter((x) => x !== d);
+      renderChips();
+      toast(e?.message && e.status === 400 ? e.message : `${d.name} could not be read`);
+    });
+  app.docs.push(d);
   renderChips();
 }
 // Big photos are scaled to at most 2048 px (enough to read small print) and sent as JPEG; the turn the camera
@@ -595,9 +676,12 @@ async function readPicture(file) {
   return { data: c.toDataURL('image/jpeg', 0.86).split(',')[1], mime: 'image/jpeg' };
 }
 async function takeFiles(files) {
-  const list = [...(files || [])].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name || ''));
-  if (!list.length) return false;
+  const all = [...(files || [])];
+  const list = all.filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name || ''));
+  const docs = all.filter((f) => !list.includes(f) && (isDoc(f) || /\.doc$/i.test(f.name || '')));
+  if (!list.length && !docs.length) return false;
   $('#typeBar').classList.remove('hidden');
+  for (const f of docs) addDoc(f);
   for (const f of list.slice(0, MAX_PICS - app.photos.length)) {
     const p = await readPicture(f);
     if (p) addPhoto(p);
@@ -643,6 +727,7 @@ function showHerPics(photos) {
 
 // ---------- camera ----------
 async function startCamera() {
+  app.stopScreen?.();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: app.camFacing || 'user', width: { ideal: 960 }, height: { ideal: 960 } } });
     const v = $('#camVideo');
@@ -664,6 +749,7 @@ async function startCamera() {
     toast('Camera permission is needed');
   }
 }
+app.stopCamera = () => stopCamera();
 function stopCamera() {
   if (!app.cam) return;
   clearInterval(app.cam.timer);
@@ -688,6 +774,8 @@ function tick() {
   requestAnimationFrame(tick);
   const [lv, br] = app.audio.outputLevels();
   app.bear.voice(lv, br);
+  // Rain or a lullaby playing dips while he talks.
+  if (app.sounds && !!app.audio.playing !== app.ducked) app.sounds.duck((app.ducked = !!app.audio.playing));
   const vb = app.audio.outputBands?.();
   if (vb) app.bear.voiceBands?.(vb[0], vb[1], vb[2]);
   const now = performance.now();
@@ -816,6 +904,8 @@ async function boot() {
   timeOfDay();
   if (st.bedtime?.on) app.setBedtime(st.bedtime);
   if (st.outfit) app.bear.setOutfit(st.outfit);
+  setupExtras(app, { startVoice, startCamera, addPicture: (p) => ($('#typeBar').classList.remove('hidden'), addPhoto(p), $('#typeInput').focus()) });
+  app.setTimers(st.timers);
   setTimeout(() => app.notices.load(), 900);
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
   if (st.spend?.sleepy) goSleepy();
@@ -845,6 +935,11 @@ async function boot() {
     timeOfDay();
   });
   events.addEventListener('bedtime', (e) => app.setBedtime(JSON.parse(e.data)));
+  events.addEventListener('timers', (e) => app.setTimers(JSON.parse(e.data)));
+  events.addEventListener('timer_done', (e) => app.timerDone(JSON.parse(e.data)));
+  events.addEventListener('call', (e) => app.incomingCall(JSON.parse(e.data)));
+  // Something he made in the background (a research report): shown like anything else he shows.
+  events.addEventListener('media', (e) => app.fx({ type: 'media', ...JSON.parse(e.data) }));
   events.addEventListener('milestone', () => app.room.load());
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
@@ -922,7 +1017,7 @@ async function boot() {
     e.preventDefault();
     dragDepth = 0;
     document.body.classList.remove('dropping');
-    if (!(await takeFiles(e.dataTransfer.files))) toast('Only pictures can be shared here');
+    if (!(await takeFiles(e.dataTransfer.files))) toast('Pictures and documents (PDF, Word or text) can be shared here');
   });
   $('#btnCam').onclick = () => (app.cam ? stopCamera() : startCamera());
   $('#camVideo').ondblclick = () => {
@@ -1014,6 +1109,8 @@ async function boot() {
   if (q.get('mode')) app.forceMode = q.get('mode');
   // Something she shared from another app (the share sheet posts to /share, which sends her to /?shared=<id>).
   if (q.get('shared')) openShared(app, q.get('shared'));
+  // The app icon's shortcuts (?talk=1, ?type=1, ?camera=1) and his calls (?call=<id>).
+  app.handleLaunch(q);
   setupWarmVoice(app);
 }
 

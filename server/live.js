@@ -17,6 +17,8 @@ import { setReaction, shareLabel } from './share.js';
 import { onBuildEvent } from './builder.js';
 import { log, clip } from './util.js';
 import { milestonesSoon } from './milestones.js';
+import { callItem } from './moments.js';
+import { herDoc, readDoc } from './docs.js';
 
 // Live models that refused enableAffectiveDialog (learned at runtime, kept until restart).
 const noAffective = new Set();
@@ -107,6 +109,8 @@ export class LiveSession {
     // Off unless config.json sets affectiveDialog: true (gemini-4-live refuses it).
     this.affective = !!config().affectiveDialog && !noAffective.has(config().models.live);
     this.greet = params.get('greet') !== '0';
+    // ?call=<id>: she is answering a call he planned (the greeting becomes his side of the call).
+    if (params.get('call')) this.call = callItem(String(params.get('call')).slice(0, 40), { answered: true })?.text || 'just to hear your voice';
     this.active = params.get('warm') !== '1';
     this.startedAt = Date.now();
     if (!this.active) {
@@ -568,6 +572,8 @@ export class LiveSession {
     switch (msg.type) {
       case 'start':
         if (msg.senses) this.senses = cleanSenses(msg.senses);
+        // She answered a call he planned (moments.js): the greeting becomes his side of the call.
+        if (msg.call && !this.active) this.call = callItem(String(msg.call).slice(0, 40), { answered: true })?.text || 'just to hear your voice';
         if (!this.active) this.greet = msg.greet !== false; // so setDoing knows whether a greeting is coming
         this.setDoing(msg.doing);
         this.start(msg.greet);
@@ -595,6 +601,24 @@ export class LiveSession {
         });
         parts.push({ text: typed || (msg.camera ? '(She is showing you this through her camera.)' : pics.length > 1 ? '(She shared these pictures.)' : '(She shared this picture.)') });
         this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts }], turnComplete: true }));
+        break;
+      }
+      case 'doc': {
+        // Documents she shared in a voice chat (uploaded first, /api/docs). A live conversation takes text, so a
+        // PDF is read into words first (a few seconds).
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).slice(0, 3);
+        const typed = msg.text ? String(msg.text).slice(0, 4000) : '';
+        const papers = ids.map(herDoc).filter(Boolean);
+        if (!papers.length) return;
+        this.herMedia.push(...papers.map((d) => d.id));
+        this.userTx = `${this.userTx} ${typed} ${papers.map((d) => `[shared a document: ${d.name}]`).join(' ')}`.trim();
+        Promise.all(papers.map((d) => readDoc(d).catch((e) => (log('document reading failed', clip(e.message, 120)), ''))))
+          .then((texts) => {
+            const parts = papers.map((d, i) => ({ text: texts[i] ? `Document she shared, "${d.name}"${texts[i].length > 60000 ? ' (first part only)' : ''}:\n<<<\n${texts[i].slice(0, 60000)}\n>>>` : `(She shared "${d.name}", but it could not be read. Tell her.)` }));
+            parts.push({ text: typed || `(She shared ${papers.length > 1 ? 'these documents' : 'this document'}. React briefly and ask what she would like to do with it.)` });
+            this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts }], turnComplete: true }));
+          })
+          .catch(() => {});
         break;
       }
       case 'video':
@@ -639,6 +663,11 @@ export class LiveSession {
     const seen = this.senses ? ` How she seems right now (from the camera, a hint only): ${this.senses}` : '';
     const was = this.doing ? ` ${this.doing}` : '';
     this.doing = '';
+    if (this.call) {
+      const why = this.call;
+      this.call = '';
+      return this.note(`App note (not words from ${c.herName}): you rang her phone and she just answered your call. You called because of what you planned: "${why}". Open like a phone call to someone you love ("Hello! It's me."), then bring it up warmly in a sentence or two.${seen}`);
+    }
     this.note(`App note (not words from ${c.herName}): she just opened you ${since}. Greet her in one or two short sentences${last ? ', maybe picking up something from before or one thing you meant to do today' : ' and introduce yourself'}.${seen}${was}`);
   }
 

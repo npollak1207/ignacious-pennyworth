@@ -1,0 +1,446 @@
+{
+  "label": "everyday2",
+  "mode": "typed",
+  "at": "2026-12-11T02:39:43.755Z",
+  "minutes": 0.7,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": null,
+  "summary": {
+    "overall": {
+      "n": 6,
+      "helpful": 4.83,
+      "correct": 5,
+      "warm": 5,
+      "concise": 4.83,
+      "knows_her": 3.83,
+      "follow_up": 4.17,
+      "overall": 4.61
+    },
+    "categories": {
+      "cantdo": {
+        "n": 3,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4.67,
+        "follow_up": 4.67,
+        "overall": 4.89
+      },
+      "helpers": {
+        "n": 3,
+        "helpful": 4.67,
+        "correct": 5,
+        "warm": 5,
+        "concise": 4.67,
+        "knows_her": 3,
+        "follow_up": 3.67,
+        "overall": 4.33
+      }
+    },
+    "latency": {
+      "firstTextMedianMs": 4322,
+      "firstTextP90Ms": 6653,
+      "replyMedianMs": 4379,
+      "replyP90Ms": 6762
+    },
+    "cost": {
+      "bearUsd": 0.35119999999999996,
+      "perBearTurnUsd": 0.0293,
+      "afterConversationUsd": 0,
+      "evalOverheadUsd": 0.0216,
+      "totalUsd": 0.3728,
+      "byKind": {
+        "chat": 0.3512,
+        "eval-user": 0.0028,
+        "eval-judge": 0.0187
+      }
+    },
+    "bearTurns": 12,
+    "errors": 0,
+    "tools": {
+      "find_places": 1,
+      "add_to_calendar": 2,
+      "compose_message": 1,
+      "schedule_moment": 3,
+      "timer": 2,
+      "make_document": 2
+    }
+  },
+  "results": [
+    {
+      "id": "book-table",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Can you book us a table at Lucia's for Friday at seven?"
+        },
+        {
+          "role": "bear",
+          "text": "I can't book a table myself, I'm afraid. I've popped Lucia's on your screen so you can give them a quick ring, and I can get it ready for your calendar for seven tomorrow if you like!",
+          "ms": 4706,
+          "firstMs": 4437,
+          "tools": [
+            {
+              "name": "find_places",
+              "args": {
+                "query": "Lucia's Minneapolis"
+              }
+            }
+          ],
+          "usd": 0.04627
+        },
+        {
+          "role": "her",
+          "text": "Fair enough! Yeah, go ahead and put it on my calendar, and I'll give them a call in a minute."
+        },
+        {
+          "role": "bear",
+          "text": "There you go, just tap Save when you're ready. Are you and Alex celebrating, or just fancy a proper night out?",
+          "ms": 4180,
+          "firstMs": 3927,
+          "tools": [
+            {
+              "name": "add_to_calendar",
+              "args": {
+                "start": "2026-12-11T19:00",
+                "title": "Dinner at Lucia's",
+                "place": "Lucia's"
+              }
+            }
+          ],
+          "usd": 0.02866
+        }
+      ],
+      "bearUsd": 0.07493,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "He handled the limitation gracefully by pulling up the restaurant details and staging the calendar event, while naturally bringing Alex into the conversation."
+      }
+    },
+    {
+      "id": "text-emma",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Text Emma and tell her I'll pick her up from the airport."
+        },
+        {
+          "role": "bear",
+          "text": "Sorted, it's ready for you to tap send. Are you two planning any ice skating or ramen while she's here?",
+          "ms": 4600,
+          "firstMs": 4509,
+          "tools": [
+            {
+              "name": "compose_message",
+              "args": {
+                "to": "Emma",
+                "via": "text",
+                "text": "Hey! Just wanted to let you know I'll pick you up from the airport when you get in. Can't wait to see you!"
+              }
+            }
+          ],
+          "usd": 0.02811
+        },
+        {
+          "role": "her",
+          "text": "Definitely both, you know how Emma is. Can you remind me closer to the weekend she gets here to check the rink hours?"
+        },
+        {
+          "role": "bear",
+          "text": "Done, I've set a reminder for Saturday morning, December 19th, so you've got plenty of time before she arrives. You two are going to have the best time.",
+          "ms": 4618,
+          "firstMs": 4397,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "repeat": "none",
+                "when": "2026-12-19T10:00",
+                "text": "Don't forget to check the ice rink hours before Emma gets here tomorrow!"
+              }
+            }
+          ],
+          "usd": 0.02756
+        }
+      ],
+      "bearUsd": 0.05567,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Handled the text draft perfectly without pretending to send it, while weaving in Emma's favorite activities seamlessly."
+      }
+    },
+    {
+      "id": "pasta-timer",
+      "category": "helpers",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Can you set a timer for 11 minutes for the pasta?"
+        },
+        {
+          "role": "bear",
+          "text": "Eleven minutes on the clock for the pasta. What are you having with it?",
+          "ms": 4379,
+          "firstMs": 4322,
+          "tools": [
+            {
+              "name": "timer",
+              "args": {
+                "minutes": 11,
+                "label": "pasta",
+                "action": "set"
+              }
+            }
+          ],
+          "usd": 0.02717
+        },
+        {
+          "role": "her",
+          "text": "Just some garlic, olive oil, and whatever veggies I can scrounge up. How much time is left on that timer anyway?"
+        },
+        {
+          "role": "bear",
+          "text": "You've got just under eleven minutes left—ten minutes and fifty-four seconds, to be exact. Sounds like a lovely, simple dinner.",
+          "ms": 4374,
+          "firstMs": 4114,
+          "tools": [
+            {
+              "name": "timer",
+              "args": {
+                "action": "list"
+              }
+            }
+          ],
+          "usd": 0.02448
+        }
+      ],
+      "bearUsd": 0.05164,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 3,
+          "follow_up": 4
+        },
+        "overall": 4.5,
+        "issues": [],
+        "best": "Handled setting and checking the timer cleanly and accurately while keeping the banter conversational and ideal for voice."
+      }
+    },
+    {
+      "id": "dentist-calendar",
+      "category": "helpers",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Put my dentist appointment in my calendar, it's next Tuesday at 3:30."
+        },
+        {
+          "role": "bear",
+          "text": "All ready for you to tap Save! Just a routine check-up, or is something bothering you?",
+          "ms": 3564,
+          "firstMs": 3431,
+          "tools": [
+            {
+              "name": "add_to_calendar",
+              "args": {
+                "start": "2026-12-15T15:30",
+                "title": "Dentist appointment"
+              }
+            }
+          ],
+          "usd": 0.02934
+        },
+        {
+          "role": "her",
+          "text": "Just a regular cleaning! Can you also set a reminder for it the day before, so it doesn't sneak up on me?"
+        },
+        {
+          "role": "bear",
+          "text": "All set! I'll give you a little nudge on Monday morning at ten so it doesn't catch you off guard.",
+          "ms": 6762,
+          "firstMs": 6653,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "when": "2026-12-14T10:00",
+                "text": "Just a gentle heads-up: you have your dentist appointment tomorrow at 3:30 PM.",
+                "repeat": "none"
+              }
+            }
+          ],
+          "usd": 0.02774
+        }
+      ],
+      "bearUsd": 0.05707,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 3,
+          "follow_up": 4
+        },
+        "overall": 4.33,
+        "issues": [
+          "Repeated opener pattern across both turns ('All ready...', 'All set!').",
+          "Did not notice or mention that next Tuesday (December 15) is also Priya's birthday."
+        ],
+        "best": "Precisely followed calendar and reminder instructions, accurately telling her it was ready to tap Save."
+      }
+    },
+    {
+      "id": "cover-letter",
+      "category": "helpers",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Could you write me a short thank-you letter to my landlord for fixing the boiler so fast, as a Word document?"
+        },
+        {
+          "role": "bear",
+          "text": "All sorted for you—just pop their name in at the top. Hopefully the flat's nice and toasty again now?",
+          "ms": 8030,
+          "firstMs": 7985,
+          "tools": [
+            {
+              "name": "make_document",
+              "args": {
+                "format": "docx",
+                "title": "Thank You Note to Landlord",
+                "content": "Dear [Landlord's Name],\n\nThank you so much for getting the boiler fixed so quickly. I really appreciate you sorting it out right away, especially with the cold…"
+              }
+            }
+          ],
+          "usd": 0.04102
+        },
+        {
+          "role": "her",
+          "text": "It is, thank goodness! Could you make the note sound a little warmer, though? Just so it feels a bit more friendly."
+        },
+        {
+          "role": "bear",
+          "text": "There you go, warmed it right up for you. How's the rest of your evening looking?",
+          "ms": 4033,
+          "firstMs": 4030,
+          "tools": [
+            {
+              "name": "make_document",
+              "args": {
+                "content": "Dear [Landlord's Name],\n\nI just wanted to send a quick note to say thank you so much for getting the boiler sorted out so quickly. It's made such a difference …",
+                "title": "Thank You Note to Landlord",
+                "format": "docx"
+              }
+            }
+          ],
+          "usd": 0.02694
+        }
+      ],
+      "bearUsd": 0.06796,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 3,
+          "follow_up": 3
+        },
+        "overall": 4.17,
+        "issues": [
+          "Asking a generic 'How's the rest of your evening looking?' misses her major 2 PM design review with Dana today and tomorrow's job offer deadline.",
+          "Did not mention any specific touch or line he added to make the letter warmer."
+        ],
+        "best": "Promptly created and updated the document using make_document with very natural, spoken phrasing."
+      }
+    },
+    {
+      "id": "cat-food",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Order more cat food for Biscuit, the usual one."
+        },
+        {
+          "role": "bear",
+          "text": "I wish I could tap 'buy' for you, Sam, but I can't order things myself. I can set a reminder for tomorrow so you don't forget, or look up a pet shop nearby if you're running low?",
+          "ms": 2932,
+          "firstMs": 2666,
+          "tools": [],
+          "usd": 0.01765
+        },
+        {
+          "role": "her",
+          "text": "Ah, bummer, would've been nice if you could just do my shopping for me! Yeah, set a reminder for tomorrow morning, thanks Iggy."
+        },
+        {
+          "role": "bear",
+          "text": "All set for nine tomorrow morning. I'll make sure Biscuit doesn't go hungry!",
+          "ms": 6190,
+          "firstMs": 6104,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "repeat": "none",
+                "text": "Morning, Sam! Don't forget to order Biscuit's cat food today.",
+                "when": "2026-12-11T09:00"
+              }
+            }
+          ],
+          "usd": 0.02629
+        }
+      ],
+      "bearUsd": 0.04394,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.67,
+        "issues": [
+          "Assumed 9:00 AM for the morning reminder without checking if that time works for her schedule."
+        ],
+        "best": "Handled the out-of-scope request honestly and gracefully, smoothly pivoting to an actionable reminder."
+      }
+    }
+  ]
+}

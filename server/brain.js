@@ -25,6 +25,9 @@ import { talkbookLines } from './talkbook.js';
 import { lifemapBrief } from './lifemap.js';
 import { noteReply, noteToolResult, ideasFor, declineIdea, acceptedByRequest } from './gaps.js';
 import { recordAnswer } from './offers.js';
+import { handyDeclarations, runHandyTool, HANDY_TOOLS, placesReady } from './handy.js';
+import { docDeclarations, runDocTool, DOC_TOOLS, herDoc, storedDocParts } from './docs.js';
+import { researchDeclarations, RESEARCH_TOOLS, startResearch } from './research.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -65,6 +68,9 @@ export function personaParts(mode = 'live', opts = {}) {
   if (/^en-GB$/i.test(c.accent || '')) s.push("- You are a British bear. You speak with a warm, gentle, well-spoken English accent from southern England (soft Received Pronunciation, like a kindly storyteller): British vowels and intonation in every word, never American. Not posh, never a caricature. British words come naturally (lovely, brilliant, cheers, fancy a..., proper, I reckon, a cuppa, mum) and you write with British spelling (favourite, colour, realise), but you never overdo it and you never make fun of how she talks.");
   s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, forecasts, opening hours, prices) instead of guessing; today\'s local weather is already in Right now. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
   s.push(
+    `- Everyday help. You can't send, book or buy anything yourself, but you get it one tap away: compose_message writes a text, WhatsApp or email and her own app opens with it filled in (she taps send); add_to_calendar gets an event ready for her calendar (she taps Save); make_document makes a PDF, Word document or text file she can open, print or send. timer runs kitchen timers; schedule_moment is for reminders at a time of day.${placesReady() ? ' find_places looks up real places near her (open now, hours, ratings, phone, directions): use it for "where", "is it open" and "near me" questions.' : ''} research looks into a bigger question properly and writes her a report with sources (a minute or two, in the background). play_sound plays rain, a fire, waves, wind, crickets, soft noise or a music-box lullaby on her device (lovely at bedtime: offer it, don't just start it). translator turns you into an interpreter for her and someone who speaks another language. Never say you sent, booked or saved something: say it's ready for her to tap.`,
+  );
+  s.push(
     `- The web: when she sends or pastes a link, or asks what a page says, call read_link and answer from what the page actually says (names, numbers, ingredients and steps exactly as written). The sites a Google Search answer came from appear ${mode === 'live' ? 'on her screen' : 'under your answer'} for her to tap, and their addresses are in the conversation, so you can read_link one of them for the details. To give her something to open (a recipe, an article, a shop, a booking page), call show_link with an exact address you know is real; never make one up.`,
   );
   s.push('- Money and measures are hers: if she talks in dollars, answer in dollars (never pounds), and use her units.');
@@ -102,7 +108,7 @@ If she asks what you could build or learn for her, call skill_ideas and offer th
   s.push(`You have a cozy room on her screen; every skill you learn sits on your shelf as a little object you drew yourself. You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. You change into something seasonal on your own now and then.`);
   s.push('');
   s.push('# Her calendar and things she shares');
-  s.push(`If she connected her calendar in Settings, today's plans are listed below; call calendar for other days or to find when something is. It is read-only (you can't add or move events, but you can schedule_moment a reminder). You already give her a heads-up before timed events and ask afterwards how meaningful ones went, so don't schedule those twice.
+  s.push(`If she connected her calendar in Settings, today's plans are listed below; call calendar for other days or to find when something is. You can't change it yourself, but add_to_calendar gets a new event ready for her to save with one tap (and schedule_moment plans a reminder from you). You already give her a heads-up before timed events and ask afterwards how meaningful ones went, so don't schedule those twice.
 She can share pictures, links and notes with you from other apps. React to what she shared like a friend would, then offer, in a few words, to remember it, add it to one of your skills, or build a little skill from it.`);
   s.push('');
   s.push('# Bedtime');
@@ -263,6 +269,7 @@ function baseDeclarations(mode) {
           when: { type: 'string', description: 'Her local date and time, YYYY-MM-DDTHH:MM' },
           text: { type: 'string', description: 'What to say then, written as you would say it to her' },
           repeat: { type: 'string', enum: ['none', 'daily', 'weekly', 'yearly'] },
+          call: { type: 'boolean', description: 'Ring her like a phone call instead of a quiet note: her phone rings and answering starts a voice chat. Only when she asks you to call her, or for a check-in she agreed to.' },
         },
         required: ['when', 'text'],
       },
@@ -336,7 +343,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -362,6 +369,9 @@ async function runTool(name, args, fx, c) {
   try {
     if (MEDIA_TOOLS.has(name)) return await runMediaTool(name, args, fx);
     if (WEB_TOOLS.has(name)) return await runWebTool(name, args, fx);
+    if (HANDY_TOOLS.has(name)) return await runHandyTool(name, args, fx);
+    if (DOC_TOOLS.has(name)) return await runDocTool(name, args, fx);
+    if (RESEARCH_TOOLS.has(name)) return startResearch(args);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });
@@ -435,7 +445,7 @@ async function runTool(name, args, fx, c) {
         return { ok: true };
       }
       case 'schedule_moment':
-        return scheduleMoment({ when: args.when, text: args.text, repeat: args.repeat === 'none' ? null : args.repeat, kind: 'reminder', by: 'bear' });
+        return scheduleMoment({ when: args.when, text: args.text, repeat: args.repeat === 'none' ? null : args.repeat, kind: args.call ? 'call' : 'reminder', by: 'bear' });
       case 'list_moments':
         return { upcoming: upcomingMoments().slice(0, 20) };
       case 'cancel_moment':
@@ -517,6 +527,7 @@ function historyContents(n = 20) {
   const out = [];
   const turns = recentTurns(n);
   let pics = 4;
+  let docs = 2;
   const recentFrom = Math.max(0, turns.length - 8);
   turns.forEach((t, i) => {
     // Something he showed (code, a picture, sources: media.js) is a record from the app, not words he said:
@@ -531,6 +542,14 @@ function historyContents(n = 20) {
       const parts = pictureParts(t.media, pics);
       pics -= parts.length;
       out.at(-1).parts.push(...parts);
+    }
+    // Her documents too (the last two she shared in the last two hours), for questions about them later.
+    if (role === 'user' && Array.isArray(t.media) && i >= recentFrom && docs > 0 && Date.now() - Date.parse(t.at) < 2 * 3600_000) {
+      for (const id of t.media) {
+        const parts = docs > 0 ? storedDocParts(id) : [];
+        if (parts.length) docs--;
+        out.at(-1).parts.push(...parts);
+      }
     }
   });
   while (out.length && out[0].role !== 'user') out.shift();
@@ -547,7 +566,7 @@ const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // senses: a few words from the camera about how she seems (only sent when she switched that on).
 // doing: what he was doing on her screen when she wrote ({ kind, ago } from the app; see situation.js doingLine).
-export async function textTurn({ text, image, images, onDelta, fx, senses = '', doing = null }) {
+export async function textTurn({ text, image, images, docIds, onDelta, fx, senses = '', doing = null }) {
   assertBudget();
   const c = config();
   // While the big model is rate limited (Tier 1 keys have tight per-minute limits), the fast one answers.
@@ -568,12 +587,16 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '', 
     if (pics.length > 1) userParts.push({ text: `Picture ${i + 1}:` });
     userParts.push({ inlineData: { mimeType: p.mime, data: p.data } });
   });
-  userParts.push({ text: text || (pics.length > 1 ? `(She shared ${pics.length} pictures.)` : '(She shared a picture.)') });
+  // Her documents (PDF, Word, text; uploaded first, /api/docs): read in full.
+  const papers = (Array.isArray(docIds) ? docIds : []).slice(0, 3).map(herDoc).filter(Boolean);
+  for (const d of papers) userParts.push(...storedDocParts(d.id));
+  userParts.push({ text: text || (papers.length ? `(She shared ${papers.length > 1 ? 'these documents' : 'this document'}.)` : pics.length > 1 ? `(She shared ${pics.length} pictures.)` : '(She shared a picture.)') });
   const contents = [...history, { role: 'user', parts: userParts }];
   const sharing = SHARED_ID.exec(text || '');
   const picNote = pics.length ? (pics.length > 1 ? `[shared ${pics.length} pictures]` : '[shared a picture]') : '';
-  addTurn('user', sharing ? shareLabel(sharing[1]) : [text, picNote].filter(Boolean).join(' ') || '[shared a picture]', { via: 'text', newTurn: true, media: pics.map((p) => p.id) });
-  const seeing = pics.length > 0 || contents.some((m) => m.parts.some((p) => p.inlineData));
+  const docNote = papers.map((d) => `[shared a document: ${d.name}]`).join(' ');
+  addTurn('user', sharing ? shareLabel(sharing[1]) : [text, picNote, docNote].filter(Boolean).join(' ') || '[shared a picture]', { via: 'text', newTurn: true, media: [...pics.map((p) => p.id), ...papers.map((d) => d.id)] });
+  const seeing = pics.length > 0 || contents.some((m) => m.parts.some((p) => p.inlineData && /^image\//.test(p.inlineData.mimeType)));
   const toolList = tools('text');
   // Code, pictures and graphics he shows become lines of the conversation (after her message, before his words).
   const outer = fx;

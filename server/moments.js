@@ -31,6 +31,9 @@ export function setChannel(name, fn) {
   ch[name] = fn;
 }
 
+// The ways to reach her (app streams, live voice, push), for other parts that need them (timers, research).
+export const channels = () => ch;
+
 export function initMoments(channels) {
   ch = { ...ch, ...channels };
   setupPush();
@@ -162,7 +165,7 @@ export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
   writeJSON(F.inbox, box.slice(-60));
   log('moment', kind, clip(item.text, 80));
   if (ch.live() > 0) {
-    // They're talking right now: he just says it.
+    // They're talking right now (a planned call included): he just says it.
     ch.note(
       `Proactive moment (not words from ${c.herName}; this is something you planned or noticed). Bring it up now, warmly and briefly, in your own words: "${item.text}"${voiceNote ? ` ${voiceNote}` : ''}`,
     );
@@ -171,9 +174,23 @@ export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
     ch.broadcast('moment', { ...item, spoken: true });
     return 'voice';
   }
+  // A call: her phone rings (the app shows an incoming call; a closed app gets a ringing notification).
+  if (kind === 'call') {
+    ch.broadcast('call', item);
+    await pushNow({ title: `${c.bearName.split(/\s+/)[0]} is calling`, body: 'Tap to answer', tag: item.id, url: `/?call=${item.id}`, call: true });
+    return ch.apps() > 0 ? 'app' : 'push';
+  }
   ch.broadcast('moment', item);
   await sendPush(item);
   return ch.apps() > 0 ? 'app' : 'push';
+}
+
+// A planned call she answers: what it was about (so he can bring it up once she picks up). Answering marks it
+// seen, so it does not come back later as a missed call.
+export function callItem(id, { answered = false } = {}) {
+  const it = inbox().find((x) => x.id === id && x.kind === 'call') || null;
+  if (it && answered && !it.seen) markSeen([id]);
+  return it;
 }
 
 // ---------- push notifications ----------
@@ -211,9 +228,15 @@ export function pushDevices() {
 }
 
 async function sendPush(item) {
+  return pushNow({ title: config().bearName, body: item.text, tag: item.id, url: '/?inbox=1' });
+}
+
+// A notification on every device she turned them on for. { title, body, tag, url, call } (call: it rings,
+// with Answer and Not now, and stays until she acts on it).
+export async function pushNow({ title, body = '', tag, url = '/', call = false } = {}) {
   const subs = readJSON(F.push, []);
   if (!subs.length) return;
-  const payload = JSON.stringify({ title: config().bearName, body: item.text, tag: item.id, url: '/?inbox=1' });
+  const payload = JSON.stringify({ title: clip(title, 80), body: clip(body, 300), tag, url, ...(call ? { call: true } : {}) });
   const dead = [];
   await Promise.all(
     subs.map((s) =>

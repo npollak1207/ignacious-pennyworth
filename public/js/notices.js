@@ -4,9 +4,9 @@
 import { $, esc, api, toast, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
-const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon' };
-const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime' };
-const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy' };
+const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon', call: 'phone' };
+const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime', call: 'Missed call' };
+const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy', call: 'curious' };
 
 export class Notices {
   constructor(app) {
@@ -46,6 +46,7 @@ export class Notices {
     if (a.type === 'open_skill' && this.app.skills.map.get(a.skillId)) btns.push(['open', 'Open it', 'primary']);
     if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
     if (it.kind === 'bedtime') btns.push(['talk', 'Yes, tell me one', 'primary']);
+    if (a.type === 'open_media') btns.push(['media', 'Read it', 'primary']);
     // With other choices on the card, "hear it" shrinks to a speaker icon so everything fits on one row.
     btns.push(['hear', btns.length ? '' : 'Hear it', 'ghost n-hear']);
     $('#noticeBtns').innerHTML = btns.map(([k, label, cls]) => `<button type="button" class="${cls}" data-k="${k}" ${k === 'hear' ? 'aria-label="Hear it"' : ''}>${k === 'hear' ? icon('speaker') : ''}${esc(label)}</button>`).join('') + (this.queue.length ? `<span class="n-more">+${this.queue.length} more</span>` : '');
@@ -82,6 +83,8 @@ export class Notices {
         else this.app.skills.showInfo(s.id);
       }
       if (k === 'no' && a.type === 'suggest') api(`/api/inbox/${it.id}/decline`, {}).catch(() => {});
+      // Something he made for her (a research report): the conversation opens at it.
+      if (k === 'media') this.app.talk?.open();
       if (k === 'talk') {
         this.done();
         return this.app.startVoice?.();

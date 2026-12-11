@@ -143,3 +143,20 @@ test('something that only claims to be a picture is dropped; an empty share goes
   assert.equal(empty.location, '/?shared=empty');
   assert.ok(srv.alive);
 });
+
+test('a document shared from another app waits in the typing box; /api/docs keeps documents and turns others away', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF');
+  const r = await post('/share', await multipart({ title: 'Menu', image: pdf }), { cookie, 'sec-fetch-site': 'none' });
+  assert.equal(r.status, 303);
+  const id = /^\/\?doc=(m[a-z0-9]+)$/.exec(r.location)?.[1];
+  assert.ok(id, r.location);
+  const got = await srv.request(`/api/media/${id}`, { headers: { cookie } });
+  assert.equal(got.json.kind, 'doc');
+  assert.equal(got.json.docKind, 'pdf');
+  const up = await srv.request('/api/docs', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ docs: [{ name: 'list.txt', data: Buffer.from('eggs\nmilk').toString('base64') }] }) });
+  assert.equal(up.status, 200);
+  assert.equal(up.json.docs[0].kind, 'text');
+  const bad = await srv.request('/api/docs', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ docs: [{ name: 'a.exe', data: Buffer.from([0x4d, 0x5a, 0, 0, 1]).toString('base64') }] }) });
+  assert.equal(bad.status, 400);
+  assert.equal((await srv.request('/api/docs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+});
