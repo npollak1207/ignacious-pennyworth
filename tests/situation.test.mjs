@@ -151,8 +151,9 @@ test('the snapshot marks calendar events that are already behind her', async () 
 });
 
 test('what he was doing on her screen: only known pastimes, recent ones, as one line', () => {
-  assert.match(situation.doingLine({ kind: 'tea', ago: 3 }), /having a cup of tea/);
-  assert.match(situation.doingLine({ kind: 'read', ago: 0 }), /storybook.*only when it fits/);
+  // (his own life says which tea: hisday.js)
+  assert.match(situation.doingLine({ kind: 'tea', ago: 3 }), /having a cup of [A-Za-z]/);
+  assert.match(situation.doingLine({ kind: 'read', ago: 0 }), /reading [A-Z].*\(you are on chapter \d+\).*only when it fits/);
   assert.equal(situation.doingLine({ kind: 'hack the planet', ago: 0 }), '');
   assert.equal(situation.doingLine({ kind: 'tea', ago: 600 }), '');
   assert.equal(situation.doingLine(null), '');

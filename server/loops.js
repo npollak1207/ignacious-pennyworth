@@ -60,6 +60,7 @@ export const finder = {
 ${transcript}
 
 List the things ${c.herName} is waiting on or about to do that a caring friend would ask about afterwards: an interview, a doctor, dentist or hospital visit, an exam or test, a date, a trip, a performance or presentation, a hard conversation, an important meeting or deadline. Only include something if you can work out its day from the conversation and it is still ahead (or later today). Skip chores, vague wishes, things already finished and talked about, and anything the bear already promised to check on.
+Also, at most one: if she said she feels unwell, exhausted, very stressed, low or worried (not a passing grumble), a gentle check-in on how she is: "about" like "how she's feeling (a cold)", "when" today's date, "followUp" the next day between 10:00 and 18:00, and a soft "question" ("How are you feeling today? Any better?").
 For each one give:
 - "about": a few words (e.g. "job interview at Lumen Health")
 - "when": when it happens, her local time, "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM"

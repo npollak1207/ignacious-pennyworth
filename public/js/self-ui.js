@@ -3,6 +3,8 @@
 // did, in plain words, pictures and recordings, with a reviewer's second look, and says whether it goes in. Anything
 // he put in can be taken out again; for a day after, he watches whether something new goes wrong. Below: what he
 // noticed (in his log, and things that keep going wrong in their chats), and his notebook and measuring tools.
+// She can ask for a change to work that is waiting for her; he can work on what he noticed at night (off unless she
+// switches it on); and a week after a change for something he noticed, he says whether it helped.
 import { $, esc, api, toast, openSheet, isOpen, ago, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
@@ -17,8 +19,9 @@ const STATUS = {
   undone: 'Taken out',
   reverted: 'Taken out again',
 };
-const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star', talk: 'chats', listen: 'ear', tool: 'wrench', review: 'shield' };
-const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'Tests:', run: 'Measuring with', look: 'Looking at myself:', log: 'Reading', gate: '', note: '', think: '', say: '', talk: 'Talking to my test copy:', listen: 'Listening to myself:', tool: 'Using my tool', review: '' };
+const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star', talk: 'chats', listen: 'ear', tool: 'wrench', review: 'shield', call: 'phone' };
+const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'Tests:', run: 'Measuring with', look: 'Looking at myself:', log: 'Reading', gate: '', note: '', think: '', say: '', talk: 'Talking to my test copy:', listen: 'Listening to myself:', tool: 'Using my tool', review: '', call: 'Calling my test copy:' };
+const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse: 'It made it worse', unclear: 'Too little to tell' };
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
 function plainStat(s) {
@@ -46,6 +49,8 @@ export class SelfWork {
     this.budget = r.budgetUsd;
     this.notes = r.notes || [];
     this.tools = r.tools || [];
+    this.nightly = !!r.nightly;
+    this.nightUsd = r.nightUsd || 1.5;
   }
 
   async open(jobId) {
@@ -90,7 +95,9 @@ export class SelfWork {
     const body = $('#selfBody');
     if (!body) return;
     const open = new Set([...body.querySelectorAll('details[open]')].map((d) => d.dataset.k));
+    for (const f of body.querySelectorAll('[data-clip]')) clearInterval(f._timer);
     const typed = $('#selfGoal')?.value || '';
+    const asks = Object.fromEntries([...body.querySelectorAll('textarea[data-revise-text]')].map((t) => [t.dataset.reviseText, t.value]));
     const now = this.jobs.find(live);
     const ready = this.jobs.filter((j) => j.status === 'ready');
     const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready').slice(0, 12);
@@ -105,8 +112,13 @@ export class SelfWork {
       </form>
       ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
+      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), and tells you in the morning. Nothing changes without your yes.</span></span></label>
       ${this.book()}`;
     $('#selfGoal').value = typed;
+    for (const [id, v] of Object.entries(asks)) {
+      const t = body.querySelector(`textarea[data-revise-text="${id}"]`);
+      if (t) t.value = v;
+    }
     for (const d of body.querySelectorAll('details[data-k]')) if (open.has(d.dataset.k)) (d.open = true), this.fillDiff(d);
     this.wire(body);
   }
@@ -115,10 +127,12 @@ export class SelfWork {
     const feed = (j.feed || []).filter((f) => f.kind !== 'think').slice(-10);
     const thought = (j.feed || []).filter((f) => f.kind === 'think').at(-1);
     const pics = (j.shots || []).slice(-3);
+    const asked = j.revisions?.length ? j.revisions.at(-1) : null;
     const mins = Math.max(1, Math.round((Date.now() - j.started) / 60000));
     return `<article class="self-card busy" id="self-${j.id}">
       <p class="self-st">${icon('hammer')}${STATUS[j.status]} · ${mins} min${j.usd ? ` · $${j.usd.toFixed(2)}` : ''}</p>
       <h3 class="self-goal">${esc(j.goal)}</h3>
+      ${asked ? `<p class="self-asked">${icon('chat')}<span>You asked: ${esc(asked.note)}</span></p>` : ''}
       ${thought ? `<p class="self-thought">${esc(thought.text)}</p>` : ''}
       <ol class="self-feed">${feed.map((f) => `<li>${icon(KIND[f.kind] || 'star')}<span>${esc([VERB[f.kind], f.text].filter(Boolean).join(' '))}</span></li>`).join('')}</ol>
       ${pics.length ? `<div class="self-pics">${pics.map((p) => this.pic(j, p.n, p.label)).join('')}</div>` : ''}
@@ -129,18 +143,54 @@ export class SelfWork {
   readyCard(j) {
     const review = j.review?.note && !j.review.skipped ? `<p class="self-review">${icon('shield')}<span><b>A second look:</b> ${esc(j.review.note)}</span></p>` : '';
     const sounds = (j.recordings || []).map((n) => (j.sounds || []).find((s) => s.n === n)).filter(Boolean);
+    const clips = (j.clipsShown || []).map((n) => (j.clips || []).find((c) => c.n === n)).filter(Boolean);
+    const night = j.origin === 'night' ? `<p class="self-quiet self-line">${icon('moon')}<span>He worked on this while you were asleep.</span></p>` : '';
+    const asked = (j.revisions || []).map((r) => `<li>${esc(r.note)}</li>`).join('');
     return `<article class="self-card ready" id="self-${j.id}">
       <p class="self-st">${icon('star')}${STATUS.ready}</p>
       <h3>${esc(j.title || j.goal)}</h3>
+      ${night}
       <p class="self-her">${esc(j.forHer || '')}</p>
+      ${j.revisionFailed ? `<p class="self-warn">${icon('alert')}<span>He could not make the change you last asked for. In his words: “${esc(j.revisionFailed)}” What is here is what he had before.</span></p>` : ''}
+      ${asked ? `<details data-k="asked-${j.id}"><summary>What you asked him to change</summary><ul class="self-asks">${asked}</ul></details>` : ''}
       ${review}
+      ${clips.length ? `<div class="self-clips">${clips.map((c) => this.clip(j, c)).join('')}</div>` : ''}
       ${(j.pictures || []).length ? `<div class="self-pics">${j.pictures.map((n) => this.pic(j, n, (j.shots || []).find((s) => s.n === n)?.label)).join('')}</div>` : ''}
-      ${sounds.length ? `<div class="self-sounds">${sounds.map((s) => `<figure><figcaption>${esc(s.label || `Recording ${s.n}`)}</figcaption><audio controls preload="none" src="/api/self/${j.id}/sound/${s.n}"></audio></figure>`).join('')}</div>` : ''}
+      ${sounds.length ? `<div class="self-sounds">${sounds.map((s) => `<figure><figcaption class="self-line">${s.call ? icon('phone') : ''}<span>${esc(s.label || `Recording ${s.n}`)}</span></figcaption><audio controls preload="none" src="/api/self/${j.id}/sound/${s.n}"></audio></figure>`).join('')}</div>` : ''}
       ${(j.checks || []).length ? `<details data-k="checks-${j.id}"><summary>What he checked</summary><ul class="self-checks">${j.checks.map((c) => `<li>${icon('check')}${esc(c)}</li>`).join('')}</ul></details>` : ''}
       <details data-k="diff-${j.id}" data-diff="${j.id}"><summary>The changes to his code${j.stat ? ` (${esc(plainStat(j.stat))})` : ''}</summary><pre class="self-diff">Loading…</pre></details>
       ${j.restart ? '<p class="self-quiet">He restarts to put this in (a few seconds); if he does not come back well, it is taken out again by itself.</p>' : ''}
       <div class="row"><button type="button" class="primary" data-apply="${j.id}">Put it in</button><button type="button" class="ghost" data-discard="${j.id}">Not now</button></div>
+      <details class="self-revise" data-k="revise-${j.id}"><summary>${icon('pencil')}Ask for a change</summary>
+        <textarea rows="2" maxlength="2000" data-revise-text="${j.id}" aria-label="What he should change about it" placeholder="Almost: make the steps a little shorter, and keep the bounce…"></textarea>
+        <div class="teach-row"><span class="self-quiet">He works on it again and asks you once more.</span><button type="button" class="primary" data-revise="${j.id}">Send</button></div>
+      </details>
     </article>`;
+  }
+
+  // A clip he recorded of himself moving: a flipbook of its frames. Tap it to play (and again to stop).
+  clip(j, c) {
+    const src = (i) => `/api/self/${j.id}/clip/${c.n}/${i}`;
+    return `<figure class="self-clip" data-clip="${j.id}:${c.n}:${c.frames}:${c.everyMs}" tabindex="0" role="button" aria-label="Play: ${esc(c.label || `clip ${c.n}`)}"><img src="${src(0)}" alt="${esc(c.label || `Clip ${c.n}`)}" loading="lazy"><span class="self-play">${icon('play')}</span><figcaption>${esc(c.label || '')}</figcaption></figure>`;
+  }
+
+  playClip(fig) {
+    const [id, n, frames, every] = fig.dataset.clip.split(':');
+    const img = fig.querySelector('img');
+    if (fig._timer) {
+      clearInterval(fig._timer);
+      fig._timer = null;
+      fig.classList.remove('playing');
+      return;
+    }
+    // load every frame first, so it plays smoothly
+    const all = Array.from({ length: +frames }, (_, i) => Object.assign(new Image(), { src: `/api/self/${id}/clip/${n}/${i}` }));
+    fig.classList.add('playing');
+    let i = 0;
+    fig._timer = setInterval(() => {
+      i = (i + 1) % all.length;
+      if (all[i].complete) img.src = all[i].src;
+    }, Math.max(60, Math.min(500, +every || 300)));
   }
 
   pastRow(j) {
@@ -153,7 +203,13 @@ export class SelfWork {
         : w.done === 'fine'
           ? '<span class="self-quiet">Watched for a day: nothing new went wrong</span>'
           : '<span class="self-quiet">He is watching how it goes for a day</span>';
-    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}</div>${
+    const im = j.status === 'applied' && j.impact;
+    const impact = !im
+      ? ''
+      : im.done
+        ? `<span class="${im.verdict === 'helped' ? 'self-good' : im.verdict === 'unclear' ? 'self-quiet' : 'self-warn'}">${icon(im.verdict === 'helped' ? 'check' : 'chart')}A week later: ${esc(VERDICT[im.verdict] || im.verdict)}${im.text ? ` (${esc(im.text)})` : ''}</span>`
+        : `<span class="self-quiet">In ${Math.max(1, Math.round((im.due - Date.now()) / 86400000))} day${Math.round((im.due - Date.now()) / 86400000) === 1 ? '' : 's'} he checks whether it helped</span>`;
+    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}</div>${
       j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}Undo</button>` : ''
     }</li>`;
   }
@@ -229,6 +285,35 @@ export class SelfWork {
     on('discard', (id) => this.act(id, 'discard'));
     on('apply', (id) => this.act(id, 'apply'));
     on('undo', (id) => this.act(id, 'undo'));
+    on('revise', async (id) => {
+      const t = body.querySelector(`textarea[data-revise-text="${id}"]`);
+      const note = t?.value.trim();
+      if (!note) return t?.focus();
+      try {
+        const r = await api(`/api/self/${id}/revise`, { note });
+        if (!r.ok) return toast(r.error || 'He could not start', 4200);
+        toast('He is changing it the way you asked');
+        this.onEvent({ type: 'job', job: r.job });
+      } catch (e) {
+        toast(e.message, 4200);
+      }
+    });
+    for (const f of body.querySelectorAll('[data-clip]')) {
+      f.onclick = () => this.playClip(f);
+      f.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this.playClip(f));
+    }
+    const night = $('#selfNight');
+    if (night)
+      night.onchange = async () => {
+        try {
+          const r = await api('/api/self/settings', { nightly: night.checked });
+          this.nightly = !!r.nightly;
+          toast(this.nightly ? 'He will work on what he noticed while you sleep' : 'He will not work at night');
+        } catch (e) {
+          night.checked = this.nightly;
+          toast(e.message);
+        }
+      };
   }
 
   async start(body) {

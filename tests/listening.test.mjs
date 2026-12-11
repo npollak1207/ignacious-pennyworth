@@ -30,18 +30,35 @@ test('his voice, sleep and typing win in the right order', () => {
   assert.equal(mode({}), 'idle');
 });
 
+// His reactions are a little random on purpose (he does not chuckle at every laugh). The runs here use a
+// seeded random source, so a run is the same every time and the tests never pass or fail by luck.
+let seed = 1;
+function seeded(s) {
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let x = Math.imul(s ^ (s >>> 15), 1 | s);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 // Runs a listener over time and collects the gestures it starts.
 function run(feedAt, { levels = [], until = 8, listening = true } = {}) {
-  const a = new ListenActor();
-  const started = [];
-  for (let t = 0, i = 0; t <= until; t += 1 / 60) {
-    for (const [at, text] of feedAt) if (Math.abs(at - t) < 1 / 120) a.feed(text, t);
-    const lv = levels.find(([s, e]) => t >= s && t < e) ? 0.2 : 0;
-    a.level(lv, t);
-    a.update(t, (name, o) => started.push({ name, t, ...o }), listening);
-    i++;
+  const real = Math.random;
+  Math.random = seeded(seed++);
+  try {
+    const a = new ListenActor();
+    const started = [];
+    for (let t = 0; t <= until; t += 1 / 60) {
+      for (const [at, text] of feedAt) if (Math.abs(at - t) < 1 / 120) a.feed(text, t);
+      const lv = levels.find(([s, e]) => t >= s && t < e) ? 0.2 : 0;
+      a.level(lv, t);
+      a.update(t, (name, o) => started.push({ name, t, ...o }), listening);
+    }
+    return { a, started };
+  } finally {
+    Math.random = real;
   }
-  return { a, started };
 }
 
 test('a bad day shows on his face as concern, and fades again', () => {
@@ -58,11 +75,11 @@ test('"not bad" is not sad, and good news brightens him', () => {
   assert.ok(run([[0.2, 'I got the promotion, I am so happy! ']], { until: 1 }).a.feeling(1) > 0.5);
 });
 
-test('his name makes his ears prick up; laughing makes him laugh along', () => {
-  const names = run([[0.3, 'Ignacious, are you there? ']], { until: 2 }).started.map((g) => g.name);
-  assert.ok(names.includes('perk'), names.join());
-  const laugh = run([[0.3, 'hahaha that is so silly. ']], { until: 2 }).started.map((g) => g.name);
-  assert.ok(laugh.includes('chuckle'), laugh.join());
+test('his name makes his ears prick up; laughing makes him laugh along (most times, not like a machine)', () => {
+  const times = (text, name) => Array.from({ length: 20 }, () => run([[0.3, text]], { until: 2 }).started.some((g) => g.name === name)).filter(Boolean).length;
+  assert.equal(times('Ignacious, are you there? ', 'perk'), 20, 'his name, every time');
+  const laughs = times('hahaha that is so silly. ', 'chuckle');
+  assert.ok(laughs >= 14 && laughs < 20, `laughs along about 9 times in 10, got ${laughs} in 20`);
 });
 
 test('small nods come at her pauses, not constantly, and never with his paws', () => {

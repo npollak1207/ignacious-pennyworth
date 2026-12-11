@@ -170,6 +170,11 @@ export async function setPlace(query) {
   return { ok: true, location: { name: config().location.name } };
 }
 
+// What the sky is doing (clear, rain, fog…), or '' when there is no recent reading.
+export function weatherKindNow() {
+  return current && Date.now() - Date.parse(current.updatedAt) < 3 * 3600_000 ? current.kind : '';
+}
+
 // One short line for his persona, or '' when there is no reading.
 export function weatherLine() {
   const w = current;

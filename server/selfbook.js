@@ -150,15 +150,17 @@ return out;`,
   {
     name: 'self-sheet-states',
     kind: 'page',
-    description: 'Opens the "Working on himself" sheet filled with made-up work in every state (working, ready with a second look, put in and watched, did not work out, noticed in the log and in chats, the notebook), for looking at it.',
+    description: 'Opens the "Working on himself" sheet filled with made-up work in every state (working on a change she asked for, ready with a second look, a change she asked for that did not work out, done at night, put in and watched, a week-later verdict, did not work out, noticed in the log and in chats, the night switch, the notebook), for looking at it.',
     code: `const sw = app.selfWork;
 await sw.open();
 const now = Date.now();
 sw.jobs = [
-  { id: 'wdemo1', goal: 'Walk more smoothly when I turn', status: 'working', started: now - 4e5, usd: 0.31, feed: [{ t: now, kind: 'read', text: 'public/js/world/bear/walk.js' }, { t: now, kind: 'look', text: 'before: walking, side view' }], shots: [] },
-  { id: 'wdemo2', goal: 'Say long stories smoothly', title: 'Fewer joins in long stories', status: 'ready', forHer: 'Long stories now come in fewer, bigger pieces, so there are fewer little gaps.', review: { ok: true, note: 'It does what was asked: long stories are split into fewer pieces, and nothing else changes.' }, checks: ['A 2,341-character story: 4 pieces instead of 6', '411 tests pass'], pictures: [], stat: '2 files changed, 9 insertions(+), 3 deletions(-)', started: now - 3e6, ended: now - 2e6 },
+  { id: 'wdemo1', goal: 'Walk more smoothly when I turn', status: 'working', started: now - 4e5, usd: 0.31, revisions: [{ note: 'Almost: a little less bounce', at: now - 3e5 }], feed: [{ t: now, kind: 'read', text: 'public/js/world/bear/walk.js' }, { t: now, kind: 'look', text: 'before: walking, side view' }, { t: now, kind: 'call', text: 'a quick hello' }], shots: [] },
+  { id: 'wdemo2', goal: 'Say long stories smoothly', title: 'Fewer joins in long stories', status: 'ready', origin: 'night', forHer: 'Long stories now come in fewer, bigger pieces, so there are fewer little gaps.', review: { ok: true, note: 'It does what was asked: long stories are split into fewer pieces, and nothing else changes.' }, checks: ['A 2,341-character story: 4 pieces instead of 6', '411 tests pass', 'Conversation checks (6 made-up messages, judged without knowing which is which): better in 2, the same in 4, worse in 0'], sounds: [{ n: 1, label: 'a test call: how are you?', call: true }], recordings: [1], pictures: [], stat: '2 files changed, 9 insertions(+), 3 deletions(-)', started: now - 3e6, ended: now - 2e6 },
+  { id: 'wdemo6', goal: 'Smaller hello', title: 'A shorter hello', status: 'ready', forHer: 'My hello is one short line now.', revisions: [{ note: 'Can it rhyme?', at: now - 9e5 }], revisionFailed: 'A rhyme every time sounded silly, so I left it as it was.', checks: ['411 tests pass'], pictures: [], started: now - 5e6, ended: now - 8e5 },
+  { id: 'wdemo7', goal: 'Fewer do-overs', title: 'Answer what she asked', status: 'applied', noticedKey: 'chat:redo:demo', impact: { done: true, verdict: 'helped', text: 'you asked me to try again or changed what you wrote 5 times in the week before, 1 in the week since' }, watch: { until: now - 5e8, done: 'fine' }, started: now - 7e8, ended: now - 6.9e8 },
   { id: 'wdemo3', goal: 'Blink more', status: 'failed', summary: 'I ran out of budget before I could finish, so I changed nothing.', started: now - 9e7, ended: now - 8.9e7 },
-  { id: 'wdemo4', goal: 'Stop cutting out', title: 'Say long replies to the end', status: 'applied', watch: { until: now + 4e7 }, started: now - 2e7, ended: now - 1.9e7 },
+  { id: 'wdemo4', goal: 'Stop cutting out', title: 'Say long replies to the end', status: 'applied', watch: { until: now + 4e7 }, impact: { due: now + 5.5 * 864e5 }, started: now - 2e7, ended: now - 1.9e7 },
   { id: 'wdemo5', goal: 'Smoother turns', title: 'Ease in and out of turns', status: 'applied', watch: { until: now - 1e6, done: 'flagged', flagged: { sample: 'the room failed to load: armchair is not defined', count: 3 } }, started: now - 2e8, ended: now - 1.9e8 },
 ];
 sw.noticed = [
@@ -167,6 +169,8 @@ sw.noticed = [
 ];
 sw.notes = [{ id: 'ndemo1', text: 'The walk is driven by walker.phase in public/js/world/bear/walk.js.', count: 2 }];
 sw.tools = [{ name: 'walk-to', kind: 'page' }, { name: 'feet-on-floor', kind: 'page' }, { name: 'speech-gaps', kind: 'node', by: 'him' }];
+sw.nightly = true;
+sw.nightUsd = 1.5;
 sw.render();
 return 'shown';`,
   },

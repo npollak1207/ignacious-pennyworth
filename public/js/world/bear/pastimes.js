@@ -82,12 +82,14 @@ export class Pastimes {
     this.cur = null;
   }
 
+  // His choice, by how lively he is (bear3d setEnergy, from energy.js): sleepy, he dozes off more and hums
+  // less; bright, he hums and polishes more and hardly dozes. Never the same one twice running.
   pick() {
-    const h = new Date().getHours();
+    const e = this.energy ?? 0.85;
     let sum = 0;
     const w = {};
     for (const [k, [wt]] of Object.entries(KINDS)) {
-      w[k] = k === this.lastName ? 0 : k === 'doze' ? (h >= 13 && h < 17 ? 3 : h >= 21 || h < 7 ? 1.5 : 0.5) : wt;
+      w[k] = k === this.lastName ? 0 : k === 'doze' ? (e < 0.5 ? 3.5 : e < 0.75 ? 2 : 0.4) : (k === 'hum' || k === 'polish') && e > 0.9 ? wt * 1.4 : k === 'hum' && e < 0.5 ? wt * 0.5 : wt;
       sum += w[k];
     }
     let r = Math.random() * sum;

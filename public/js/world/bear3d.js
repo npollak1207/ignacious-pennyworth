@@ -185,6 +185,7 @@ export class Bear3D {
     this.time = 0;
     this.mood = 'neutral';
     this.baseMood = 'neutral';
+    this.energy = 0.85; // how lively he is at this hour of her day (energy.js): idle moments, breathing, pastimes
     this.moodUntil = Infinity;
     this.mode = 'idle';
     this.bedtime = false;
@@ -264,6 +265,13 @@ export class Bear3D {
     if (MOODS[mood]) this.baseMood = mood;
   }
 
+  // 0 (fast asleep) .. 1.1 (bright): slower and yawnier late at night, livelier in the late morning.
+  setEnergy(e) {
+    if (!Number.isFinite(+e)) return;
+    this.energy = Math.min(1.1, Math.max(0.15, +e));
+    this.pastimes.energy = this.energy;
+  }
+
   setMode(mode) {
     if (mode === this.mode || !['idle', 'listening', 'thinking', 'building', 'sleepy'].includes(mode)) return;
     this.mode = mode;
@@ -320,11 +328,12 @@ export class Bear3D {
     if (low + mid + high > 0.06) this.voiceAt = this.time;
   }
 
-  // Streaming transcript of what he is saying; cues gestures timed to the words.
-  speech(text) {
+  // Streaming transcript of what he is saying; cues gestures timed to the words. cps: a whole piece at once, as
+  // his voice starts saying it (typed chat): its gestures are spread at that pace.
+  speech(text, { cps = 0 } = {}) {
     if (this.still || typeof text !== 'string') return;
     this.interrupt();
-    this.speechActor.feed(text, this.time);
+    this.speechActor.feed(text, this.time, cps);
   }
 
   // Streaming transcript of what SHE is saying (voice chat), or her typed message as he reads it: small
@@ -373,6 +382,25 @@ export class Bear3D {
     if (wEnd > pEnd && this.time - wEnd < 90) return { kind: w.lastDoing, ago: Math.round(this.time - wEnd) };
     if (pEnd > -Infinity && this.time - pEnd < 90) return { kind: p.lastName, ago: Math.round(this.time - pEnd) };
     return null;
+  }
+
+  // What he has finished doing since the last ask (a pastime, or a visit to his furniture), each once: the app
+  // tells the server, so his own life moves on with what she saw (server/hisday.js). [{ kind, secs }]
+  takeDone() {
+    const out = [];
+    const p = this.pastimes;
+    const w = this.walker;
+    this.told ||= new Set();
+    const add = (kind, end, secs) => {
+      const key = `${kind}@${Math.round(end * 10)}`;
+      if (!kind || end == null || !(secs > 4) || this.told.has(key)) return;
+      this.told.add(key);
+      out.push({ kind, secs: Math.round(secs) });
+    };
+    add(p.lastName, p.lastEndAt, p.lastRan);
+    add(w.lastDoing, w.lastEnd, w.lastRan);
+    if (this.told.size > 200) this.told = new Set([...this.told].slice(-50));
+    return out;
   }
 
   // Touch from touch.js. kind: tap | stroke | tickle | hold | release; part: head, nose, ear-l, ear-r, tummy,
@@ -741,8 +769,9 @@ export class Bear3D {
       this.burst('z', 1);
     }
 
-    // --- idle life: weight shifts, drift, small moments
-    const calm = this.mode === 'sleepy' ? 0.5 : 1;
+    // --- idle life: weight shifts, drift, small moments (smaller and slower when he is sleepy)
+    const en = this.energy;
+    const calm = (this.mode === 'sleepy' ? 0.5 : 1) * (0.72 + 0.28 * Math.min(1, en));
     if (t > this.nextShift) {
       this.shift = [rnd(-0.035, 0.035), rnd(-0.04, 0.04), rnd(-0.0025, 0.0025)];
       this.nextShift = t + rnd(6, 13);
@@ -757,9 +786,12 @@ export class Bear3D {
     const busyTouch = this.touchPlay.active;
     if (this.pastimes.active || this.walker.active || busyTouch) this.nextIdle = Math.max(this.nextIdle, t + rnd(6, 12));
     if (!still && this.mode === 'idle' && !this.talking && t > this.nextIdle && !this.actions.length) {
-      this.nextIdle = t + rnd(9, 20);
-      const pool = ['nod', 'peek', 'giggle', 'shrug', 'wave', 'yawn'];
-      this.play(pool[Math.floor(Math.random() * (Math.random() < 0.15 ? 6 : 4))]);
+      this.nextIdle = t + rnd(9, 20) / (0.55 + 0.45 * Math.min(1, en));
+      // sleepy: mostly yawns and slow nods; bright: peeks, giggles and the odd wave
+      const pool = en < 0.5 ? ['yawn', 'nod', 'yawn', 'peek', 'shrug'] : en > 0.92 ? ['peek', 'giggle', 'nod', 'giggle', 'shrug', 'wave'] : null;
+      // (in between: the first four mostly, a wave or a yawn now and then)
+      const day = ['nod', 'peek', 'giggle', 'shrug', 'wave', 'yawn'];
+      this.play(pool ? pool[Math.floor(Math.random() * pool.length)] : day[Math.floor(Math.random() * (Math.random() < 0.15 ? 6 : 4))]);
     }
 
     // --- his own pastimes (only when idle, quiet and left alone for a while)
@@ -831,7 +863,7 @@ export class Bear3D {
       T.lidTR -= k;
     }
     // breathing: a slow, slightly asymmetric cycle (faster when excited, deep and slow asleep)
-    const rate = S.breathRate || (this.mode === 'sleepy' ? 0.17 : this.mood === 'excited' ? 0.42 : this.bedtime ? 0.2 : 0.27);
+    const rate = S.breathRate || (this.mode === 'sleepy' ? 0.17 : this.mood === 'excited' ? 0.42 : this.bedtime ? 0.2 : 0.22 + 0.055 * Math.min(1, this.energy));
     this.breathPh += dt * rate * Math.PI * 2;
     const br = Math.pow(0.5 - 0.5 * Math.cos(this.breathPh), 1.3);
     const deep = this.mode === 'sleepy' ? 1.6 : 1;

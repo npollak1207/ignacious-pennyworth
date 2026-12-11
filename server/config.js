@@ -82,7 +82,7 @@ export function config() {
 }
 
 // Only these keys can be changed from the app's settings screen.
-const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'sketches', 'units', 'keepAwake']);
+const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'selfNightly', 'sketches', 'units', 'keepAwake']);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // An IANA timezone name this computer knows (e.g. "America/Chicago").
@@ -125,6 +125,8 @@ export function updateConfig(patch) {
       stored.proactive = pr;
     } else if (k === 'selfRepair') {
       stored.selfRepair = !!v;
+    } else if (k === 'selfNightly') {
+      if (typeof v === 'boolean') stored.selfNightly = v;
     } else if (k === 'sketches') {
       if (typeof v === 'boolean') stored.sketches = v;
     } else if (k === 'keepAwake') {

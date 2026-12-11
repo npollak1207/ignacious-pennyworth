@@ -22,6 +22,8 @@ import { renderMedia, remember as rememberMedia, openViewer, listChanged } from 
 import { cardOptions } from './cards.js';
 import { plainText, spokenText } from './speech-text.js';
 import { speechPieces } from './speech-pieces.js';
+import { energyAt } from './energy.js';
+import { setupHello } from './hello-ui.js';
 import { setupExtras } from './extras.js';
 
 const app = {
@@ -640,6 +642,7 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
     return;
   }
   if (app.sleepy) return toast(`${app.nick} is asleep until tomorrow`);
+  app.hello?.sent();
   const doing = app.bear.doing?.() || null;
   app.bear.expect?.();
   app.bear.herWords?.(`${text} `, nameWords());
@@ -660,6 +663,8 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
   let toSay = '';
   let tone = '';
   let spokenFed = 0; // how much of what he says aloud has gone into sentence
+  // late at night he sounds it, unless he marks a feeling of his own
+  if (!tone && app.energy < 0.45) tone = 'drowsy';
   let replied = false;
   // His words show as his voice starts (or after a moment without it); he stops "thinking" then too.
   const words = revealer(() => (app.awaiting = false), { quiet: !voiced });
@@ -667,11 +672,26 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
   // He says the whole reply in one go, so it flows like one thought in one voice (sentence by sentence, the
   // voice shifted between sentences). A long one (a story) goes in pieces: a short first one, so he starts soon,
   // then big ones (fewer seams, and each piece is one of the speech service's 100 requests a day).
+  // His face and body go with it: a feeling he marked ([[happy]]) shows when his voice gets to it, not while the
+  // words are still being written, and his hands and head move with the words as he says them.
   let saidLast = '';
+  const held = [];
+  const express = (cues) => cues.forEach((cue) => app.fx({ type: 'express', mood: cue, action: cue }));
+  const showHeld = () => express(held.splice(0));
   const sayNow = () => {
     if (voiced && toSay.trim() && !stop.signal.aborted) {
       for (const piece of speechPieces(toSay, saidLast ? 1000 : 480)) {
-        lastPiece = app.speak(piece, null, { tone, her: text }, { onVoice: () => words.voice() });
+        // (if this piece's voice does not come, its feelings show when it gives up)
+        const cues = held.splice(0);
+        const feel = () => express(cues.splice(0));
+        lastPiece = app.speak(piece, null, { tone, her: text }, {
+          onVoice: () => {
+            words.voice();
+            feel();
+            app.bear.speech?.(piece, { cps: REVEAL_CPS - 1 });
+          },
+        });
+        lastPiece.then(feel);
         saidLast = piece;
       }
     }
@@ -713,7 +733,8 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
           }
           const cue = pending.slice(i + 2, j).trim().toLowerCase();
           if (SPOKEN_TONES.has(cue)) tone = cue;
-          app.fx({ type: 'express', mood: cue, action: cue });
+          if (voiced) held.push(cue);
+          else app.fx({ type: 'express', mood: cue, action: cue });
           pending = pending.slice(j + 2);
         }
         if (pending.indexOf('[[') < 0) {
@@ -739,9 +760,11 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
     if (!spokenFed && shown.trim() && voiced) sentence = plainText(shown).split('\n')[0].slice(0, 200);
     if (sentence.trim()) flushSentence(true);
     sayNow();
+    if (held.length) lastPiece.then(showHeld);
     // When he has finished saying it, all of it is showing (whatever the pace).
     lastPiece.then(() => words.all());
   } catch {
+    showHeld();
     words.all();
     if (!stop.signal.aborted) toast('Could not reach the server');
   } finally {
@@ -1104,6 +1127,14 @@ function timeOfDay() {
   app.world?.room.setSky?.(cls.slice(4));
   const dark = cls === 'sky-night' || document.body.classList.contains('bedtime');
   document.querySelector('meta[name=theme-color]').content = dark ? '#2a2529' : '#efe8dd';
+  // How lively he is now (energy.js): late at night a softer, drowsier face and slower breathing; brightest in
+  // the late morning. (?energy=0.3 for screenshots.)
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const e = +(new URLSearchParams(location.search).get('energy') || '') || energyAt(d.getHours() + d.getMinutes() / 60, { day: today, weather: w?.kind || '' });
+  app.energy = e;
+  app.bear?.setEnergy?.(e);
+  if (!document.body.classList.contains('bedtime')) app.bear?.setBaseMood?.(e < 0.45 ? 'drowsy' : 'neutral');
 }
 app.timeOfDay = timeOfDay;
 app.startVoice = () => startVoice();
@@ -1393,7 +1424,8 @@ async function boot() {
   $('#buildPill').onclick = () => app.workshop.show();
 
   requestAnimationFrame(tick);
-  setTimeout(() => app.bear.act('wave'), 600);
+  // He looks up when she opens the app or comes back to it, and says hello after a while away (hello-ui.js).
+  app.hello = setupHello(app);
   // Hands-free: "Hey Ignacious" heard on this device starts a conversation.
   app.wake = new Wake(app, () => {
     if (app.session.on || app.sleepy) return;

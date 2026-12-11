@@ -37,11 +37,13 @@ import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js
 import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
-import { selfRoutes, initSelf, onSelfEvent, noteFriction } from './selfwork.js';
+import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn } from './selfwork.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
 import { takeLastTyped, herWords, MAX_TYPED } from './memory.js';
+import { hello } from './hello.js';
+import { didPastime } from './hisday.js';
 import { chatRange, chatSince, listChats, newChat, nameWaitingChats } from './chats.js';
 import { allLists, getList, changeList, publicList } from './lists.js';
 import { suggestReplies } from './suggest.js';
@@ -441,6 +443,19 @@ async function api(req, res, url, p, m) {
 
   // Follow-ups she might tap under his last typed answer (suggest.js).
   if (p === '/api/chat/suggest' && m === 'POST') return sendJSON(res, 200, { chips: await suggestReplies() });
+  // She opened the app, or came back to it after a while: his hello (hello.js).
+  if (p === '/api/hello' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    const doing = b.doing && typeof b.doing === 'object' ? { kind: String(b.doing.kind || ''), ago: +b.doing.ago } : null;
+    return sendJSON(res, 200, await hello({ away: Math.max(0, Math.min(90 * 86400_000, +b.away || 0)), doing, senses: typeof b.senses === 'string' ? clip(b.senses, 160) : '' }));
+  }
+  // Something he did on her screen has ended (a pastime, a visit to his furniture): his own life moves on.
+  if (p === '/api/hisday/did' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    const list = (Array.isArray(b.done) ? b.done : []).slice(0, 6);
+    for (const d of list) didPastime(String(d?.kind || '').slice(0, 40), +d?.secs);
+    return sendJSON(res, 200, { ok: true });
+  }
 
   // Her Google account (google.js). The sign-in is done on this computer: Google sends it back to 127.0.0.1.
   if (p === '/api/google' && m === 'GET') return sendJSON(res, 200, { ...googleStatus(), here: isLocal(req) });
@@ -535,6 +550,8 @@ async function api(req, res, url, p, m) {
       s.send('error', { kind, message: clip(e.message, 200) });
       if (kind === 'error' && !e.cancelled) noteFriction('failed', { text: clip(e.message, 160) });
     }
+    // Every typed turn counts, so a week from now he can tell whether a change made something happen less often.
+    noteTurn(first, !body.image && !body.images?.length && !picIds?.length && !docIds?.length);
     return s.end();
   }
 

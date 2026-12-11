@@ -289,10 +289,13 @@ export class SpeechActor {
   }
 
   // A piece of streaming transcript. Words are only read once they are complete (a space or punctuation
-  // follows), so a word split across chunks is never misread.
-  feed(text, t) {
+  // follows), so a word split across chunks is never misread. cps: the words are not arriving as he says them
+  // (a typed reply, handed over a piece at a time as his voice starts it): spread them at that speaking pace.
+  feed(text, t, cps = 0) {
     if (!text) return;
     this.heardAt = t;
+    this.cap = cps ? 60 : 6;
+    if (cps) text += ' ';
     this.buf += text;
     const cut = Math.max(this.buf.lastIndexOf(' '), this.buf.lastIndexOf('\n'), ...'?!.,;:'.split('').map((c) => this.buf.lastIndexOf(c)));
     if (cut < 0) {
@@ -304,8 +307,9 @@ export class SpeechActor {
     let delay = 0.12;
     for (const m of done.matchAll(WORD)) {
       this.token(m[0], t + delay);
-      delay += 0.11; // words arrive in bursts; spread their cues roughly at speaking pace
+      delay += cps ? (m[0].length + 1) / cps : 0.11; // words arrive in bursts; spread their cues roughly at speaking pace
     }
+    if (cps) this.heardAt = t + delay;
   }
 
   token(raw, at) {
@@ -345,7 +349,7 @@ export class SpeechActor {
   cue(name, at, chance, extra) {
     if (Math.random() > chance) return;
     this.queue.push({ at, name, ...extra });
-    if (this.queue.length > 6) this.queue.shift();
+    if (this.queue.length > (this.cap || 6)) this.queue.shift();
   }
 
   // Starts the cues that are due. start(name, opts) begins a gesture; armsBusy() says if his arms are in use.

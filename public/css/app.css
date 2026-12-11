@@ -1245,3 +1245,29 @@ a.google-btn .g-logo { flex: none; display: block; }
 .self-book summary::-webkit-details-marker { display: none; }
 .self-book summary::before { content: ''; width: 7px; height: 7px; flex: none; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s var(--ease); }
 .self-book[open] > summary::before { transform: rotate(45deg); }
+.self-good { display: flex; gap: 6px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; color: var(--forest); }
+.self-good .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.self-asked { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; line-height: 1.4; color: var(--ink-2); margin: 4px 0 8px; }
+.self-asked .ic, .self-quiet .ic { width: 14px; height: 14px; flex: none; margin: 0 5px -2px 0; }
+.self-asked .ic { margin: 2px 0 0; }
+.self-asks { margin: 4px 0 8px; padding-left: 18px; color: var(--ink-2); line-height: 1.4; }
+.self-revise { margin: 10px 0 0; }
+.self-revise summary { cursor: pointer; color: var(--ink-2); font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 6px; list-style: none; }
+.self-revise summary::-webkit-details-marker { display: none; }
+.self-revise summary .ic { width: 15px; height: 15px; }
+.self-revise textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; resize: vertical; background: var(--paper, #fff); color: var(--ink); }
+.self-revise .teach-row .self-quiet { margin: 0; }
+.self-clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 150px)); gap: 10px; margin: 8px 0 10px; }
+.self-line { display: flex; gap: 6px; align-items: flex-start; }
+.self-line .ic { width: 14px; height: 14px; flex: none; margin: 2px 0 0; }
+.self-clip { margin: 0; position: relative; cursor: pointer; }
+.self-clip img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #fff; display: block; }
+.self-clip figcaption { font-size: 12.5px; color: var(--ink-3); line-height: 1.35; margin-top: 4px; }
+.self-play { position: absolute; left: 8px; top: 8px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; display: flex; align-items: center; justify-content: center; transition: opacity 0.15s var(--ease); }
+.self-play .ic { width: 14px; height: 14px; }
+.self-clip.playing .self-play { opacity: 0; }
+.self-clip:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; border-radius: 10px; }
+.self-night { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0 4px; font-size: 14.5px; cursor: pointer; }
+.self-night input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--forest); }
+.self-night > span { display: flex; flex-direction: column; }
+.self-night .self-quiet { margin: 2px 0 0; }

@@ -17,6 +17,7 @@ import { updateLifemap, lifemapBrief } from './lifemap.js';
 import { reviewConversation, talkbookLines } from './talkbook.js';
 import { logGap, spotPatterns, gapsBrief, needsBrief, answersFromReview } from './gaps.js';
 import { canOffer, recordOffer, ideaKey, declinedIdeas, wasDeclined, offers } from './offers.js';
+import { diary, history, writeDiaryEntry } from './memory.js';
 
 const FILE = dataPath('intentions.json');
 const KINDS = ['ask', 'mention', 'kind', 'offer'];
@@ -204,6 +205,19 @@ export async function afterConversation({ now = Date.now() } = {}) {
 }
 
 onConversationEnd((o) => afterConversation(o));
+
+// Typed chats go in his diary too (a call writes its own entry when it ends: live.js), so his diary, the morning
+// hello, bedtime and the nightly reflection know about them: what was typed since his last entry, once there is
+// a real conversation in it, at most one entry every two hours.
+export async function typedDiary({ now = Date.now() } = {}) {
+  const d = diary();
+  const lastAt = d.length ? Date.parse(d.at(-1).at) || 0 : 0;
+  if (now - lastAt < 2 * 3600_000 || spendToday().sleepy) return null;
+  const turns = history().filter((t) => t.via === 'text' && Date.parse(t.at) > lastAt);
+  if (turns.length < 6 || turns.filter((t) => t.role === 'user').length < 3) return null;
+  return writeDiaryEntry(turns.slice(-40));
+}
+onConversationEnd((o) => typedDiary(o));
 setChannel('intentionsToday', () => intentionsLine());
 
 routine('nightly-reflect', {

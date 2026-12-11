@@ -6,7 +6,9 @@
 import { config } from './config.js';
 import { clip, readJSON, dataPath } from './util.js';
 import { parts } from './clock.js';
-import { weatherLine } from './weather.js';
+import { weatherLine, weatherKindNow } from './weather.js';
+import { energyAt, energyWord } from '../public/js/energy.js';
+import { hisDayLine, doingWords } from './hisday.js';
 import { calendarLine } from './calendar.js';
 import { listsLine } from './lists.js';
 import { listSkills, manifestOf, getStorage } from './skills.js';
@@ -14,6 +16,7 @@ import { runAbility } from './abilities.js';
 import { highlights } from './lifemap.js';
 import { lastTopic } from './talkbook.js';
 import { intentionsLine } from './reflect.js';
+import { history } from './memory.js';
 
 const DAY = 86400_000;
 
@@ -31,6 +34,17 @@ export function timeLine(now = Date.now(), tz = config().timezone) {
   const day = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(now));
   const time = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(now));
   return `It is ${partOfDay(p.hh)} for her: ${time} on ${day} (${tz}).`;
+}
+
+// How lively he feels at this hour (the same curve his body follows on her screen: energy.js). Only said when
+// it is not his everyday self: sleepy or drowsy late at night, bright in the late morning.
+export function energyLine(now = Date.now(), tz = config().timezone, weather = weatherKindNow()) {
+  const p = parts(new Date(now), tz);
+  const word = energyWord(energyAt(p.hh + p.mm / 60, { day: p.date, weather }));
+  if (word === 'sleepy' || word === 'drowsy')
+    return `How you feel right now: ${word} (it is late, and your body on her screen is yawning and slow). Let it show a little (softer, shorter, a yawn now and then, wanting to cosy up), but stay fully there for her; if she needs you, you are wide awake for her.`;
+  if (word === 'bright') return 'How you feel right now: bright and full of beans. Let it show a little (a bit more playful and quick), without overdoing it.';
+  return '';
 }
 
 // Today's calendar with what is already behind her marked, so at 6 PM he never says "before your 2 PM
@@ -81,7 +95,12 @@ const DOING = {
   'visit-stroll': 'pottering about your room',
 };
 export function doingLine(d) {
-  const what = DOING[d?.kind];
+  let what = DOING[d?.kind];
+  if (what) {
+    try {
+      what = doingWords(d.kind) || what;
+    } catch {}
+  }
   if (!what || !(+d.ago >= 0) || +d.ago > 120) return '';
   return `When she started talking you were ${what}, there on her screen (you stopped for her). It really happened and she may have seen it: mention it only when it fits, or if she asks what you've been up to.`;
 }
@@ -190,6 +209,16 @@ export function openLoopLines({ now = Date.now() } = {}) {
     .map((l) => `${clip(l.about, 80)}${l.when ? ` (${/^\d{4}-\d{2}-\d{2}/.test(l.when) ? fmt(`${l.when.slice(0, 10)}T12:00:00Z`) : clip(l.when, 20)})` : ''}; you'll ask how it went ${Date.parse(l.at) < now ? 'about now' : `on ${fmt(l.at)}`}`);
 }
 
+// The hello he showed when she opened the app (hello.js), if it was in the last 20 minutes and nothing has been
+// said since: what she types next carries on from it.
+export function helloLine({ now = Date.now() } = {}) {
+  const h = readJSON(dataPath('hello.json'), null);
+  if (!h?.text || now - h.at > 20 * 60_000) return '';
+  const last = Date.parse(history().at(-1)?.at || '') || 0;
+  if (last > h.at) return '';
+  return `When she opened the app ${Math.max(1, Math.round((now - h.at) / 60000))} min ago you said hello (it showed next to you on her screen): «${clip(h.text, 200)}». Don't greet her again; carry on from there.`;
+}
+
 function lastTalk({ now = Date.now() } = {}) {
   const t = lastTopic();
   if (!t?.text || now - Date.parse(t.at) > 10 * DAY) return '';
@@ -199,8 +228,14 @@ function lastTalk({ now = Date.now() } = {}) {
 }
 
 // The snapshot as lines. text: what she just said (typed chat), to pick the people that matter.
-export function situationLines({ now = Date.now(), senses = '', text = '', doing = null } = {}) {
+export function situationLines({ now = Date.now(), senses = '', text = '', doing = null, hello = true } = {}) {
   const out = [timeLine(now)];
+  const hi = hello ? helloLine({ now }) : '';
+  if (hi) out.push(hi);
+  const feel = energyLine(now);
+  if (feel) out.push(feel);
+  const life = hisDayLine({ now });
+  if (life) out.push(life);
   const wx = weatherLine();
   if (wx) out.push(wx);
   const day = markPastEvents(calendarLine(now), now);

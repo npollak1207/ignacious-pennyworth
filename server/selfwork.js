@@ -34,13 +34,14 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import puppeteer from 'puppeteer-core';
+import { WebSocketServer, WebSocket } from 'ws';
 import { generate, models } from './workshop-ai.js';
-import { config } from './config.js';
+import { config, updateConfig } from './config.js';
 import { ROOT, dataPath, readJSON, writeJSON, readBody, sendJSON, clip, log, sleep } from './util.js';
 import { applyEdits } from './patch.js';
 import { chromePath } from './harness.js';
 import { deliver, routine } from './moments.js';
-import { record, spendToday } from './gemini.js';
+import { record, spendToday, pcmToWav, TTS_BACKUPS } from './gemini.js';
 import { addNotes, relevantNotes, notes, removeNote, toolkit, findTool, saveTool, toolLine } from './selfbook.js';
 import { canOffer, recordOffer, recordAnswer, wasDeclined } from './offers.js';
 
@@ -68,10 +69,15 @@ const PROTECTED = [
 export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
 
 // voices: recordings of his voice per piece of work (her daily speech quota is shared with the real him).
-const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6, voices: 8, talks: 12 };
-const budgetUsd = () => +config().budget?.perSelfUsd || 3;
-// Of that, what the test copy of him may spend on Google's models (talking, his voice).
-const testBudget = () => Math.min(budgetUsd(), +config().budget?.perSelfTestUsd || 0.75);
+// calls: test calls per piece of work (callSeconds each at most); clipMs: the longest motion clip.
+const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6, voices: 8, talks: 12, calls: 2, callSeconds: 90, clipMs: 6000 };
+// A piece of work's budget (a night's work has a smaller one); a request to change it gets a budget of its own.
+const budgetUsd = (j) => +j?.capUsd || +config().budget?.perSelfUsd || 3;
+const spent = (j) => (j.usd || 0) - (j.runStartUsd || 0);
+// Of that, what the test copy of him may spend on Google's models (talking, his voice, calls), and what the
+// conversation checks may (they compare his replies before and after a change to how he talks).
+const testBudget = (j) => Math.min(budgetUsd(j), +config().budget?.perSelfTestUsd || 0.75);
+const checkBudget = (j) => Math.min(budgetUsd(j), +config().budget?.perSelfCheckUsd || 1.25);
 
 // ---------- jobs ----------
 const jobsFile = () => dataPath('self', 'jobs.json');
@@ -102,7 +108,7 @@ function emit(ev) {
 // What the app sees of a job (no paths).
 export function publicJob(j) {
   if (!j) return null;
-  const { wt, dir, feed, watch, ...rest } = j;
+  const { wt, dir, feed, watch, prevReady, ...rest } = j;
   return { ...rest, feed: (feed || []).slice(-60), ...(watch ? { watch: { until: watch.until, done: watch.done, flagged: watch.flagged } } : {}) };
 }
 function changed(j) {
@@ -130,13 +136,13 @@ function me() {
 }
 
 // ---------- the sandbox ----------
-function profile(j) {
+function profile(j, wt = j.wt) {
   const q = (p) => JSON.stringify(p);
   const nodeHome = path.resolve(path.dirname(fs.realpathSync(process.execPath)), '..');
   const modules = fs.realpathSync(path.join(REPO, 'node_modules'));
   // (Apple's git is a small launcher that finds the real one through xcode-select: those paths are readable too,
   // so tests can make throwaway repos.)
-  const reads = ['/usr', '/bin', '/sbin', '/System', '/Library', '/opt/homebrew', '/usr/local', '/private/etc', '/private/var/db/timezone', '/private/var/db/xcode_select_link', '/private/var/select', '/Applications/Xcode.app', '/dev', nodeHome, modules, j.wt, j.dir].filter((p) => fs.existsSync(p));
+  const reads = ['/usr', '/bin', '/sbin', '/System', '/Library', '/opt/homebrew', '/usr/local', '/private/etc', '/private/var/db/timezone', '/private/var/db/xcode_select_link', '/private/var/select', '/Applications/Xcode.app', '/dev', nodeHome, modules, wt, j.dir].filter((p) => fs.existsSync(p));
   return `(version 1)
 (deny default)
 (allow process-exec process-fork)
@@ -159,11 +165,11 @@ function sandboxEnv(j, extra = {}) {
   return { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, TMPDIR: `${tmp}/`, LANG: 'en_US.UTF-8', BEAR_IN_SANDBOX: '1', ...extra };
 }
 // Starts argv in the sandbox in his copy of the code. CPU time and open files are limited there too.
-function sandboxSpawn(j, argv, { env = {}, out = 'pipe' } = {}) {
-  const sb = path.join(j.dir, 'sandbox.sb');
-  fs.writeFileSync(sb, profile(j));
+function sandboxSpawn(j, argv, { env = {}, out = 'pipe', wt = j.wt } = {}) {
+  const sb = path.join(j.dir, wt === j.wt ? 'sandbox.sb' : 'sandbox-base.sb');
+  fs.writeFileSync(sb, profile(j, wt));
   const guard = 'ulimit -t 900 2>/dev/null; ulimit -n 512 2>/dev/null; exec "$@"';
-  return spawn(SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', ...argv], { cwd: j.wt, env: sandboxEnv(j, env), detached: true, stdio: ['ignore', out, out] });
+  return spawn(SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', ...argv], { cwd: wt, env: sandboxEnv(j, env), detached: true, stdio: ['ignore', out, out] });
 }
 function sandboxRun(j, argv, { timeoutSec = 120, env = {} } = {}) {
   return new Promise((resolve) => {
@@ -202,10 +208,17 @@ async function prepareCopy(j) {
   fs.mkdirSync(path.join(j.dir, 'shots'), { recursive: true });
   fs.mkdirSync(path.dirname(j.wt), { recursive: true });
   await git(['worktree', 'prune']).catch(() => {});
-  await git(['worktree', 'add', '-q', '-b', j.branch, j.wt, j.base]);
+  // (Again, for a change she asked for: the branch starts from the same place, with his earlier work in it,
+  // not yet committed, so it reads as his change and goes in as one commit.)
+  await git(['worktree', 'add', '-q', '-B', j.branch, j.wt, j.base]);
   fs.symlinkSync(fs.realpathSync(path.join(REPO, 'node_modules')), path.join(j.wt, 'node_modules'));
   j.wt = fs.realpathSync(j.wt);
   j.dir = fs.realpathSync(j.dir);
+  if (j.prevReady?.commit) {
+    await git(['cherry-pick', '--no-commit', j.prevReady.commit], j.wt);
+    await git(['reset', '-q'], j.wt);
+    for (const f of await changedFiles(j)) touch(j, f.rel);
+  }
 }
 async function removeCopy(j) {
   if (!j.wt) return;
@@ -253,6 +266,8 @@ async function codeMap(j) {
 // It passes on model requests and nothing else (no files, no caches, no calls), counts what they cost against
 // this piece of work, and says no once the test copy's budget, his voice recordings or today's budget run out.
 const MODEL_CALL = /^\/v1beta\/models\/[\w.-]+:(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)$/;
+// (Google's library asks for a call at its base address + /ws/…, so the path starts with two slashes.)
+const LIVE_CALL = /^\/+ws\/google\.ai\.generativelanguage\.v1beta\.GenerativeService\.BidiGenerateContent$/;
 function readRaw(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -287,7 +302,15 @@ export function lastUsage(text) {
 async function startGate(j) {
   const r = live.get(j.id);
   if (r.gate) return r.gate;
-  const gate = { token: crypto.randomBytes(18).toString('base64url'), usd: 0, calls: 0, voices: 0, refused: [] };
+  // Two tokens: the test copy of his changed code, and the copies the conversation checks use (their own budget).
+  const gate = { token: crypto.randomBytes(18).toString('base64url'), checkToken: crypto.randomBytes(18).toString('base64url'), usd: 0, checkUsd: 0, calls: 0, voices: 0, liveCalls: 0, callOpen: false, refused: [] };
+  const over = (kind) => spendToday().sleepy || spent(j) >= budgetUsd(j) || (kind === 'check' ? gate.checkUsd >= checkBudget(j) : gate.usd >= testBudget(j));
+  const charge = (kind, model, usage) => {
+    const usd = usage ? record('self', model, usage) : 0;
+    if (kind === 'check') gate.checkUsd += usd;
+    else gate.usd += usd;
+    j.usd += usd;
+  };
   const no = (res, code, message) => {
     if (code === 429) gate.refused.push(message);
     res.writeHead(code, { 'content-type': 'application/json' });
@@ -296,11 +319,13 @@ async function startGate(j) {
   gate.server = http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, 'http://gate');
-      if (req.method !== 'POST' || !MODEL_CALL.test(u.pathname) || req.headers['x-goog-api-key'] !== gate.token) return no(res, 403, 'Only model requests from the test copy pass here.');
+      const key = req.headers['x-goog-api-key'];
+      const kind = key === gate.token ? 'test' : key === gate.checkToken ? 'check' : null;
+      if (req.method !== 'POST' || !MODEL_CALL.test(u.pathname) || !kind) return no(res, 403, 'Only model requests from the test copy pass here.');
       const model = u.pathname.split('/')[3].split(':')[0];
       const voice = /tts/i.test(model);
       if (spendToday().sleepy) return no(res, 429, 'quota: today’s budget is used up');
-      if (gate.usd >= testBudget() || j.usd >= budgetUsd()) return no(res, 429, `quota: the test copy of you has used its $${testBudget().toFixed(2)} for this piece of work`);
+      if (over(kind)) return no(res, 429, `quota: the test copy of you has used its budget for this piece of work`);
       if (voice && gate.voices >= LIMITS.voices) return no(res, 429, `quota: at most ${LIMITS.voices} recordings of your voice per piece of work (her daily speech quota is shared)`);
       const body = await readRaw(req, 25e6);
       gate.calls++;
@@ -319,19 +344,72 @@ async function startGate(j) {
         tail = (tail + Buffer.from(chunk).toString('utf8')).slice(-65_536);
       }
       res.end();
-      const usage = lastUsage(tail);
-      const usd = usage ? record('self', model, usage) : 0;
-      gate.usd += usd;
-      j.usd += usd;
+      charge(kind, model, lastUsage(tail));
     } catch (e) {
       if (!res.headersSent) no(res, 502, `the gatekeeper could not reach Google: ${clip(e.message, 160)}`);
       else res.end();
     }
   });
+  // Calls: only while he is making a test call (call_myself), so his page opening cannot start one by itself.
+  // The call is passed through as it is, both ways; what it costs comes in its usage messages.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  gate.server.on('upgrade', (req, socket, head) => {
+    // (not new URL(): an address that starts with // would be read as a host name)
+    const [where, query = ''] = String(req.url || '').split('?');
+    const refuse = (code, why) => (socket.write(`HTTP/1.1 ${code} ${why}\r\n\r\n`), socket.destroy());
+    if (!LIVE_CALL.test(where) || new URLSearchParams(query).get('key') !== gate.token || !gate.callOpen) return refuse(403, 'Forbidden');
+    if (over('test') || gate.liveCalls >= LIMITS.calls * 2) return gate.refused.push('quota: no more calls in this piece of work'), refuse(429, 'Too Many Requests');
+    gate.liveCalls++;
+    wss.handleUpgrade(req, socket, head, (client) => relayCall(j, gate, client, charge, over));
+  });
   await new Promise((resolve) => gate.server.listen(0, '127.0.0.1', resolve));
   gate.port = gate.server.address().port;
   r.gate = gate;
   return gate;
+}
+function relayCall(j, gate, client, charge, over) {
+  const up = new WebSocket(`${selfHooks.google.replace(/^http/, 'ws')}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY || '')}`);
+  const waiting = [];
+  let model = config().models.live;
+  const code = (c) => (c >= 1000 && c < 5000 && ![1004, 1005, 1006, 1015].includes(c) ? c : 1000);
+  const end = () => {
+    for (const s of [client, up]) {
+      try {
+        s.close();
+      } catch {}
+    }
+  };
+  const timer = setTimeout(end, (LIMITS.callSeconds + 30) * 1000);
+  client.on('message', (data, isBinary) => {
+    if (!isBinary && data.length < 200_000) model = /"model"\s*:\s*"(?:models\/)?([\w.-]+)"/.exec(data.toString())?.[1] || model;
+    if (up.readyState === 1) up.send(data, { binary: isBinary });
+    else waiting.push([data, isBinary]);
+  });
+  up.on('open', () => {
+    for (const [d, b] of waiting.splice(0)) up.send(d, { binary: b });
+  });
+  up.on('message', (data, isBinary) => {
+    if (client.readyState === 1) client.send(data, { binary: isBinary });
+    if (data.length > 4_000_000) return;
+    const s = data.toString();
+    if (!s.includes('"usageMetadata"')) return;
+    charge('test', model, lastUsage(s));
+    if (over('test')) end();
+  });
+  up.on('close', (c, reason) => {
+    clearTimeout(timer);
+    try {
+      client.close(code(c), String(reason || '').slice(0, 120));
+    } catch {}
+  });
+  client.on('close', () => {
+    clearTimeout(timer);
+    try {
+      up.close();
+    } catch {}
+  });
+  up.on('error', end);
+  client.on('error', end);
 }
 function stopGate(j) {
   const g = live.get(j.id)?.gate;
@@ -365,7 +443,15 @@ async function ensureServer(j, { fresh = false } = {}) {
   const r = live.get(j.id);
   if (r.server && !fresh && r.server.gen === j.serverGen && r.server.child.exitCode === null) return r.server;
   await stopServer(j);
-  const data = path.join(j.dir, 'data', 'bear');
+  const gate = await startGate(j);
+  r.server = { ...(await startCopy(j, { name: 'bear', token: gate.token })), gen: j.serverGen };
+  return r.server;
+}
+// A copy of him in the sandbox: his code (or the code before his change, for the conversation checks), fresh
+// made-up data, and the gate's token instead of a key.
+async function startCopy(j, { name, token, wt = j.wt }) {
+  const gate = await startGate(j);
+  const data = path.join(j.dir, 'data', name);
   fs.rmSync(data, { recursive: true, force: true });
   fs.mkdirSync(data, { recursive: true });
   const c = config();
@@ -384,13 +470,13 @@ async function ensureServer(j, { fresh = false } = {}) {
     selfRepair: false,
     selfWork: false,
   });
-  const gate = await startGate(j);
   const port = await freePort();
-  const logFile = path.join(j.dir, 'tmp', 'test-copy.log');
+  const logFile = path.join(j.dir, 'tmp', name === 'bear' ? 'test-copy.log' : `${name}-copy.log`);
   const fd = fs.openSync(logFile, 'w');
   const child = sandboxSpawn(j, [process.execPath, 'server/index.js'], {
-    env: { PORT: String(port), BEAR_DATA_DIR: data, GEMINI_API_KEY: gate.token, GEMINI_BASE_URL: `http://127.0.0.1:${gate.port}` },
+    env: { PORT: String(port), BEAR_DATA_DIR: data, GEMINI_API_KEY: token, GEMINI_BASE_URL: `http://127.0.0.1:${gate.port}` },
     out: fd,
+    wt,
   });
   fs.closeSync(fd);
   const t0 = Date.now();
@@ -398,10 +484,7 @@ async function ensureServer(j, { fresh = false } = {}) {
     if (child.exitCode !== null) break;
     try {
       const res = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
-      if (res.ok) {
-        r.server = { child, port, gen: j.serverGen, log: logFile };
-        return r.server;
-      }
+      if (res.ok) return { child, port, log: logFile };
     } catch {}
     await sleep(300);
   }
@@ -432,7 +515,7 @@ const VIEWS = {
 };
 // Opens his page in the test copy, runs js there (an async function body; `app` is the app), waits, and takes
 // pictures. Only the test copy can be reached from the page; his voice is not asked for.
-async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1, every_ms = 600, label = '' } = {}) {
+async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1, every_ms = 600, label = '', video_ms = 0 } = {}) {
   const srv = await ensureServer(j);
   const b = await browser(j);
   const page = await b.newPage();
@@ -478,9 +561,15 @@ async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1,
       (j.shots ||= []).push({ n: k, view, label: clip(label, 120), at: Date.now() });
       taken.push({ n: k, data: buf.toString('base64') });
     }
+    let clipped = null;
+    if (+video_ms > 0) {
+      if (!n && String(js).trim()) await sleep(500);
+      clipped = await recordClip(j, page, { ms: Math.max(500, Math.min(LIMITS.clipMs, +video_ms)), label });
+      if (clipped) taken.push({ n: `clip ${clipped.n}`, data: clipped.sheet, caption: `Clip ${clipped.n}: ${clipped.frames} frames in order (left to right, then down), ${clipped.everyMs} ms apart:` });
+    }
     let shown = value === undefined ? undefined : JSON.stringify(value);
     if (shown && shown.length > 6000) shown = shown.slice(0, 6000) + '…(cut)';
-    return { value: shown, errors: [...new Set(errors)].slice(0, 12), console: logs.slice(0, 20), taken };
+    return { value: shown, errors: [...new Set(errors)].slice(0, 12), console: logs.slice(0, 20), taken, clip: clipped ? { n: clipped.n, frames: clipped.frames, every_ms: clipped.everyMs } : undefined };
   } finally {
     await page.close().catch(() => {});
   }
@@ -507,6 +596,139 @@ const logSizeOf = (f) => {
     return 0;
   }
 };
+// One typed message to a copy of him (in a new conversation first, if asked), the way the app sends it.
+async function askCopy(port, text, { fresh = false } = {}) {
+  const t0 = Date.now();
+  let first = 0;
+  let reply = '';
+  let error = null;
+  const effects = new Set();
+  try {
+    if (fresh) await fetch(`http://127.0.0.1:${port}/api/chats/new`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const res = await fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(150_000) });
+    const dec = new TextDecoder();
+    let buf = '';
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const ev = /^event: (\w+)/m.exec(block)?.[1];
+        let d = {};
+        try {
+          d = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || '{}');
+        } catch {}
+        if (ev === 'delta') {
+          first ||= Date.now() - t0;
+          reply += d.text || '';
+        } else if (ev === 'fx') effects.add(String(d.type || d.kind || 'effect'));
+        else if (ev === 'error') error = clip(`${d.kind || ''} ${d.message || ''}`.trim(), 300);
+      }
+    }
+  } catch (e) {
+    error = clip(e.message, 300);
+  }
+  return { reply: clip(reply, 5000), first: first || null, total: Date.now() - t0, effects: [...effects].slice(0, 12), error };
+}
+
+// ---------- conversation checks ----------
+// A change to how he talks (his instructions, chat, memory, calls) is checked the way she would notice it: the
+// same few made-up messages go to him as he was and as he is now, each in a new conversation, and a judge who
+// does not know which is which says which reply is better. His replies from before are kept per version of his
+// code, so they are asked for once.
+const TALK = /^server\/(brain|live|memory|situation|talkbook|think|chats|suggest|taste|lifemap|reflect|loops)\.js$/;
+const SCENES = [
+  'Morning! I barely slept, the neighbours had a party until 3.',
+  'What is 15% of 64?',
+  'Can you tell me a very short bedtime story about a hedgehog?',
+  'I GOT THE JOB!!!',
+  'ugh, my sister cancelled on me again',
+  'What could I make for dinner with rice, eggs and a bit of spinach?',
+];
+async function repliesFrom(j, { name, wt }) {
+  const gate = await startGate(j);
+  const srv = await startCopy(j, { name, token: gate.checkToken, wt });
+  try {
+    const out = [];
+    for (const s of SCENES) out.push(await askCopy(srv.port, s, { fresh: true }));
+    return out;
+  } finally {
+    try {
+      process.kill(-srv.child.pid, 'SIGKILL');
+    } catch {}
+  }
+}
+async function baseReplies(j) {
+  const cache = dataPath('self', 'convo', `${j.base.slice(0, 12)}.json`);
+  const had = readJSON(cache, null);
+  if (Array.isArray(had) && had.length === SCENES.length && had.every((r) => r.reply && !r.error)) return had;
+  const wt = path.join(path.dirname(j.wt), `${j.id}-base`);
+  await git(['worktree', 'add', '-q', '--detach', wt, j.base]);
+  try {
+    fs.symlinkSync(fs.realpathSync(path.join(REPO, 'node_modules')), path.join(wt, 'node_modules'));
+    const out = await repliesFrom(j, { name: 'before', wt: fs.realpathSync(wt) });
+    if (out.every((r) => r.reply && !r.error)) writeJSON(cache, out);
+    return out;
+  } finally {
+    await git(['worktree', 'remove', '--force', wt]).catch(() => fs.rmSync(wt, { recursive: true, force: true }));
+  }
+}
+const middle = (xs) => {
+  const s = xs.filter((x) => x > 0).sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : null;
+};
+async function convoChecks(j) {
+  const before = await baseReplies(j);
+  const after = await repliesFrom(j, { name: 'after', wt: j.wt });
+  if ([...before, ...after].some((r) => /quota|budget|RESOURCE_EXHAUSTED|429/i.test(r.error || ''))) return { skipped: 'the budget for these checks ran out' };
+  if (before.some((r) => !r.reply)) return { skipped: 'he as he was did not answer every message' };
+  const pairs = SCENES.map((s, i) => ({ s, flip: Math.random() < 0.5, before: before[i], after: after[i] }));
+  const c = config();
+  const r = await selfHooks.generate({
+    model: config().models.selfReview || models().big,
+    kind: 'self-judge',
+    thinking: 'MEDIUM',
+    json: true,
+    maxOutputTokens: 4000,
+    signal: live.get(j.id)?.ctl.signal,
+    prompt: `${c.bearName || 'He'} is a teddy bear who lives in an app on her phone: her warm, gentle, playful and honest companion, a little old-fashioned, never long-winded unless she asks for a story. Below are messages she might send, each with two replies from him (two versions of his program). For each, which reply is better for her: more in character, fitting her message (tone, length, what she needs), correct and helpful? Say "same" when there is no real difference.\n\n${pairs
+      .map((p, i) => {
+        const [A, B] = p.flip ? [p.after, p.before] : [p.before, p.after];
+        return `${i + 1}. She wrote: «${p.s}»\nReply A: «${clip(A.reply || `(no reply: ${A.error || 'nothing came'})`, 1500)}»\nReply B: «${clip(B.reply || `(no reply: ${B.error || 'nothing came'})`, 1500)}»`;
+      })
+      .join('\n\n')}\n\nAnswer with JSON only: {"results": [{"n": 1, "better": "A" | "B" | "same", "why": "a few words"}]}`,
+  });
+  j.usd += r.usd || 0;
+  let v = null;
+  try {
+    v = JSON.parse(r.text);
+  } catch {
+    const m = /\{[\s\S]*\}/.exec(r.text || '');
+    v = m ? JSON.parse(m[0]) : null;
+  }
+  const results = Array.isArray(v?.results) ? v.results : [];
+  let better = 0;
+  let worse = 0;
+  const lost = [];
+  pairs.forEach((p, i) => {
+    const x = results.find((y) => +y.n === i + 1);
+    if (!x || x.better === 'same') return;
+    const newer = (x.better === 'A') === p.flip;
+    if (newer) better++;
+    else (worse++, lost.push(`«${p.s}»: ${clip(x.why || '', 200)}\n  before: «${clip(p.before.reply, 400)}»\n  now: «${clip(p.after.reply || p.after.error || '', 400)}»`));
+  });
+  const same = SCENES.length - better - worse;
+  const was = middle(before.map((x) => x.first));
+  const now = middle(after.map((x) => x.first));
+  const slower = was && now && now > was + 1500 && now > was * 1.5;
+  const summary = `Conversation checks (${SCENES.length} made-up messages, judged without knowing which is which): better in ${better}, the same in ${same}, worse in ${worse}${was && now ? `; first words after ${(was / 1000).toFixed(1)} s before, ${(now / 1000).toFixed(1)} s now (the middle)` : ''}`;
+  const problems = [];
+  if (worse >= 2 && worse > better) problems.push(`You answer worse than before in ${worse} of ${SCENES.length} conversation checks:\n- ${lost.join('\n- ')}`);
+  if (slower) problems.push(`You start answering more slowly than before: first words after ${(now / 1000).toFixed(1)} s (the middle of ${SCENES.length} messages), ${(was / 1000).toFixed(1)} s before.`);
+  return { summary, better, same, worse, problem: problems.join('\n\n') || null };
+}
+
 // Typed messages to the test copy, one after another (a conversation): each reply with the time to its first
 // words and to its end, what else it did (effects), and any problem it logged.
 async function talk(j, { messages = [], fresh = false } = {}) {
@@ -519,40 +741,11 @@ async function talk(j, { messages = [], fresh = false } = {}) {
   const turns = [];
   for (const text of said) {
     const from = logSizeOf(srv.log);
-    const t0 = Date.now();
-    let first = 0;
-    let reply = '';
-    let error = null;
-    const effects = new Set();
-    try {
-      const res = await fetch(`http://127.0.0.1:${srv.port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(150_000) });
-      const dec = new TextDecoder();
-      let buf = '';
-      for await (const chunk of res.body) {
-        buf += dec.decode(chunk, { stream: true });
-        let i;
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const block = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          const ev = /^event: (\w+)/m.exec(block)?.[1];
-          let d = {};
-          try {
-            d = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || '{}');
-          } catch {}
-          if (ev === 'delta') {
-            first ||= Date.now() - t0;
-            reply += d.text || '';
-          } else if (ev === 'fx') effects.add(String(d.type || d.kind || 'effect'));
-          else if (ev === 'error') error = clip(`${d.kind || ''} ${d.message || ''}`.trim(), 300);
-        }
-      }
-    } catch (e) {
-      error = clip(e.message, 300);
-    }
-    turns.push({ you_said: text, reply: clip(reply, 5000), first_words_ms: first || null, total_ms: Date.now() - t0, effects: [...effects].slice(0, 12), error, its_log: copyLogSince(srv, from) });
-    feed(j, 'talk', `“${clip(text, 80)}”${first ? ` (first words after ${(first / 1000).toFixed(1)} s)` : error ? ' (no reply)' : ''}`);
+    const a = await askCopy(srv.port, text);
+    turns.push({ you_said: text, reply: a.reply, first_words_ms: a.first, total_ms: a.total, effects: a.effects, error: a.error, its_log: copyLogSince(srv, from) });
+    feed(j, 'talk', `“${clip(text, 80)}”${a.first ? ` (first words after ${(a.first / 1000).toFixed(1)} s)` : a.error ? ' (no reply)' : ''}`);
   }
-  return { turns, test_copy_spent_usd: +gate.usd.toFixed(3), its_budget_usd: testBudget(), refused: gate.refused.slice(-3) };
+  return { turns, test_copy_spent_usd: +gate.usd.toFixed(3), its_budget_usd: testBudget(j), refused: gate.refused.slice(-3) };
 }
 
 // Numbers from a recording (16-bit WAV): its length, how loud it is and how steady, and its pauses. Loudness is in
@@ -627,7 +820,7 @@ export function measureWav(buf) {
 }
 // A fresh listener (who has not seen his work) hears the recording and says what it notices. (The big model: the
 // fast one, given a plain tone, said it heard a voice.)
-async function listener(j, wav, text, question) {
+async function listener(j, wav, { text = '', question = '', prompt = '' } = {}) {
   const r = await selfHooks.generate({
     model: config().models.selfListen || models().big,
     kind: 'self-listen',
@@ -636,7 +829,7 @@ async function listener(j, wav, text, question) {
     signal: live.get(j.id)?.ctl.signal,
     parts: [
       {
-        text: `You are listening to a recording of a character's voice (a teddy bear, made with text-to-speech) for someone improving how he sounds. The words he was meant to say:\n«${clip(text, 3000)}»\n\n${question ? `First answer this: ${clip(question, 500)}\n\n` : ''}Then say what sounds wrong, with the time in the recording for each: words cut off, skipped or added; pauses that are odd or too long; sudden changes in loudness, speed, pitch or voice (listen closely where one part joins the next); mispronunciations; a flat or robotic delivery. Be specific and brief. If it sounds natural, say so plainly.`,
+        text: prompt || `You are listening to a recording of a character's voice (a teddy bear, made with text-to-speech) for someone improving how he sounds. The words he was meant to say:\n«${clip(text, 3000)}»\n\n${question ? `First answer this: ${clip(question, 500)}\n\n` : ''}Then say what sounds wrong, with the time in the recording for each: words cut off, skipped or added; pauses that are odd or too long; sudden changes in loudness, speed, pitch or voice (listen closely where one part joins the next); mispronunciations; a flat or robotic delivery. Be specific and brief. If it sounds natural, say so plainly.`,
       },
       { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } },
     ],
@@ -668,11 +861,246 @@ async function listen(j, { text, tone, question, label } = {}) {
   const measured = measureWav(wav);
   let heard;
   try {
-    heard = await listener(j, wav, words, question);
+    heard = await listener(j, wav, { text: words, question });
   } catch (e) {
     heard = `(The listener could not answer: ${clip(e.message, 200)})`;
   }
   return { recording: k, took_ms: Date.now() - t0, measured, listener: heard, its_log: copyLogSince(srv, from), _audio: { n: k, data: wav.toString('base64') } };
+}
+
+// A few seconds of his page moving, as Chrome paints it: up to 16 frames, evenly spread, kept for her (a flipbook)
+// and drawn onto one sheet for him (in the page itself: there is no image library here).
+async function recordClip(j, page, { ms, label }) {
+  const cdp = await page.createCDPSession();
+  const frames = [];
+  cdp.on('Page.screencastFrame', (f) => {
+    frames.push({ data: f.data, t: (f.metadata?.timestamp || Date.now() / 1000) * 1000 });
+    cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+  });
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 65, everyNthFrame: 1 });
+  await sleep(ms);
+  await cdp.send('Page.stopScreencast').catch(() => {});
+  await cdp.detach().catch(() => {});
+  if (frames.length < 2) return null;
+  const want = Math.min(16, frames.length);
+  const picked = Array.from({ length: want }, (_, i) => frames[Math.round((i * (frames.length - 1)) / (want - 1))]);
+  const k = (j.clipCount = (j.clipCount || 0) + 1);
+  const dir = path.join(j.dir, 'shots', `clip-${k}`);
+  fs.mkdirSync(dir, { recursive: true });
+  picked.forEach((f, i) => fs.writeFileSync(path.join(dir, `${i}.jpg`), Buffer.from(f.data, 'base64')));
+  const everyMs = Math.round((picked.at(-1).t - picked[0].t) / (want - 1));
+  (j.clips ||= []).push({ n: k, label: clip(label, 120), frames: want, everyMs, at: Date.now() });
+  const sheet = await page.evaluate(async (list) => {
+    const imgs = await Promise.all(list.map(async (b64) => createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob())));
+    const cols = 4;
+    const w = 200;
+    const h = Math.round((imgs[0].height * w) / imgs[0].width);
+    const c = new OffscreenCanvas(cols * w, Math.ceil(imgs.length / cols) * h);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    imgs.forEach((im, i) => g.drawImage(im, (i % cols) * w, Math.floor(i / cols) * h, w, h));
+    const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, picked.map((f) => f.data));
+  return { n: k, frames: want, everyMs, sheet };
+}
+
+// ---------- a test call ----------
+// 16-bit samples and their rate, from a WAV or from Google's raw speech ("audio/L16;rate=24000").
+function samplesOf(buf, mime = '') {
+  if (buf.toString('ascii', 0, 4) === 'RIFF') {
+    let at = 12;
+    let rate = 24000;
+    while (at + 8 <= buf.length) {
+      const id = buf.toString('ascii', at, at + 4);
+      const size = buf.readUInt32LE(at + 4);
+      if (id === 'fmt ') rate = buf.readUInt32LE(at + 12);
+      if (id === 'data') return { rate, samples: new Int16Array(buf.buffer.slice(buf.byteOffset + at + 8, buf.byteOffset + at + 8 + (Math.min(size, buf.length - at - 8) & ~1))) };
+      at += 8 + size + (size % 2);
+    }
+  }
+  return { rate: +(/rate=(\d+)/.exec(mime)?.[1] || 24000), samples: new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + (buf.length & ~1))) };
+}
+function resample(s, from, to) {
+  if (from === to) return s;
+  const out = new Int16Array(Math.floor((s.length * to) / from));
+  for (let i = 0; i < out.length; i++) {
+    const x = (i * from) / to;
+    const a = Math.floor(x);
+    const s0 = s[a] || 0;
+    out[i] = Math.round(s0 + ((s[a + 1] ?? s0) - s0) * (x - a));
+  }
+  return out;
+}
+// Her side of a test call: a line said by another voice (not his), through the gatekeeper, at 16 kHz like a mic.
+async function herLine(j, text) {
+  const gate = live.get(j.id).gate;
+  const voice = config().voice === 'Kore' ? 'Aoede' : 'Kore';
+  let last = '';
+  for (const model of [...new Set([config().models.tts, ...TTS_BACKUPS])]) {
+    const res = await fetch(`http://127.0.0.1:${gate.port}/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': gate.token },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: `Say this the way a young woman talks to a friend on the phone, naturally: ${text}` }] }],
+        generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const r = await res.json().catch(() => ({}));
+    const part = r.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+    if (part) {
+      const { rate, samples } = samplesOf(Buffer.from(part.inlineData.data, 'base64'), part.inlineData.mimeType);
+      return resample(samples, rate, 16000);
+    }
+    last = r.error?.message || `status ${res.status}`;
+    if (res.status !== 429 && res.status !== 404) break;
+  }
+  throw new Error(`her line could not be said: ${clip(last, 200)}`);
+}
+// The call itself, the way her phone has it: a socket to /live, her voice in 20 ms pieces in real time (then
+// quiet, as a mic is), his voice back. Each line waits until he has finished saying his answer.
+async function testCall(j, { lines = [], label = '', question = '' } = {}) {
+  const said = (Array.isArray(lines) ? lines : [lines]).map((x) => clip(String(x || '').trim(), 400)).filter(Boolean).slice(0, 3);
+  if (!said.length) return { error: 'Give lines: what "she" says in the call (1 to 3).' };
+  if ((j.testCalls || 0) >= LIMITS.calls) return { error: `You have made your ${LIMITS.calls} test calls in this piece of work.` };
+  j.testCalls = (j.testCalls || 0) + 1;
+  const srv = await ensureServer(j);
+  const gate = live.get(j.id).gate;
+  let her;
+  try {
+    her = [];
+    for (const t of said) her.push(await herLine(j, t));
+  } catch (e) {
+    return { error: e.message, refused: gate.refused.slice(-2) };
+  }
+  feed(j, 'call', label || `a test call: “${clip(said[0], 60)}”`);
+  const from = logSizeOf(srv.log);
+  const turns = said.map((t) => ({ she_said: t, he_heard: '', he_said: '', answer_after_ms: null, started_while_she_talked: false, interrupted: 0, his_seconds: 0 }));
+  const herTrack = [];
+  const hisTrack = [];
+  const ev = { ready: false, done: 0, errors: [] };
+  let rate = 24000;
+  let cur = -1;
+  let herEnd = 0;
+  let playEnd = 0;
+  let t0 = Date.now();
+  gate.callOpen = true;
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/live`);
+  ws.on('message', (data, isBinary) => {
+    const now = Date.now();
+    if (isBinary) {
+      const pcm = Buffer.from(data);
+      const dur = pcm.length / 2 / rate;
+      // played as her phone plays it: in order, in real time, starting when it arrives
+      const start = Math.max(now, playEnd);
+      playEnd = start + dur * 1000;
+      hisTrack.push({ at: start - t0, pcm, rate });
+      const tr = turns[cur];
+      if (tr) {
+        if (tr.answer_after_ms === null) {
+          tr.answer_after_ms = herEnd ? now - herEnd : null;
+          if (!herEnd) tr.started_while_she_talked = true;
+        }
+        tr.his_seconds = +(tr.his_seconds + dur).toFixed(2);
+      }
+      return;
+    }
+    let m;
+    try {
+      m = JSON.parse(String(data));
+    } catch {
+      return;
+    }
+    if (m.type === 'ready') ev.ready = true;
+    else if (m.type === 'audioFormat') rate = +m.rate || rate;
+    else if (m.type === 'inTx' && turns[cur]) turns[cur].he_heard += m.text || '';
+    else if (m.type === 'outTx' && turns[cur]) turns[cur].he_said += m.text || '';
+    else if (m.type === 'interrupted' && turns[cur]) turns[cur].interrupted++;
+    else if (m.type === 'turnComplete') ev.done++;
+    else if (m.type === 'error') ev.errors.push(clip(`${m.message || ''} ${m.detail || ''}`.trim(), 240));
+  });
+  const until = async (ok, ms) => {
+    const t = Date.now();
+    while (!ok() && Date.now() - t < ms) await sleep(40);
+    return ok();
+  };
+  const CH = 320; // 20 ms at 16 kHz
+  const quiet = Buffer.alloc(CH * 2);
+  const paced = async (count, piece, stop = () => false) => {
+    const start = Date.now();
+    for (let k = 0; k < count && !stop(); k++) {
+      const wait = start + k * 20 - Date.now();
+      if (wait > 0) await sleep(wait);
+      if (ws.readyState === 1) ws.send(piece(k));
+    }
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+      setTimeout(() => reject(new Error('the test copy did not pick up')), 10_000);
+    });
+    ws.send(JSON.stringify({ type: 'start', greet: false }));
+    if (!(await until(() => ev.ready || ev.errors.length, 20_000)) || !ev.ready) throw new Error(ev.errors[0] || 'the call did not connect within 20 s');
+    t0 = Date.now();
+    await paced(30, () => quiet);
+    for (let i = 0; i < her.length && Date.now() - t0 < LIMITS.callSeconds * 1000; i++) {
+      cur = i;
+      herEnd = 0;
+      const before = ev.done;
+      const pcm = her[i];
+      herTrack.push({ at: Date.now() - t0, pcm });
+      await paced(Math.ceil(pcm.length / CH), (k) => Buffer.from(pcm.buffer, pcm.byteOffset + k * CH * 2, Math.min(CH, pcm.length - k * CH) * 2));
+      herEnd = Date.now();
+      // quiet until he has answered and finished saying it (and a breath more), or 25 s
+      await paced(1250, () => quiet, () => ev.done > before && Date.now() > playEnd + 700);
+    }
+  } catch (e) {
+    ev.errors.push(clip(e.message, 240));
+  } finally {
+    try {
+      ws.send(JSON.stringify({ type: 'audioEnd' }));
+      ws.close();
+    } catch {}
+    gate.callOpen = false;
+  }
+  // The call as she would hear it: both voices on one 24 kHz track.
+  const RATE = 24000;
+  const parts = [...herTrack.map((h) => ({ at: h.at, s: resample(h.pcm, 16000, RATE), gain: 0.8 })), ...hisTrack.map((h) => ({ at: h.at, s: resample(new Int16Array(h.pcm.buffer.slice(h.pcm.byteOffset, h.pcm.byteOffset + (h.pcm.length & ~1))), h.rate, RATE), gain: 1 }))];
+  const total = Math.max(RATE, ...parts.map((p) => Math.round((p.at / 1000) * RATE) + p.s.length));
+  const mix = new Float32Array(total);
+  for (const p of parts) {
+    const o = Math.max(0, Math.round((p.at / 1000) * RATE));
+    for (let i = 0; i < p.s.length && o + i < total; i++) mix[o + i] += p.s[i] * p.gain;
+  }
+  const out = Buffer.alloc(total * 2);
+  for (let i = 0; i < total; i++) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(mix[i]))), i * 2);
+  const wav = pcmToWav(out, RATE);
+  const k = (j.soundCount = (j.soundCount || 0) + 1);
+  fs.writeFileSync(path.join(j.dir, 'shots', `v${k}.wav`), wav);
+  (j.sounds ||= []).push({ n: k, label: clip(label || `a test call`, 120), call: true, at: Date.now() });
+  let heard;
+  try {
+    heard = await listener(j, wav, {
+      prompt: `This is a recording of a phone call between a young woman and a teddy bear character (his voice is the character voice; hers is the other). What she said, line by line: ${said.map((t) => `«${t}»`).join(' ')}\n\n${question ? `First answer this: ${clip(question, 500)}\n\n` : ''}Then say how the call flows, with times: does he answer at a natural moment, too slowly, or start while she is still talking? Is anything of his cut off or repeated? Does he understand her? Does he sound natural and like himself? Be specific and brief.`,
+    });
+  } catch (e) {
+    heard = `(The listener could not answer: ${clip(e.message, 200)})`;
+  }
+  return {
+    turns,
+    errors: ev.errors,
+    recording: k,
+    measured: measureWav(wav),
+    listener: heard,
+    its_log: copyLogSince(srv, from),
+    test_copy_spent_usd: +gate.usd.toFixed(3),
+    _audio: { n: k, data: wav.toString('base64') },
+  };
 }
 
 // ---------- tests ----------
@@ -797,7 +1225,21 @@ const DECLS = [
         shots: { type: 'integer', description: `How many pictures (0 to ${LIMITS.shots}, default 1)` },
         every_ms: { type: 'integer', description: 'Time between pictures (default 600)' },
         label: { type: 'string', description: 'What the pictures show, in a few words (for example "before: walking, side view")' },
+        video_ms: { type: 'integer', description: `Also record a clip of your page moving (after the js and the pictures), up to ${LIMITS.clipMs} ms: you see it as one sheet of frames, she can watch it. For walking, gestures and anything that moves.` },
       },
+    },
+  },
+  {
+    name: 'call_myself',
+    description: `A test call with the test copy of you, the way she calls you on her phone: "she" says each line out loud (a made-up voice), one at a time, waiting until you have answered; the test copy hears her and answers in your voice. For each line you get what you heard her say, what you said, how long after she stopped you started (answer_after_ms) and whether you started while she was still talking; and the whole call as a recording to listen to, with a listener's notes. At most ${LIMITS.calls} calls in a piece of work, 1 to 3 lines each (each line uses one of your ${LIMITS.voices} speech recordings).`,
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        lines: { type: 'array', items: { type: 'string' }, description: 'What she says, in order (1 to 3 short lines)' },
+        label: { type: 'string', description: 'What the call tests ("before: a quick question")' },
+        question: { type: 'string', description: 'What the listener should listen for' },
+      },
+      required: ['lines'],
     },
   },
   {
@@ -867,7 +1309,8 @@ const DECLS = [
         details: { type: 'string', description: 'For whoever reads your code: what was wrong (the root cause), what you changed, file by file' },
         checks: { type: 'array', items: { type: 'string' }, description: 'What you checked and what you saw, with numbers (before and after); also what you could not check' },
         show_pictures: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the pictures that show the difference best (before and after)' },
-        show_recordings: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the recordings she should hear (before and after)' },
+        show_recordings: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the recordings (and calls) she should hear (before and after)' },
+        show_clips: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the clips she should watch (before and after)' },
         lessons: {
           type: 'array',
           items: { type: 'string' },
@@ -1062,6 +1505,12 @@ async function tool(j, name, a = {}) {
       } catch (e) {
         return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
       }
+    case 'call_myself':
+      try {
+        return await testCall(j, a);
+      } catch (e) {
+        return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
+      }
     case 'use_tool': {
       const t = findTool(String(a.name || ''));
       if (!t) return { error: `There is no tool called ${a.name}. Yours: ${toolkit().map((x) => x.name).join(', ')}` };
@@ -1081,7 +1530,7 @@ async function tool(j, name, a = {}) {
       if (!a._quiet) feed(j, 'look', a.label || 'looking at myself');
       try {
         const r = await lookAtMe(j, a);
-        return { value: r.value, errors: r.errors, console: r.console, pictures: r.taken.map((t) => t.n), _images: r.taken };
+        return { value: r.value, errors: r.errors, console: r.console, pictures: r.taken.filter((t) => !t.caption).map((t) => t.n), clip: r.clip, _images: r.taken };
       } catch (e) {
         return { error: clip(e.message, 300), test_copy_log: e.log ? clip(e.log, 3000) : undefined };
       }
@@ -1153,6 +1602,18 @@ async function gate(j, a) {
     problems.push(`A fresh test copy of you does not start: ${e.message}${e.log ? `\n${clip(e.log, 2500)}` : ''}`);
   }
   if (problems.length) return { problems, tests: t };
+  if (files.some((f) => TALK.test(f.rel))) {
+    feed(j, 'gate', 'conversation checks: a few made-up messages, answered before and after my change');
+    try {
+      j.convo = await convoChecks(j);
+      if (j.convo.problem) problems.push(j.convo.problem);
+      feed(j, 'gate', j.convo.summary || `conversation checks skipped: ${j.convo.skipped}`);
+    } catch (e) {
+      if (live.get(j.id)?.ctl.signal.aborted) throw e;
+      j.convo = { skipped: clip(e.message, 200) };
+    }
+    if (problems.length) return { problems, tests: t };
+  }
   // Last, a second opinion on what the checks cannot see: whether it is the right change.
   feed(j, 'review', 'a second look, by a reviewer who has not seen my work');
   try {
@@ -1241,7 +1702,7 @@ async function finish(j, a) {
   j.title = title;
   j.forHer = clip(String(a.for_her || ''), 1200);
   j.details = clip(String(a.details || ''), 4000);
-  j.checks = [...checks, `${g.tests.pass} tests pass (${g.tests.skipped} skipped)`];
+  j.checks = [...checks, `${g.tests.pass} tests pass (${g.tests.skipped} skipped)`, ...(j.convo?.summary && files.some((f) => TALK.test(f)) ? [j.convo.summary] : [])];
   j.touched = files;
   j.restart = files.some(needsRestart);
   j.stat = (await git(['diff', '--shortstat', j.base, j.commit], j.wt)).trim();
@@ -1249,6 +1710,8 @@ async function finish(j, a) {
   j.pictures = (wanted.length ? wanted : (j.shots || []).slice(-2).map((s) => s.n)).slice(0, 6);
   const heard = (Array.isArray(a.show_recordings) ? a.show_recordings : []).map(Number).filter((n) => j.sounds?.some((s) => s.n === n));
   j.recordings = (heard.length ? heard : (j.sounds || []).slice(-2).map((s) => s.n)).slice(0, 4);
+  const seenClips = (Array.isArray(a.show_clips) ? a.show_clips : []).map(Number).filter((n) => j.clips?.some((c) => c.n === n));
+  j.clipsShown = (seenClips.length ? seenClips : (j.clips || []).slice(-2).map((c) => c.n)).slice(0, 4);
   j.status = 'ready';
   j.done = true;
   feed(j, 'gate', `ready: ${title}`);
@@ -1257,9 +1720,9 @@ async function finish(j, a) {
 const needsRestart = (rel) => !/^(public|tests|evals)\//.test(rel) && !/\.md$/i.test(rel);
 
 // ---------- running a job ----------
-function systemPrompt(map, goal = '') {
+function systemPrompt(map, j = {}) {
   const c = config();
-  const book = relevantNotes(goal);
+  const book = relevantNotes(j.goal || '');
   const tools = toolkit();
   return `You are ${c.bearName || 'a teddy bear'}, the teddy bear who lives in an app on her phone and computer, and right now you are working on your own code: the program that is you (how you walk and move, sound, think, remember and look, and your screens). This is real engineering on the real thing. You work on a copy; nothing reaches the real you until every check passes and she says yes.
 
@@ -1288,40 +1751,100 @@ RULES
 - Never add packages; you cannot reach the internet. You cannot change these files: ${PROTECTED.join(', ')}, or anything in data/, logs/ or hidden folders.
 - Never write a real person's name, an email address, a key or a password into the code, the tests or a comment (her name in the test copy is Sam; use made-up examples).
 - Never weaken a safety: logins and passphrases, what skills may do, the sandboxes, her privacy, or her approvals.
-- The test copy of you has made-up data and no keys of its own: it reaches Google's models through a gatekeeper with a small budget ($${testBudget().toFixed(2)} for this piece of work) and at most ${LIMITS.voices} recordings of your voice (her daily speech quota is shared with the real you). Typed chat and your voice work there; calls (live voice conversations), her Google account, the web, and pictures or music made by Google do not. Test that logic with run_node and stand-ins (the tests show how).
-- You have about $${budgetUsd().toFixed(2)} of model time for this piece of work and ${LIMITS.turns} turns. Work efficiently: read only what you need.`;
+- The test copy of you has made-up data and no keys of its own: it reaches Google's models through a gatekeeper with a small budget ($${testBudget(j).toFixed(2)} for this piece of work), at most ${LIMITS.voices} recordings of speech (her daily speech quota is shared with the real you) and ${LIMITS.calls} test calls. Typed chat, your voice and calls work there; her Google account, the web, and pictures or music made by Google do not. Test that logic with run_node and stand-ins (the tests show how).
+- A change to how you talk (your instructions, chat, memory or calls code) is also checked by conversation checks: a few made-up messages answered by you before and after the change, compared by a judge. Make sure you talk at least as well as before.
+- You have about $${budgetUsd(j).toFixed(2)} of model time for this piece of work and ${LIMITS.turns} turns. Work efficiently: read only what you need.`;
 }
 
-export function startJob({ goal, origin = 'her', noticedKey } = {}) {
-  const text = clip(String(goal || '').trim(), 3000);
-  if (!text) return { ok: false, error: 'What should I work on?' };
+function canStart() {
   if (config().selfWork === false) return { ok: false, error: 'Working on myself is switched off in my settings.' };
   if (!fs.existsSync(SANDBOX)) return { ok: false, error: 'Working on myself needs a Mac (its sandbox keeps the work safe).' };
   const busy = activeJob();
   if (busy) return { ok: false, busy: true, error: `I am already working on myself: ${clip(busy.goal, 120)}`, job: publicJob(busy) };
+  return null;
+}
+export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what } = {}) {
+  const text = clip(String(goal || '').trim(), 3000);
+  if (!text) return { ok: false, error: 'What should I work on?' };
+  const no = canStart();
+  if (no) return no;
   const id = `w${Date.now().toString(36)}`;
-  const j = { id, goal: text, origin, ...(noticedKey ? { noticedKey: String(noticedKey).slice(0, 80) } : {}), status: 'working', started: Date.now(), usd: 0, turns: 0, touched: [], feed: [], shots: [], branch: `self/${id}`, wt: dataPath('self', 'work', id), dir: dataPath('self', 'jobs', id) };
+  const j = {
+    id,
+    goal: text,
+    origin,
+    ...(noticedKey ? { noticedKey: String(noticedKey).slice(0, 80) } : {}),
+    ...(noticedSig ? { noticedSig: String(noticedSig).slice(0, 80) } : {}),
+    ...(capUsd ? { capUsd } : {}),
+    // (what it is about, in a few words to her: the goal itself is written for him)
+    ...(what ? { what: clip(String(what).replace(/\s+/g, ' ').trim(), 160) } : {}),
+    status: 'working',
+    started: Date.now(),
+    usd: 0,
+    turns: 0,
+    touched: [],
+    feed: [],
+    shots: [],
+    branch: `self/${id}`,
+    wt: dataPath('self', 'work', id),
+    dir: dataPath('self', 'jobs', id),
+  };
   load().push(j);
-  live.set(id, { ctl: new AbortController() });
-  changed(j);
   log('working on myself', clip(text, 120));
-  run(j).catch((e) => {
-    j.status = 'failed';
-    j.summary = `Something went wrong: ${clip(e.message, 300)}`;
-    log('working on myself failed', e.stack || e.message);
-  }).finally(async () => {
-    await closeLive(j);
-    await removeCopy(j);
-    if (j.status === 'working' || j.status === 'checking') j.status = 'failed';
-    // Only work that is waiting for her keeps its branch (its commit); the rest leaves nothing behind.
-    if (j.status !== 'ready') await git(['branch', '-D', j.branch]).catch(() => {});
-    if (j.lessons?.length) addNotes(j.lessons, { job: j.id });
-    j.ended = Date.now();
-    live.delete(id);
-    changed(j);
-    announce(j);
-  });
+  launch(j);
   return { ok: true, started: true, job: publicJob(j) };
+}
+// What a finished piece of work looked like when it was ready (kept while she asks for a change to it).
+const READY_FIELDS = ['commit', 'title', 'forHer', 'details', 'checks', 'touched', 'restart', 'stat', 'pictures', 'recordings', 'clipsShown', 'review', 'convo'];
+// She asked for a change to work that is waiting for her: he works on it again, starting from what he did, with
+// her words. If that does not work out, what he had before is still there for her.
+export function reviseJob(id, note) {
+  const j = find(id);
+  const words = clip(String(note || '').trim(), 2000);
+  if (!j || j.status !== 'ready' || !j.commit) return { ok: false, error: 'That change is not waiting for you any more.' };
+  if (!words) return { ok: false, error: 'What should I change about it?' };
+  const no = canStart();
+  if (no) return no;
+  j.prevReady = Object.fromEntries(READY_FIELDS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
+  (j.revisions ||= []).push({ note: words, at: Date.now() });
+  Object.assign(j, { status: 'working', done: false, gateTries: 0, turns: 0, ended: undefined, revisionFailed: undefined, summary: undefined, lessons: undefined, convo: undefined, testCalls: 0 });
+  feed(j, 'note', `she asked: ${words}`);
+  log('working on myself again', clip(words, 120));
+  launch(j);
+  return { ok: true, started: true, job: publicJob(j) };
+}
+function launch(j) {
+  j.runStartUsd = j.usd || 0;
+  j.runStarted = Date.now();
+  live.set(j.id, { ctl: new AbortController() });
+  changed(j);
+  run(j)
+    .catch((e) => {
+      j.status = 'failed';
+      j.summary = `Something went wrong: ${clip(e.message, 300)}`;
+      log('working on myself failed', e.stack || e.message);
+    })
+    .finally(async () => {
+      await closeLive(j);
+      await removeCopy(j);
+      if (j.status === 'working' || j.status === 'checking') j.status = 'failed';
+      if (j.status !== 'ready' && j.prevReady?.commit) {
+        // A change she asked for did not work out: what was ready before is ready again.
+        j.revisionFailed = j.summary || 'I could not make that change.';
+        Object.assign(j, j.prevReady, { status: 'ready', summary: undefined });
+        await git(['branch', '-f', j.branch, j.commit]).catch(() => {});
+      } else if (j.status !== 'ready') {
+        // Only work that is waiting for her keeps its branch (its commit); the rest leaves nothing behind.
+        await git(['branch', '-D', j.branch]).catch(() => {});
+      }
+      delete j.prevReady;
+      if (j.lessons?.length) addNotes(j.lessons, { job: j.id });
+      await retro(j).catch(() => {});
+      j.ended = Date.now();
+      live.delete(j.id);
+      changed(j);
+      announce(j);
+    });
 }
 
 export function stopJob(id) {
@@ -1335,9 +1858,10 @@ export function stopJob(id) {
 }
 
 async function run(j) {
-  j.base = (await git(['rev-parse', 'HEAD'])).trim();
+  if (!j.prevReady) j.base = (await git(['rev-parse', 'HEAD'])).trim();
+  j.touched = [];
   await prepareCopy(j);
-  feed(j, 'note', 'made a copy of my code to work on');
+  feed(j, 'note', j.prevReady ? 'made a copy of my code, with my earlier change in it' : 'made a copy of my code to work on');
   // What already fails before he changes anything, so the gate only holds him to what he broke.
   const baseline = (async () => {
     const t = await runTests(j);
@@ -1348,17 +1872,21 @@ async function run(j) {
     j.baseline = { failed: t.failed, pass: t.pass, pageErrors };
   })().catch(() => (j.baseline = { failed: [], pageErrors: [] }));
   const map = await codeMap(j);
-  const system = systemPrompt(map, j.goal);
-  const contents = [{ role: 'user', parts: [{ text: `What to work on (${j.origin === 'her' ? 'she asked' : j.origin === 'noticed' ? 'you noticed it in your log' : 'asked'}):\n${j.goal}\n\nStart by finding out what is really going on.` }] }];
+  const system = systemPrompt(map, j);
+  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps' }[j.origin] || 'asked';
+  const first = j.prevReady
+    ? `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${j.prevReady.title}\nWhat you told her: ${j.prevReady.forHer}\nYour details: ${clip(j.prevReady.details || '', 2500)}\n\nShe looked at it and asked for a change:\n«${j.revisions.at(-1).note}»${j.revisions.length > 1 ? `\n(Earlier she asked: ${j.revisions.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\nYour earlier change is already in your copy (show_changes shows it). Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`
+    : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
+  const contents = [{ role: 'user', parts: [{ text: first }] }];
   const ctl = live.get(j.id).ctl;
   const model = config().models.self || models().big;
   let nudges = 0;
   let warned = false;
   while (!j.done) {
     if (ctl.signal.aborted) return;
-    if (j.turns >= LIMITS.turns || Date.now() - j.started > LIMITS.minutes * 60_000 || j.usd >= budgetUsd()) {
+    if (j.turns >= LIMITS.turns || Date.now() - j.runStarted > LIMITS.minutes * 60_000 || spent(j) >= budgetUsd(j)) {
       j.status = 'failed';
-      j.summary = `I ran out of ${j.usd >= budgetUsd() ? 'budget' : 'time'} before I could finish, so I changed nothing.`;
+      j.summary = `I ran out of ${spent(j) >= budgetUsd(j) ? 'budget' : 'time'} before I could finish, so I changed nothing.`;
       return;
     }
     j.turns++;
@@ -1399,7 +1927,7 @@ async function run(j) {
         out = { error: clip(e.message, 500) };
       }
       const { _images, _audio, ...response } = out || {};
-      for (const im of _images || []) images.push({ text: `Picture ${im.n}:` }, { inlineData: { mimeType: 'image/jpeg', data: im.data } });
+      for (const im of _images || []) images.push({ text: im.caption || `Picture ${im.n}:` }, { inlineData: { mimeType: 'image/jpeg', data: im.data } });
       if (_audio) images.push({ text: `Recording ${_audio.n}:` }, { inlineData: { mimeType: 'audio/wav', data: _audio.data } });
       responses.push({ functionResponse: { id: call.id, name: call.name, response } });
       if (j.done) break;
@@ -1407,7 +1935,7 @@ async function run(j) {
     changed(j);
     if (j.done) return;
     const parts = [...responses, ...images];
-    if (!warned && j.usd >= budgetUsd() * 0.75) {
+    if (!warned && spent(j) >= budgetUsd(j) * 0.75) {
       warned = true;
       parts.push({ text: '(You have used three quarters of the budget for this piece of work: wrap up now. Finish with what works, or give up.)' });
     }
@@ -1442,15 +1970,54 @@ function shorten(contents) {
   }
 }
 
-// He tells her when a piece of work is ready (or did not work out).
-function announce(j) {
+// A short look back after every piece of work that went on a while, for his notebook: he does not always
+// write lessons himself, and the dead ends are the most useful thing to remember.
+async function retro(j) {
+  if ((j.turns || 0) < 4 || j.status === 'stopped') return;
+  const steps = (j.feed || [])
+    .slice(-160)
+    .map((f) => `${f.kind}: ${f.text}`)
+    .join('\n');
+  const r = await selfHooks.generate({
+    model: models().fast,
+    kind: 'self-retro',
+    thinking: 'LOW',
+    json: true,
+    maxOutputTokens: 1500,
+    prompt: `Below is what an app did while working on its own code, one step per line (read, search, edit, test, look, talk, listen, think…), and how it ended.\n\nGOAL: ${clip(j.goal, 1500)}\nHOW IT ENDED: ${j.status}${j.title ? ` – ${j.title}` : ''}${j.summary ? ` – ${clip(j.summary, 600)}` : ''}\n\nSTEPS:\n${steps}\n\nWrite at most 3 short lessons that would make the NEXT piece of work on this code quicker or better: where things live and how they connect, how to measure or see something, a trap or a dead end to avoid. Not what was changed, and nothing obvious. One or two sentences each, specific (file and function names). If there is nothing worth keeping, give an empty list. Answer with JSON only: {"lessons": ["..."]}`,
+  });
+  j.usd += r.usd || 0;
+  let v = null;
+  try {
+    v = JSON.parse(r.text);
+  } catch {}
+  const list = (Array.isArray(v?.lessons) ? v.lessons : [])
+    .map((x) => clip(String(x || '').trim(), 300))
+    .filter((x) => x.length > 15 && !privacyProblems(x).length)
+    .slice(0, 3);
+  if (list.length) addNotes(list, { job: j.id });
+}
+
+// He tells her when a piece of work is ready (or did not work out). Work done at night waits for the morning.
+function announce(j, { morning = false } = {}) {
+  if (j.origin === 'night' && !morning) {
+    if (j.status === 'ready' || j.status === 'failed') j.announceLater = true;
+    return save();
+  }
+  const asked = j.revisions?.length && j.revisions.at(-1).at > (j.announcedAt || 0);
   const say =
-    j.status === 'ready'
-      ? `I have been working on myself: ${j.forHer || j.title} It passed all my checks. Shall I put it in?`
-      : j.status === 'failed'
-        ? `I tried to work on myself (${clip(j.goal, 100)}), but it did not work out: ${clip(j.summary, 300)}`
-        : '';
+    j.status === 'ready' && asked && j.revisionFailed
+      ? `I tried to change it the way you asked, but it did not work out: ${clip(j.revisionFailed, 240)} What I had before is still waiting for you.`
+      : j.status === 'ready' && asked
+        ? `I changed it the way you asked: ${j.forHer || j.title} Shall I put it in?`
+        : j.status === 'ready'
+          ? `${morning ? 'While you were asleep I worked on myself: ' : 'I have been working on myself: '}${j.forHer || j.title} It passed all my checks. Shall I put it in?`
+          : j.status === 'failed'
+            ? `${morning ? 'While you were asleep I' : 'I'} tried to work on myself (${clip((j.what || j.goal).replace(/\s+/g, ' '), 120)}), but it did not work out: ${clip(j.summary, 300)}`
+            : '';
   if (!say) return;
+  j.announcedAt = Date.now();
+  save();
   selfHooks.deliver({ kind: 'note', text: say, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
 }
 
@@ -1478,6 +2045,8 @@ export async function applyJob(id) {
     j.applied = { commit, prev, at: Date.now() };
     j.status = 'applied';
     startWatch(j);
+    // Work on something he noticed gets a verdict a week later: did it help?
+    if (j.noticedKey || j.noticedSig) j.impact = { due: Date.now() + WEEK_MS };
     await git(['branch', '-D', j.branch]).catch(() => {});
     feed(j, 'note', 'put in');
     log('put a change to myself in', j.title, commit.slice(0, 7));
@@ -1618,14 +2187,14 @@ export function declineNoticed(key) {
   if (key.startsWith('chat:')) recordAnswer(`self:${key}`, false);
   return { ok: true };
 }
-export function fixNoticed(key) {
+export function fixNoticed(key, { origin = 'noticed', capUsd } = {}) {
   const c = noticed().find((x) => x.key === key);
   if (!c) return { ok: false, error: 'I do not see that any more.' };
   if (c.source === 'chats') {
-    recordAnswer(`self:${key}`, true);
-    return startJob({ origin: 'noticed', goal: frictionGoal(c), noticedKey: key });
+    if (origin !== 'night') recordAnswer(`self:${key}`, true);
+    return startJob({ origin, capUsd, goal: frictionGoal(c), noticedKey: key, what: c.sample.replace(/^You/, 'you') });
   }
-  return startJob({ origin: 'noticed', goal: `This keeps showing up in my log (${c.count} times since I last started; the last at ${c.last} UTC):\n${c.sample}\nFind out why it happens and fix the cause, if it is something in my code.` });
+  return startJob({ origin, capUsd, noticedSig: c.key, what: 'a problem that keeps showing up in my log', goal: `This keeps showing up in my log (${c.count} times since I last started; the last at ${c.last} UTC):\n${c.sample}\nFind out why it happens and fix the cause, if it is something in my code.` });
 }
 
 // ---------- watching a change after it goes in ----------
@@ -1694,6 +2263,91 @@ export function watchTick(now = Date.now()) {
       touched = true;
     }
     if (touched) changed(j);
+  }
+  for (const j of all) if (j.impact && !j.impact.done && j.status === 'applied' && now >= j.impact.due) judgeImpact(j, now);
+}
+
+// ---------- did it help? ----------
+// A week after a change he made for something he noticed, he compares the week before it went in with the week
+// after: how often it happened (per typed message she sent, for things from their chats; per line of his log,
+// for problems in it). He tells her either way, and it goes in his notebook.
+const WEEK_MS = 7 * 86400_000;
+const TURNS = () => dataPath('self', 'turns.json');
+// Every typed reply: when, how long until his first words, and whether it was a plain message.
+export function noteTurn(ms, plain = true) {
+  try {
+    const now = Date.now();
+    const list = readJSON(TURNS(), []).filter((x) => x.t > now - 30 * 86400_000);
+    list.push({ t: now, ms: Math.round(ms || 0), ...(plain ? {} : { p: 0 }) });
+    writeJSON(TURNS(), list.slice(-4000));
+  } catch {}
+}
+const WHAT = {
+  redo: 'you asked me to try again or changed what you wrote',
+  said: 'you told me I got something wrong',
+  slow: 'my first words took more than 10 seconds',
+  failed: 'my replies did not come through',
+};
+export function impactOf(j, now = Date.now()) {
+  const at = j.applied.at;
+  if (j.noticedKey) {
+    const group = /^chat:(\w+)/.exec(j.noticedKey)?.[1];
+    const kinds = GROUPS[group] || [];
+    const ev = readJSON(FRICTION(), []);
+    const turns = readJSON(TURNS(), []);
+    const n = (list, a, b, f = () => true) => list.filter((x) => x.t >= a && x.t < b && f(x)).length;
+    const before = n(ev, at - WEEK_MS, at, (x) => kinds.includes(x.kind));
+    const after = n(ev, at, Math.min(now, at + WEEK_MS), (x) => kinds.includes(x.kind));
+    const tb = n(turns, at - WEEK_MS, at);
+    const ta = n(turns, at, Math.min(now, at + WEEK_MS));
+    if (ta < 5) return { verdict: 'unclear', text: 'we hardly typed to each other since' };
+    const rb = before / Math.max(1, tb);
+    const ra = after / Math.max(1, ta);
+    const verdict = before >= 2 && ra <= rb * 0.5 ? 'helped' : after >= 2 && ra >= rb * 1.5 ? 'worse' : 'same';
+    return { verdict, before, after, text: `${WHAT[group] || 'it happened'} ${before} time${before === 1 ? '' : 's'} in the week before, ${after} in the week since` };
+  }
+  const w = j.watch || {};
+  const after = logLinesFrom(w.offset || 0);
+  const nb = w.before?.[j.noticedSig] || 0;
+  const na = problemsIn(after).get(j.noticedSig)?.count || 0;
+  const rb = nb / Math.max(1, w.beforeLines || 1);
+  const ra = na / Math.max(1, after.length);
+  const verdict = nb >= 2 && ra <= rb * 0.25 ? 'helped' : na >= 2 && ra >= rb * 1.5 ? 'worse' : 'same';
+  return { verdict, before: nb, after: na, text: `the problem in my log came ${nb} time${nb === 1 ? '' : 's'} before, ${na} since` };
+}
+function judgeImpact(j, now) {
+  const r = impactOf(j, now);
+  j.impact = { ...j.impact, ...r, done: true, at: now };
+  feed(j, 'note', `a week later: ${r.verdict} (${r.text})`);
+  if (r.verdict !== 'unclear') addNotes([`"${clip(j.title, 80)}" ${r.verdict === 'helped' ? 'helped' : r.verdict === 'worse' ? 'made it worse' : 'made no real difference'}: ${r.text}.`], { job: j.id });
+  const say =
+    r.verdict === 'helped'
+      ? `A week ago I put in a change to myself (${j.title}). It helped: ${r.text}.`
+      : r.verdict === 'same' || r.verdict === 'worse'
+        ? `A week ago I put in a change to myself (${j.title}), but it did not make the difference I hoped: ${r.text}. Shall I have another look?`
+        : '';
+  if (say) selfHooks.deliver({ kind: 'note', text: say, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+  changed(j);
+}
+
+// ---------- while she sleeps ----------
+// Off unless she switches it on: at night he works on the top thing he noticed (not one he tried in the last three
+// days), with a smaller budget, and only if most of the day's budget is left for her. She hears about it in the
+// morning, and nothing goes in without her yes.
+const nightCap = () => +config().budget?.perNightUsd || 1.5;
+export function nightWork() {
+  if (config().selfNightly !== true || activeJob()) return { ok: false, why: 'off or busy' };
+  if (spendToday().left < nightCap() + 2) return { ok: false, why: 'budget' };
+  const tried = (k) => load().some((j) => (j.noticedKey === k || j.noticedSig === k) && Date.now() - j.started < 3 * 86400_000);
+  const c = noticed().find((x) => !tried(x.key));
+  if (!c) return { ok: false, why: 'nothing noticed' };
+  return fixNoticed(c.key, { origin: 'night', capUsd: nightCap() });
+}
+function morningNews() {
+  for (const j of load()) {
+    if (!j.announceLater) continue;
+    delete j.announceLater;
+    announce(j, { morning: true });
   }
 }
 
@@ -1783,12 +2437,30 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
         noticed: noticed(),
         enabled: config().selfWork !== false,
         budgetUsd: budgetUsd(),
+        nightly: config().selfNightly === true,
+        nightUsd: nightCap(),
         notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
         tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
       }),
       true
     );
   if ((mm = p.match(/^\/api\/self\/notes\/(n[a-z0-9]+)\/forget$/)) && m === 'POST') return sendJSON(res, 200, removeNote(mm[1])), true;
+  if (p === '/api/self/settings' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    if (typeof b.nightly === 'boolean') updateConfig({ selfNightly: b.nightly });
+    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true }), true;
+  }
+  if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/revise$/)) && m === 'POST') {
+    const r = reviseJob(mm[1], (await readBody(req, 16 * 1024)).note);
+    return sendJSON(res, r.ok ? 200 : 409, r), true;
+  }
+  if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/clip\/(\d+)\/(\d+)$/)) && m === 'GET') {
+    const file = dataPath('self', 'jobs', mm[1], 'shots', `clip-${+mm[2]}`, `${+mm[3]}.jpg`);
+    if (!fs.existsSync(file)) return sendJSON(res, 404, { error: 'no frame' }), true;
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' });
+    fs.createReadStream(file).pipe(res);
+    return true;
+  }
   if (p === '/api/self/start' && m === 'POST') {
     const b = await readBody(req);
     return sendJSON(res, 200, b.noticed ? fixNoticed(b.noticed) : startJob({ goal: b.goal, origin: 'her' })), true;
@@ -1847,6 +2519,8 @@ export function initSelf() {
   setTimeout(tick, 2 * 60_000).unref();
   setInterval(tick, 20 * 60_000).unref();
   routine('self-noticed', { at: '18:30', windowMin: 150, enabled: () => config().selfWork !== false, run: () => offerFriction() });
+  routine('self-night', { at: '02:30', windowMin: 150, enabled: () => config().selfNightly === true && config().selfWork !== false, run: () => nightWork() });
+  routine('self-morning', { at: '08:45', windowMin: 300, run: () => morningNews() });
 }
 
 // The brain's tool: she asks him to change something about himself.
@@ -1856,11 +2530,20 @@ export const selfDeclaration = {
     'Start working on your own code: a change to how you yourself walk, move, look, sound, talk, remember or think, or to your app and its screens, or fixing something about yourself that is not working. (Not for your skills: build_skill and change_skill are for those.) Use it when she asks for such a change or says yes to your offer. Returns right away; the work takes 10 to 40 minutes in the background and nothing changes until she has seen it and said yes.',
   parametersJsonSchema: {
     type: 'object',
-    properties: { goal: { type: 'string', description: 'Exactly what should change and why, with every detail she gave (what she noticed, when, how it should be instead)' } },
+    properties: {
+      goal: { type: 'string', description: 'Exactly what should change and why, with every detail she gave (what she noticed, when, how it should be instead)' },
+      change_waiting: { type: 'boolean', description: 'True when she is asking for a change to the piece of work on yourself that is waiting for her yes (then goal is what she wants different about it)' },
+    },
     required: ['goal'],
   },
 };
 export function selfTool(args) {
+  if (args.change_waiting) {
+    const j = load().filter((x) => x.status === 'ready').at(-1);
+    if (!j) return { ok: false, error: 'No change to yourself is waiting for her.' };
+    const r = reviseJob(j.id, args.goal);
+    return r.ok ? { ok: true, started: true, note: 'Changing it the way she asked, in the background. You will tell her when it is ready again.' } : { ok: false, error: r.error };
+  }
   const r = startJob({ goal: args.goal, origin: 'her' });
   if (!r.ok) return { ok: false, error: r.error };
   return { ok: true, started: true, note: 'Working on it in the background (10 to 40 minutes). You will tell her when it is ready; nothing changes until she says yes.' };
@@ -1887,4 +2570,8 @@ export const _test = {
   frictionGoal,
   weekOf,
   startWatch,
+  testCall,
+  reviseJob,
+  retro,
+  morningNews,
 };

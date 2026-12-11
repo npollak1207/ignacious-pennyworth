@@ -2,9 +2,12 @@
 // runs a test, looks at a test copy of itself, talks to it and hears it (through the gatekeeper, to a stand-in for
 // Google), keeps a measuring tool and finishes; the gate checks the work (privacy, syntax, every test, a fresh
 // test copy starting) and a reviewer sends it back once; she is asked; it goes in and comes out again. A second
-// piece of work tries to put a private word in and is sent back. Also: the gatekeeper's refusals, the numbers
-// from a recording, what he notices from her chats, and his watch over a change after it goes in. The parts that
-// need macOS's sandbox and Chrome are skipped where those are missing (and inside the sandbox itself).
+// piece of work tries to put a private word in and is sent back. A third makes a clip of itself moving and a test
+// call, changes how it talks (so conversation checks compare it with how it was, and send it back once), and is
+// then changed again because she asked (and once more, which does not work out). Also: the gatekeeper's refusals
+// and its relay for calls, the numbers from a recording, what he notices from her chats, his watch over a change
+// after it goes in, whether it helped a week later, and work at night. The parts that need macOS's sandbox and
+// Chrome are skipped where those are missing (and inside the sandbox itself).
 import { isolate, load, QUIET_CONFIG } from './helpers/env.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,6 +15,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { WebSocketServer, WebSocket } from 'ws';
 
 // (A daily budget: the gatekeeper says no to everything once today's is used up.)
 const env = isolate('selfwork', { config: { ...QUIET_CONFIG, budget: { dailyUsd: 5, perBuildUsd: 0.05 }, privateWords: ['Zanzibar Quill'] } });
@@ -19,6 +23,7 @@ process.env.GEMINI_API_KEY = 'the-real-key-stays-here';
 const sw = await load('server/selfwork.js');
 const book = await load('server/selfbook.js');
 const { chromePath } = await load('server/harness.js');
+const { updateConfig } = await load('server/config.js');
 
 // 0.5 s of a tone, 16-bit mono WAV at 24 kHz, as Google's speech would come back (via the test copy).
 function wav(parts) {
@@ -60,9 +65,27 @@ const fake = http.createServer((q, r) => {
     }
   });
 });
+// …and a call, the way Google has one: a setup message first, then an answer (with what it cost) to each message.
+const callsIn = new WebSocketServer({ noServer: true });
+fake.on('upgrade', (q, socket, head) => {
+  const u = new URL(q.url, 'http://google');
+  google.got.push({ url: u.pathname, key: u.searchParams.get('key'), call: true });
+  callsIn.handleUpgrade(q, socket, head, (s) =>
+    s.on('message', (d) => {
+      const m = JSON.parse(String(d));
+      if (m.setup) return (google.setup = m.setup), s.send(JSON.stringify({ setupComplete: {} }));
+      s.send(JSON.stringify({ serverContent: { text: 'Hello Sam, lovely to hear you.' }, usageMetadata: { promptTokenCount: 800, responseTokenCount: 400, totalTokenCount: 1200 } }));
+    }),
+  );
+});
 await new Promise((res) => fake.listen(0, '127.0.0.1', res));
 sw.selfHooks.google = `http://127.0.0.1:${fake.address().port}`;
-after(() => (fake.closeAllConnections(), fake.close(), env.cleanup()));
+after(() => {
+  for (const c of callsIn.clients) c.terminate();
+  fake.closeAllConnections();
+  fake.close();
+  env.cleanup();
+});
 
 // A tiny repo shaped like his: a module, a test of it, and a server that serves a page with an app on it.
 const repo = path.join(env.root, 'repo');
@@ -71,16 +94,27 @@ put('package.json', '{ "type": "module" }\n');
 put('.gitignore', 'node_modules/\n');
 put('public/greet.js', "export const greet = () => 'hello';\n");
 put('tests/greet.test.mjs', "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../public/greet.js';\ntest('greets', () => assert.match(greet(), /^hello/));\n");
-// Its server talks to "Google" the way he does: at GEMINI_BASE_URL, with GEMINI_API_KEY (the gate's token).
+// Its server talks to "Google" the way he does: at GEMINI_BASE_URL, with GEMINI_API_KEY (the gate's token); how it
+// ends a reply is in server/brain.js (a file about how he talks). A call (/live) goes to Google's call address
+// there, and answers each thing she says (heard as her voice, then a moment of quiet) with words and a bit of voice.
+put('server/brain.js', "export const style = '';\n");
 put(
   'server/index.js',
   `import http from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
+import { style } from './brain.js';
 const ask = (model, how) => fetch(\`\${process.env.GEMINI_BASE_URL}/v1beta/models/\${model}:\${how}\`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY }, body: '{}' });
-http.createServer(async (q, r) => {
+const voice = Buffer.alloc(24000 * 0.3 * 2);
+for (let i = 0; i < voice.length / 2; i++) voice.writeInt16LE(Math.round(9000 * Math.sin((2 * Math.PI * 300 * i) / 24000)), i * 2);
+const srv = http.createServer(async (q, r) => {
+  if (q.url === '/api/chats/new') {
+    r.writeHead(200, { 'content-type': 'application/json' });
+    return r.end('{"ok":true}');
+  }
   if (q.url === '/api/chat') {
     const t = await (await ask('chat-model', 'streamGenerateContent?alt=sse')).text();
     r.writeHead(200, { 'content-type': 'text/event-stream' });
-    return r.end('event: delta\\ndata: ' + JSON.stringify({ text: [...t.matchAll(/"text":"([^"]*)"/g)].map((m) => m[1]).join('') }) + '\\n\\nevent: done\\ndata: {}\\n\\n');
+    return r.end('event: delta\\ndata: ' + JSON.stringify({ text: [...t.matchAll(/"text":"([^"]*)"/g)].map((m) => m[1]).join('') + style }) + '\\n\\nevent: done\\ndata: {}\\n\\n');
   }
   if (q.url === '/api/tts') {
     const j = await (await ask('voice-tts', 'generateContent')).json();
@@ -90,11 +124,44 @@ http.createServer(async (q, r) => {
   }
   r.writeHead(200, { 'content-type': q.url === '/' ? 'text/html' : 'application/json' });
   r.end(q.url === '/' ? '<body><script>window.__brumm = { world: { bear3d: {} } };</script>hi</body>' : '{}');
-}).listen(+process.env.PORT, '127.0.0.1');
+});
+const calls = new WebSocketServer({ noServer: true });
+srv.on('upgrade', (q, socket, head) => {
+  if (q.url !== '/live') return socket.destroy();
+  calls.handleUpgrade(q, socket, head, (app) => {
+    const up = new WebSocket(process.env.GEMINI_BASE_URL.replace(/^http/, 'ws') + '//ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + process.env.GEMINI_API_KEY);
+    let loud = 0;
+    let quiet = 0;
+    up.on('open', () => up.send(JSON.stringify({ setup: { model: 'models/live-model' } })));
+    up.on('error', (e) => app.send(JSON.stringify({ type: 'error', message: e.message })));
+    up.on('message', (d) => {
+      const m = JSON.parse(String(d));
+      if (m.setupComplete) return app.send(JSON.stringify({ type: 'ready' })), app.send(JSON.stringify({ type: 'audioFormat', rate: 24000 }));
+      app.send(JSON.stringify({ type: 'inTx', text: 'hello bear' }));
+      app.send(JSON.stringify({ type: 'outTx', text: m.serverContent.text }));
+      app.send(voice);
+      app.send(JSON.stringify({ type: 'turnComplete' }));
+    });
+    app.on('message', (d, binary) => {
+      if (!binary) return;
+      let peak = 0;
+      for (let i = 0; i + 1 < d.length; i += 2) peak = Math.max(peak, Math.abs(d.readInt16LE(i)));
+      if (peak > 1000) (loud++, (quiet = 0));
+      else if (loud) quiet++;
+      if (loud > 5 && quiet >= 10) {
+        loud = quiet = 0;
+        up.send(JSON.stringify({ clientContent: { turnComplete: true } }));
+      }
+    });
+    app.on('close', () => up.close());
+  });
+});
+srv.listen(+process.env.PORT, '127.0.0.1');
 `,
 );
 put('logs/bear.log', '');
 fs.mkdirSync(path.join(repo, 'node_modules'));
+fs.cpSync(path.join(import.meta.dirname, '..', 'node_modules', 'ws'), path.join(repo, 'node_modules', 'ws'), { recursive: true });
 const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
 g('init', '-q', '-b', 'main');
 g('config', 'user.name', 'Test');
@@ -107,9 +174,20 @@ const told = [];
 sw.selfHooks.deliver = async (n) => told.push(n);
 // The scripted model: each turn answers with the next tool calls, and every request it was sent is kept. The
 // reviewer answers with the next of `reviews` (then "ok"); the listener always hears it fine.
-function script(turns, { reviews = [] } = {}) {
+// The judge of the conversation checks prefers a reply without a frown, then one with a smile; and the look back
+// after the work gives the next of `retro` as its lessons.
+function judging(prompt) {
+  const results = [...prompt.matchAll(/(\d+)\. She wrote: «[^»]*»\nReply A: «([^»]*)»\nReply B: «([^»]*)»/g)].map(([, n, a, b]) => ({
+    n: +n,
+    better: a.includes(':(') !== b.includes(':(') ? (a.includes(':(') ? 'B' : 'A') : a.includes(':)') !== b.includes(':)') ? (a.includes(':)') ? 'A' : 'B') : 'same',
+    why: 'the tone',
+  }));
+  return { results };
+}
+function script(turns, { reviews = [], retro = [] } = {}) {
   const seen = [];
   seen.reviews = [];
+  seen.judged = [];
   let k = 0;
   sw.selfHooks.generate = async (req) => {
     if (req.kind === 'self-review') {
@@ -117,6 +195,11 @@ function script(turns, { reviews = [] } = {}) {
       return { text: JSON.stringify(reviews.shift() || { verdict: 'ok', summary: 'It does what was asked.', problems: [] }), usd: 0.01 };
     }
     if (req.kind === 'self-listen') return { text: 'It sounds natural; nothing is cut off.', usd: 0.001 };
+    if (req.kind === 'self-retro') return { text: JSON.stringify({ lessons: retro.splice(0) }), usd: 0.001 };
+    if (req.kind === 'self-judge') {
+      seen.judged.push(req.prompt);
+      return { text: JSON.stringify(judging(req.prompt)), usd: 0.01 };
+    }
     const { contents } = req;
     seen.system ??= req.system;
     seen.push(structuredClone(contents.at(-1)));
@@ -125,6 +208,8 @@ function script(turns, { reviews = [] } = {}) {
   };
   return seen;
 }
+// (when a piece of work did not end as expected, its last steps say why)
+const why = (j) => `${j.summary || ''}\n${(j.feed || []).slice(-10).map((f) => `  ${f.kind}: ${f.text}`).join('\n')}`;
 async function until(id, ms = 150_000) {
   const t = Date.now();
   for (;;) {
@@ -375,4 +460,188 @@ test('after a change goes in he watches his log for a day, and tells her if some
   sw.watchTick(Date.now() + 25 * 3600_000);
   assert.equal(loud.watch.done, 'flagged');
   assert.equal(quiet.watch.done, 'fine', 'a problem that started while both were watched belongs to the newer change');
+});
+
+test('a clip of himself moving, a test call, conversation checks; then changed twice more because she asked', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 300_000 }, async (t) => {
+  const moving = "let k = 0; setInterval(() => (document.body.style.background = `hsl(${(k += 40) % 360} 60% 60%)`), 60); return 'moving';";
+  const done = { title: 'Friendlier', for_her: 'I end my replies with a smile now.', details: 'server/brain.js: style.', checks: ['a call works'], show_clips: [1], show_recordings: [1] };
+  const seen = script(
+    [
+      [['try_in_browser', { js: moving, shots: 1, video_ms: 1500, label: 'moving' }], ['call_myself', { lines: ['Hello bear!', 'How are you today?'], label: 'a call', question: 'Does he answer?' }]],
+      [['edit_file', { path: 'server/brain.js', old_text: "''", new_text: "' :('" }]],
+      [['finish', done]],
+      [['edit_file', { path: 'server/brain.js', old_text: "' :('", new_text: "' :)'" }]],
+      [['finish', done]],
+    ],
+    { retro: ['How he ends a reply lives in server/brain.js (style).'] },
+  );
+  const r = sw.startJob({ goal: 'Be friendlier' });
+  assert.ok(r.ok, r.error);
+  t.after(() => sw.discardJob(r.job.id).catch(() => {}));
+  const j = await until(r.job.id, 250_000);
+  assert.equal(j.status, 'ready', why(j));
+  // The clip: frames in order, on one sheet for him, kept for her.
+  const [look, call] = responses(seen[1]);
+  assert.equal(look.value, '"moving"');
+  assert.equal(look.clip.n, 1);
+  assert.ok(look.clip.frames >= 2, `${look.clip.frames} frames`);
+  assert.ok(seen[1].parts.some((p) => /^Clip 1: \d+ frames in order/.test(p.text || '')), 'he sees the clip as one sheet');
+  assert.ok(fs.existsSync(path.join(env.data, 'self', 'jobs', j.id, 'shots', 'clip-1', `${look.clip.frames - 1}.jpg`)));
+  assert.deepEqual(j.clipsShown, [1]);
+  // The call: her lines said in another voice, heard by the test copy, answered; through the gatekeeper with the
+  // real key (and only while he was calling).
+  assert.ok(!call.error, call.error);
+  assert.deepEqual(call.errors, []);
+  assert.equal(call.turns.length, 2);
+  for (const t of call.turns) {
+    assert.equal(t.he_said, 'Hello Sam, lovely to hear you.');
+    assert.equal(t.he_heard, 'hello bear');
+    assert.equal(t.started_while_she_talked, false);
+    assert.ok(t.answer_after_ms > 0 && t.answer_after_ms < 3000, String(t.answer_after_ms));
+    assert.equal(t.his_seconds, 0.3);
+  }
+  assert.ok(call.measured.seconds > 1.5, String(call.measured.seconds));
+  assert.match(call.listener, /sounds natural/);
+  assert.ok(seen[1].parts.some((p) => p.inlineData?.mimeType === 'audio/wav'), 'he hears the call');
+  const reached = google.got.filter((x) => x.call);
+  assert.equal(reached.length, 1);
+  assert.equal(reached[0].url, '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent');
+  assert.equal(reached[0].key, 'the-real-key-stays-here');
+  assert.equal(google.setup.model, 'models/live-model');
+  assert.equal(j.sounds.find((x) => x.n === call.recording).call, true);
+  // Conversation checks: worse than before in all six (a frown), so it was sent back; then better (a smile).
+  assert.match(responses(seen[3])[0].not_done_yet[0], /You answer worse than before in 6 of 6 conversation checks/);
+  assert.equal(seen.judged.length, 2);
+  assert.ok(j.checks.some((c) => /^Conversation checks \(6 made-up messages.*better in 6, the same in 0, worse in 0/.test(c)), j.checks.join(' | '));
+  assert.equal(fs.readdirSync(path.join(env.data, 'self', 'convo')).length, 1, 'his replies from before are kept for the next time');
+  assert.ok(book.notes().some((n) => /lives in server\/brain\.js/.test(n.text)), 'the look back after the work went into his notebook');
+
+  // She asks for a change: he starts from what he did, with her words.
+  const first = j.commit;
+  const again = script([[['read_file', { path: 'server/brain.js' }], ['edit_file', { path: 'server/brain.js', old_text: "' :)'", new_text: "' ;)'" }]], [['finish', { ...done, title: 'Friendlier, with a wink', for_her: 'I wink now.' }]]]);
+  const rv = sw.reviseJob(j.id, 'Use a wink instead');
+  assert.ok(rv.ok, rv.error);
+  assert.equal(sw.reviseJob(j.id, 'and again').ok, false, 'one at a time');
+  const j2 = await until(j.id, 250_000);
+  assert.equal(j2.status, 'ready', why(j2));
+  assert.match(again[0].parts[0].text, /She looked at it and asked for a change:\n«Use a wink instead»/);
+  assert.match(again[0].parts[0].text, /You finished it as: Friendlier/);
+  assert.match(responses(again[1])[0].text, /' :\)'/, 'his earlier change was in his copy');
+  assert.equal(j2.title, 'Friendlier, with a wink');
+  assert.notEqual(j2.commit, first);
+  assert.equal(g('rev-parse', `${j2.commit}^`), j2.base, 'still one commit on where he started');
+  assert.match(g('show', `${j2.commit}:server/brain.js`), /' ;\)'/);
+  assert.deepEqual(j2.touched, ['server/brain.js']);
+  assert.equal(j2.revisions.length, 1);
+  assert.match(told.at(-1).text, /^I changed it the way you asked: I wink now\./);
+
+  // Once more, and it does not work out: what he had before is still waiting for her.
+  script([[['give_up', { reason: 'A song does not fit in a reply ending.' }]]]);
+  assert.ok(sw.reviseJob(j.id, 'Make it sing').ok);
+  const j3 = await until(j.id, 250_000);
+  assert.equal(j3.status, 'ready');
+  assert.equal(j3.commit, j2.commit);
+  assert.equal(j3.title, 'Friendlier, with a wink');
+  assert.match(j3.revisionFailed, /A song does not fit/);
+  assert.equal(g('rev-parse', `self/${j.id}`), j2.commit, 'his branch still has it');
+  assert.match(told.at(-1).text, /did not work out: A song does not fit.*What I had before is still waiting for you\./);
+  assert.equal(sw.publicJob(j3).prevReady, undefined);
+  await sw.discardJob(j.id);
+  assert.equal(g('worktree', 'list').split('\n').length, 1, 'no copies left behind');
+});
+
+test('the gatekeeper passes a call on only while he is making one, with the real key, and counts what it costs', async (t) => {
+  const j = { id: 'wcalltest', usd: 0 };
+  sw._test.live.set(j.id, { ctl: new AbortController() });
+  const gate = await sw._test.startGate(j);
+  t.after(() => (sw._test.stopGate(j), sw._test.live.delete(j.id)));
+  const at = (key = gate.token) => `ws://127.0.0.1:${gate.port}//ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${key}`;
+  const opens = (url) =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(url);
+      ws.once('open', () => resolve(ws));
+      ws.once('unexpected-response', (_, res) => resolve(res.statusCode));
+      ws.once('error', () => resolve('error'));
+    });
+  assert.equal(await opens(at()), 403, 'not while he is not calling');
+  gate.callOpen = true;
+  assert.equal(await opens(at('someone-else')), 403, 'not without its token');
+  const ws = await opens(at());
+  assert.ok(ws instanceof WebSocket);
+  const got = [];
+  ws.on('message', (d) => got.push(JSON.parse(String(d))));
+  ws.send(JSON.stringify({ setup: { model: 'models/a-live-model' } }));
+  ws.send(JSON.stringify({ realtimeInput: { text: 'hi' } }));
+  for (let i = 0; i < 50 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 40));
+  assert.ok(got[0].setupComplete);
+  assert.equal(got[1].serverContent.text, 'Hello Sam, lovely to hear you.');
+  assert.equal(google.got.at(-1).key, 'the-real-key-stays-here');
+  assert.ok(gate.usd > 0 && j.usd === gate.usd, 'what the call cost is counted');
+  ws.close();
+  gate.callOpen = false;
+});
+
+test('a week after a change for something he noticed, he says whether it helped (and notes it)', () => {
+  const now = Date.now();
+  const at = now - 20 * 86400_000;
+  const day = 86400_000;
+  const fr = path.join(env.data, 'self', 'friction.json');
+  const turns = path.join(env.data, 'self', 'turns.json');
+  const was = JSON.parse(fs.existsSync(fr) ? fs.readFileSync(fr, 'utf8') : '[]');
+  fs.writeFileSync(fr, JSON.stringify([...was, ...[1, 2, 3, 4].map((d) => ({ t: at - d * day, kind: 'retry', text: 'x' })), { t: at + 2 * day, kind: 'edit', text: 'y' }]));
+  fs.writeFileSync(turns, JSON.stringify([...Array.from({ length: 20 }, (_, i) => ({ t: at - (i + 1) * 3600_000, ms: 2000 })), ...Array.from({ length: 20 }, (_, i) => ({ t: at + (i + 1) * 3600_000, ms: 2000 }))]));
+  sw.noteTurn(1500);
+  assert.equal(JSON.parse(fs.readFileSync(turns, 'utf8')).length, 41, 'every typed turn is counted');
+  const helped = { id: 'wimpacthelp', status: 'applied', title: 'Fewer do-overs', noticedKey: 'chat:redo:2026-W50', applied: { at }, impact: { due: now - 1 }, feed: [] };
+  // a problem in his log: as often after his change as before it
+  const logf = path.join(repo, 'logs', 'bear.log');
+  fs.writeFileSync(logf, ['08:00:00 Ignacious is awake at http://127.0.0.1:8787', ...Array.from({ length: 40 }, (_, i) => (i % 10 ? `08:00:01 fine ${i}` : `08:00:01 the shelf failed to load: ${i}`))].join('\n') + '\n');
+  const same = { id: 'wimpactsame', status: 'applied', title: 'Shelf fix', applied: { at }, impact: { due: now - 1 }, feed: [] };
+  sw._test.startWatch(same);
+  same.watch.done = 'fine';
+  same.noticedSig = Object.keys(same.watch.before)[0];
+  assert.match(same.noticedSig, /the shelf failed to load/);
+  fs.appendFileSync(logf, Array.from({ length: 40 }, (_, i) => (i % 10 ? `09:00:01 fine ${i}` : `09:00:01 the shelf failed to load: ${i}`)).join('\n') + '\n');
+  sw._test.load().push(helped, same);
+  const before = told.length;
+  sw.watchTick(now);
+  assert.equal(helped.impact.verdict, 'helped');
+  assert.equal(same.impact.verdict, 'same');
+  assert.equal(told.length, before + 2);
+  assert.match(told.at(-2).text, /^A week ago I put in a change to myself \(Fewer do-overs\)\. It helped: you asked me to try again or changed what you wrote 4 times in the week before, 1 in the week since\.$/);
+  assert.match(told.at(-1).text, /\(Shelf fix\), but it did not make the difference I hoped: the problem in my log came 4 times before, 4 since\. Shall I have another look\?/);
+  assert.ok(book.notes().some((n) => /"Fewer do-overs" helped/.test(n.text)));
+  sw.watchTick(now + day);
+  assert.equal(told.length, before + 2, 'said once');
+});
+
+test('at night he works on what he noticed (only if she switched it on), and tells her in the morning', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 200_000 }, async () => {
+  fs.writeFileSync(path.join(repo, 'logs', 'bear.log'), '');
+  assert.equal(sw.noticed().length, 1, 'one thing from their chats');
+  updateConfig({ selfNightly: false });
+  assert.equal(sw.nightWork().ok, false, 'off unless she switches it on');
+  updateConfig({ selfNightly: true });
+  script([[['give_up', { reason: 'I could not find the cause tonight.' }]]]);
+  const before = told.length;
+  const r = sw.nightWork();
+  assert.ok(r.ok, r.error || r.why);
+  const j = await until(r.job.id);
+  assert.equal(j.origin, 'night');
+  assert.equal(j.capUsd, 1.5);
+  assert.equal(told.length, before, 'nothing at night');
+  assert.equal(j.announceLater, true);
+  assert.equal(sw.nightWork().ok, false, 'not the same thing again the next night');
+  sw._test.morningNews();
+  assert.equal(told.length, before + 1);
+  assert.equal(told.at(-1).text, 'While you were asleep I tried to work on myself (you told me I got something wrong 2 times this week), but it did not work out: I could not find the cause tonight.');
+  sw._test.morningNews();
+  assert.equal(told.length, before + 1, 'told once');
+  updateConfig({ selfNightly: false });
+});
+
+test('asking for a change needs a change that is waiting for her', () => {
+  assert.equal(sw.reviseJob('wnotthere', 'x').ok, false);
+  assert.match(sw.reviseJob('wimpacthelp', 'x').error, /not waiting for you/);
+  assert.ok(!sw._test.load().some((j) => j.status === 'ready'));
+  assert.match(sw.selfTool({ goal: 'shorter', change_waiting: true }).error, /No change to yourself is waiting/);
 });
