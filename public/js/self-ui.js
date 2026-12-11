@@ -22,7 +22,9 @@ const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 function plainStat(s) {
   const n = (re) => +(re.exec(s) || [])[1] || 0;
   const files = n(/(\d+) files? changed/);
-  return [`${files} file${files === 1 ? '' : 's'}`, n(/(\d+) insertion/) && `${n(/(\d+) insertion/)} lines added`, n(/(\d+) deletion/) && `${n(/(\d+) deletion/)} taken out`].filter(Boolean).join(', ');
+  const ins = n(/(\d+) insertion/);
+  const del = n(/(\d+) deletion/);
+  return [`${files} file${files === 1 ? '' : 's'}`, ins && `${ins} line${ins === 1 ? '' : 's'} added`, del && `${del} taken out`].filter(Boolean).join(', ');
 }
 
 export class SelfWork {
@@ -125,7 +127,7 @@ export class SelfWork {
       <h3>${esc(j.title || j.goal)}</h3>
       <p class="self-her">${esc(j.forHer || '')}</p>
       ${(j.pictures || []).length ? `<div class="self-pics">${j.pictures.map((n) => this.pic(j, n, (j.shots || []).find((s) => s.n === n)?.label)).join('')}</div>` : ''}
-      <details data-k="checks-${j.id}"><summary>What he checked</summary><ul class="self-checks">${(j.checks || []).map((c) => `<li>${icon('check')}${esc(c)}</li>`).join('')}</ul></details>
+      ${(j.checks || []).length ? `<details data-k="checks-${j.id}"><summary>What he checked</summary><ul class="self-checks">${j.checks.map((c) => `<li>${icon('check')}${esc(c)}</li>`).join('')}</ul></details>` : ''}
       <details data-k="diff-${j.id}" data-diff="${j.id}"><summary>The changes to his code${j.stat ? ` (${esc(plainStat(j.stat))})` : ''}</summary><pre class="self-diff">Loading…</pre></details>
       ${j.restart ? '<p class="self-quiet">He restarts to put this in (a few seconds); if he does not come back well, it is taken out again by itself.</p>' : ''}
       <div class="row"><button type="button" class="primary" data-apply="${j.id}">Put it in</button><button type="button" class="ghost" data-discard="${j.id}">Not now</button></div>
@@ -155,7 +157,12 @@ export class SelfWork {
         return;
       }
     }
-    pre.innerHTML = esc(this.diffs.get(id))
+    const diff = this.diffs.get(id);
+    if (!diff) {
+      pre.textContent = '(no code changes)';
+      return;
+    }
+    pre.innerHTML = esc(diff)
       .split('\n')
       .map((l) => (/^\+(?!\+\+)/.test(l) ? `<ins>${l}</ins>` : /^-(?!--)/.test(l) ? `<del>${l}</del>` : l))
       .join('\n');

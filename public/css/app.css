@@ -1180,7 +1180,7 @@ a.google-btn .g-logo { flex: none; display: block; }
 
 /* working on himself (self-ui.js) */
 .self-quiet { color: var(--ink-3); font-size: 13.5px; line-height: 1.45; margin: 2px 0 8px; display: block; }
-.self-entry .ghost .ic, .self-noticed .ghost .ic, .self-past .ghost .ic, .self-card .ghost .ic { width: 16px; height: 16px; margin-right: 6px; }
+.self-entry .ghost .ic, .self-noticed .ghost .ic, .self-past .ghost .ic, .self-card .ghost .ic { width: 16px; height: 16px; }
 .self-card { border: 1px solid var(--line); border-radius: 16px; background: var(--paper); padding: 14px 14px 12px; margin: 4px 0 16px; box-shadow: var(--shadow-1); }
 .self-card.ready { border-color: var(--brass-2); }
 .self-card h3 { margin: 4px 0 6px; font: 600 17px/1.3 var(--serif); }
@@ -1195,27 +1195,31 @@ a.google-btn .g-logo { flex: none; display: block; }
 .self-feed li { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
 .self-feed li .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--ink-3); }
 .self-feed li:last-child { color: var(--ink); }
-.self-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 8px 0 10px; }
+.self-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 8px 0 10px; }
 .self-pics figure { margin: 0; }
 .self-pics img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #fff; display: block; }
-.self-pics figcaption { font-size: 12px; color: var(--ink-3); line-height: 1.3; margin-top: 4px; }
+.self-pics figcaption { font-size: 12.5px; color: var(--ink-3); line-height: 1.35; margin-top: 4px; }
 .self-card details { margin: 6px 0; font-size: 14px; }
-.self-card summary { cursor: pointer; color: var(--ink-2); min-height: 32px; display: flex; align-items: center; }
+.self-card summary { cursor: pointer; color: var(--ink-2); font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; list-style: none; }
+.self-card summary::-webkit-details-marker { display: none; }
+.self-card summary::before { content: ''; width: 7px; height: 7px; flex: none; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .15s var(--ease); }
+.self-card details[open] > summary::before { transform: rotate(45deg); }
 .self-checks { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 5px; }
 .self-checks li { display: flex; gap: 6px; line-height: 1.4; color: var(--ink-2); }
 .self-checks .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--forest); }
-.self-diff { font: 11.5px/1.45 var(--mono); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 340px; overflow: auto; white-space: pre; margin: 6px 0; }
+.self-diff { font: 12.5px/1.5 var(--mono); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; max-height: 340px; overflow: auto; white-space: pre; margin: 6px 0; }
 .self-diff ins { text-decoration: none; background: var(--forest-soft); color: var(--forest); display: inline-block; min-width: 100%; }
 .self-diff del { text-decoration: none; background: #f3e3e1; color: var(--oxblood); display: inline-block; min-width: 100%; }
-.self-card .row, .self-noticed .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.self-card .row, .self-noticed .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+.self-card .row .ghost { min-height: 46px; }
 .self-ask { margin: 8px 0 4px; }
 .self-ask h3, .self-h { margin: 18px 0 6px; font: 600 17px var(--serif); }
 .self-ask textarea { width: 100%; border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; font-size: 15.5px; background: #fff; resize: vertical; line-height: 1.45; }
-.self-ask .teach-row { justify-content: space-between; }
+.self-ask .teach-row { justify-content: space-between; flex-wrap: wrap; }
 .self-ask .teach-row .self-quiet { margin: 0; }
 .self-noticed, .self-past { list-style: none; padding: 0; margin: 0; }
 .self-noticed li, .self-past li { border-top: 1px solid var(--line); padding: 10px 2px; display: flex; flex-direction: column; gap: 4px; }
-.self-noticed code { font: 12px/1.45 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.self-noticed code { font: 12.5px/1.45 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .self-past li { flex-direction: row; align-items: center; gap: 10px; }
 .self-past li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14.5px; }
 .self-past li .self-quiet { margin: 0; }
