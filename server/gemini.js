@@ -107,18 +107,36 @@ const ttsCache = new Map();
 const TTS_BACKUPS = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
 const ttsResting = new Map();
 const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation from southern England, never American' };
+// A plain "say this in a British accent:" prefix gets read out loud, and the language code alone is not
+// enough (slangy lines come out American). Director's notes above a TRANSCRIPT heading are followed and never
+// spoken, so the accent goes there.
+function speechPrompt(text, cfg) {
+  const note = ACCENT_NOTES[cfg.accent];
+  return note ? `# AUDIO PROFILE: a gentle, warm-hearted teddy bear\n## DIRECTOR'S NOTES\nAccent: ${note}.\nStyle: warm and friendly.\n## TRANSCRIPT\n${text}` : text;
+}
+const speechKey = (text, voice, cfg) => `${voice}|${cfg.accent || ''}|${text}`;
+function keepSpeech(key, out) {
+  ttsCache.set(key, out);
+  if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
+}
+// A quota (429) or a model that is gone (404) rests that speech model until Google says it resets.
+function restSpeech(m, e) {
+  const msg = String(e?.message || e);
+  if (!/429|quota|RESOURCE_EXHAUSTED|404|not found/i.test(msg)) return false;
+  const wait = +(/retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1] || 600);
+  ttsResting.set(m, Date.now() + Math.min(wait, 86400) * 1000);
+  log('speech model resting', m, `${Math.round(wait / 60)} min`);
+  return true;
+}
+
 export async function speak(text, { voice } = {}) {
   assertBudget();
   const cfg = config();
   voice ||= cfg.voice;
-  const key = `${voice}|${cfg.accent || ''}|${text}`;
+  const key = speechKey(text, voice, cfg);
   if (ttsCache.has(key)) return ttsCache.get(key);
   const model = cfg.models.tts;
-  // A plain "say this in a British accent:" prefix gets read out loud, and the language code alone is not
-  // enough (slangy lines come out American). Director's notes above a TRANSCRIPT heading are followed and never
-  // spoken, so the accent goes there.
-  const note = ACCENT_NOTES[cfg.accent];
-  const prompt = note ? `# AUDIO PROFILE: a gentle, warm-hearted teddy bear\n## DIRECTOR'S NOTES\nAccent: ${note}.\nStyle: warm and friendly.\n## TRANSCRIPT\n${text}` : text;
+  const prompt = speechPrompt(text, cfg);
   // Each speech model has its own daily request quota (100 a day on some keys). When one is used up it rests
   // until Google says it resets, and the next one speaks instead, so his voice never just stops.
   let resp, used;
@@ -137,11 +155,7 @@ export async function speak(text, { voice } = {}) {
       used = m;
       break;
     } catch (e) {
-      const msg = String(e?.message || e);
-      if (!/429|quota|RESOURCE_EXHAUSTED|404|not found/i.test(msg)) throw e;
-      const wait = +(/retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1] || 600);
-      ttsResting.set(m, Date.now() + Math.min(wait, 86400) * 1000);
-      log('speech model resting', m, `${Math.round(wait / 60)} min`);
+      if (!restSpeech(m, e)) throw e;
     }
   }
   if (!resp) throw new Error('Every speech model is resting (daily quota); try again later');
@@ -156,9 +170,73 @@ export async function speak(text, { voice } = {}) {
     mimeType = 'audio/wav';
   }
   const out = { mime: mimeType, data };
-  ttsCache.set(key, out);
-  if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
+  keepSpeech(key, out);
   return out;
+}
+
+// The same speech, streamed as it is made: the first sound comes in well under a second instead of after the
+// whole sentence (about 3.5 s). onStart(rate) is called once, then onChunk(Buffer) with 16-bit mono PCM
+// (always whole samples). A sentence said before comes from the cache at once. Throws when nothing could be
+// said; once sound has started it never switches to another model halfway through a sentence.
+export async function speakStream(text, { voice, signal, onStart, onChunk } = {}) {
+  assertBudget();
+  const cfg = config();
+  voice ||= cfg.voice;
+  const key = speechKey(text, voice, cfg);
+  const hit = ttsCache.get(key);
+  if (hit && /wav/i.test(hit.mime)) {
+    const wav = Buffer.from(hit.data, 'base64');
+    onStart(wav.readUInt32LE(24));
+    onChunk(wav.subarray(44));
+    return;
+  }
+  const prompt = speechPrompt(text, cfg);
+  for (const m of [...new Set([cfg.models.tts, ...TTS_BACKUPS])]) {
+    if ((ttsResting.get(m) || 0) > Date.now()) continue;
+    let started = false;
+    let usage;
+    let rate = 24000;
+    let carry = null;
+    const pcm = [];
+    try {
+      const stream = await ai.models.generateContentStream({
+        model: m,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent ? { languageCode: cfg.accent } : {}) },
+          abortSignal: signal,
+        },
+      });
+      for await (const ch of stream) {
+        if (ch.usageMetadata) usage = ch.usageMetadata;
+        const part = ch.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+        if (!part) continue;
+        if (!started) {
+          const mime = part.inlineData.mimeType || '';
+          if (!/l16|pcm/i.test(mime)) throw Object.assign(new Error(`speech came back as ${mime}, not raw audio`), { notRaw: true });
+          rate = +(/rate=(\d+)/.exec(mime)?.[1] || 24000);
+          onStart(rate);
+          started = true;
+        }
+        let b = Buffer.from(part.inlineData.data, 'base64');
+        if (carry) b = Buffer.concat([carry, b]);
+        carry = b.length % 2 ? b.subarray(b.length - 1) : null;
+        if (carry) b = b.subarray(0, b.length - 1);
+        if (!b.length) continue;
+        pcm.push(b);
+        onChunk(b);
+      }
+      if (!started) throw new Error('No audio came back');
+      keepSpeech(key, { mime: 'audio/wav', data: pcmToWav(Buffer.concat(pcm), rate).toString('base64') });
+      return;
+    } catch (e) {
+      if (started || signal?.aborted || e.notRaw || !restSpeech(m, e)) throw e;
+    } finally {
+      if (usage) record('tts', m, usage);
+    }
+  }
+  throw new Error('Every speech model is resting (daily quota); try again later');
 }
 
 export function pcmToWav(pcm, rate = 24000, channels = 1) {

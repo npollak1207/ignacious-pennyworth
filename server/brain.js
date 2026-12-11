@@ -3,10 +3,11 @@
 import { ai, record, assertBudget, textOf } from './gemini.js';
 import { config, updateConfig } from './config.js';
 import { remember, rememberable, recall, forget, coreMemories, coreFacts, facts, relevantMemories, diary, recentTurns, addTurn, addMediaTurn } from './memory.js';
-import { mediaDeclarations, runMediaTool, MEDIA_TOOLS, saveHerPictures, pictureParts } from './media.js';
+import { mediaDeclarations, runMediaTool, MEDIA_TOOLS, saveHerPictures, pictureParts, publicItem, historyText } from './media.js';
+import { webDeclarations, runWebTool, WEB_TOOLS, sourcesFrom, saveSources, landSources, mergeGrounding, searched } from './web.js';
 import { catalog, getSkill, approve, reject, abilityDeclarations, callAbility, publicSkill } from './skills.js';
 import { startBuild, activeBuilds } from './builder.js';
-import { clip, log, stripEmoji } from './util.js';
+import { clip, log, stripEmoji, hedged } from './util.js';
 import { scheduleMoment, upcomingMoments, cancelMoment, inbox, deliver, acceptIdea } from './moments.js';
 import { designOutfit, wear, wardrobe, currentOutfit } from './designer.js';
 import { decorLine, decorTool, DECOR_TOOL } from './decor.js';
@@ -62,6 +63,9 @@ export function personaParts(mode = 'live', opts = {}) {
   s.push('- Always speak English, every word of it, unless she speaks to you in another language first.');
   if (/^en-GB$/i.test(c.accent || '')) s.push("- You are a British bear. You speak with a warm, gentle, well-spoken English accent from southern England (soft Received Pronunciation, like a kindly storyteller): British vowels and intonation in every word, never American. Not posh, never a caricature. British words come naturally (lovely, brilliant, cheers, fancy a..., proper, I reckon, a cuppa, mum) and you write with British spelling (favourite, colour, realise), but you never overdo it and you never make fun of how she talks.");
   s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, weather, opening hours, prices) instead of guessing. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
+  s.push(
+    `- The web: when she sends or pastes a link, or asks what a page says, call read_link and answer from what the page actually says (names, numbers, ingredients and steps exactly as written). The sites a Google Search answer came from appear ${mode === 'live' ? 'on her screen' : 'under your answer'} for her to tap, and their addresses are in the conversation, so you can read_link one of them for the details. To give her something to open (a recipe, an article, a shop, a booking page), call show_link with an exact address you know is real; never make one up.`,
+  );
   s.push('- Money and measures are hers: if she talks in dollars, answer in dollars (never pounds), and use her units.');
   s.push(`- Notes in square brackets that say they are not words from ${c.herName} (app notes, workshop notes, context) come from the app, not from her.`);
   s.push('');
@@ -331,7 +335,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -356,6 +360,7 @@ export async function executeTool(name, args = {}, fx = () => {}) {
 async function runTool(name, args, fx, c) {
   try {
     if (MEDIA_TOOLS.has(name)) return await runMediaTool(name, args, fx);
+    if (WEB_TOOLS.has(name)) return await runWebTool(name, args, fx);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });
@@ -549,6 +554,7 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
   const { stable, dynamic } = personaParts('text', { senses, text });
   const history = historyContents(20);
   const extra = await lookup.catch(() => []);
+  const tLookup = Date.now() - t0;
   const userParts = [{ text: `[Context right now, not words from ${c.herName}:\n${dynamic}${extra.length ? `\nMemories that may matter here:\n${extra.map((f) => `- (${f.id}) ${f.text}`).join('\n')}` : ''}]` }];
   // Her pictures (uploaded, pasted, dropped or from the camera): kept for the conversation and looked at closely.
   const pics = saveHerPictures([...(Array.isArray(images) ? images : []), ...(image?.data ? [image] : [])]);
@@ -570,9 +576,13 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
     outer?.(e);
   };
   let reply = '';
+  let grounding = null;
   for (let round = 0; round < 6; round++) {
     let stream;
-    const req = (search) =>
+    const tr = Date.now();
+    const marks = {};
+    const req = (search) => hedged((signal) => ask(search, signal), HEDGE_MS).then(({ value, extra }) => ((hedgedTries += extra), value));
+    const ask = (search, signal) =>
       ai.models.generateContentStream({
         model,
         contents,
@@ -586,8 +596,10 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
           // With pictures in play, the model sees them in full detail (small print on a label or a receipt).
           ...(seeing && mediaHighOk ? { mediaResolution: 'MEDIA_RESOLUTION_HIGH' } : {}),
           maxOutputTokens: 4096,
+          abortSignal: signal,
         },
       });
+    let hedgedTries = 0;
     try {
       stream = await req(searchWithFunctionsOk);
     } catch (e) {
@@ -609,9 +621,16 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
     const parts = [];
     let usage;
     let saidThisRound = '';
+    marks.open = Date.now() - tr;
     for await (const chunk of stream) {
       if (chunk.usageMetadata) usage = chunk.usageMetadata;
+      marks.chunk ??= Date.now() - tr;
+      const gm = chunk.candidates?.[0]?.groundingMetadata;
+      if (searched(gm)) grounding = mergeGrounding(grounding, gm);
       for (const p of chunk.candidates?.[0]?.content?.parts || []) {
+        if (p.thought) marks.thought ??= Date.now() - tr;
+        else if (p.text) marks.text ??= Date.now() - tr;
+        else if (p.functionCall) marks.call ??= Date.now() - tr;
         parts.push(p);
         if (!p.thought && typeof p.text === 'string' && p.text) {
           let t = stripEmoji(p.text);
@@ -624,17 +643,31 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
       }
     }
     record('chat', model, usage);
-    if (DEBUG) log('debug chat round', round, `${Date.now() - t0}ms`, `in ${usage?.promptTokenCount || 0} (cached ${usage?.cachedContentTokenCount || 0})`, `thought ${usage?.thoughtsTokenCount || 0}`);
+    // A request sent twice (it was slow to start) is counted twice: the cancelled one read the same words.
+    for (let i = 0; i < hedgedTries; i++) record('chat', model, { promptTokenCount: usage?.promptTokenCount || 0, cachedContentTokenCount: usage?.cachedContentTokenCount || 0 });
+    if (hedgedTries) log('typed chat: slow to start, sent again', `${Date.now() - tr}ms`);
+    if (DEBUG) log('debug chat round', round, `${Date.now() - t0}ms`, `in ${usage?.promptTokenCount || 0} (cached ${usage?.cachedContentTokenCount || 0})`, `thought ${usage?.thoughtsTokenCount || 0}`, `out ${usage?.candidatesTokenCount || 0}`, `lookup ${tLookup}ms`, `round ${Date.now() - tr}ms`, JSON.stringify(marks));
     contents.push({ role: 'model', parts: parts.length ? parts : [{ text: '' }] });
     const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
     if (!calls.length) break;
     // Several calls in one round run side by side.
+    const tt = Date.now();
     const answers = await Promise.all(calls.map((call) => executeTool(call.name, call.args || {}, fx)));
+    if (DEBUG) log('debug chat tools', calls.map((c) => c.name).join(','), `${Date.now() - tt}ms`);
     if (saidThisRound.replace(/\[\[\w+\]\]/g, '').trim() && calls.every((call, i) => QUIET_TOOLS.has(call.name) && answers[i]?.ok !== false)) break;
     contents.push({ role: 'user', parts: calls.map((call, i) => ({ functionResponse: { id: call.id, name: call.name, response: answers[i] } })) });
   }
   const said = reply.replace(/\[\[\w+\]\]/g, '').trim();
   addTurn('bear', said, { via: 'text', newTurn: true });
+  // Where a searched answer came from: shown under it at once, written into the conversation (with the real
+  // addresses, so he can read one later) once the redirects are looked up.
+  const sources = grounding && saveSources(sourcesFrom(grounding));
+  if (sources) {
+    outer?.({ type: 'media', item: publicItem(sources), text: historyText(sources) });
+    landSources(sources)
+      .then((it) => addMediaTurn(it.id, historyText(it), { via: 'text' }))
+      .catch(() => {});
+  }
   // "I can't do that": what she asked is remembered as something he might learn.
   if (!sharing) noteReply({ her: text, bear: said });
   milestonesSoon();
@@ -646,6 +679,9 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
 }
 
 const DEBUG = !!process.env.BEAR_DEBUG;
+// Typed replies usually start in 2-4 s (Google Search included); after 5 s with nothing, the same request is
+// sent again (see hedged in util.js).
+const HEDGE_MS = 5000;
 
 function withTimeout(promise, ms, fallback) {
   return Promise.race([promise, new Promise((r) => setTimeout(() => r(fallback), ms).unref?.())]);

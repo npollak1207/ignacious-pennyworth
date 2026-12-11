@@ -76,7 +76,8 @@
 
   <form id="typeBar" class="type-bar hidden" autocomplete="off">
     <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
-    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture" title="Add a picture (or drop or paste one)"><span data-icon="image"></span></button>
+    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture" title="Add a picture (or drop one here, or paste one)"><span data-icon="image"></span></button>
+    <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
     <input type="file" id="photoInput" accept="image/*" multiple hidden>
     <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
     <button type="submit" class="send" aria-label="Send"><span data-icon="send"></span></button>

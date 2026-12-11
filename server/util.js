@@ -179,3 +179,44 @@ export function noEmoji(s) {
 export function log(...a) {
   console.log(new Date().toISOString().slice(11, 19), ...a);
 }
+
+// A hedged request: start(signal) runs once; if it has not answered after ms, it runs a second time and the
+// first to answer wins (the other is cancelled). For model calls that usually answer in 2-3 s but now and
+// then sit 7-12 s in a queue: the same request again usually lands somewhere quicker. A failure before the
+// second start is passed on at once (so rate limits and refusals are handled as before); after it, only when
+// both have failed. Resolves { value, extra } (extra: how many more were started).
+export function hedged(start, ms) {
+  return new Promise((resolve, reject) => {
+    const ctls = [];
+    let pending = 0;
+    let done = false;
+    let firstErr = null;
+    let timer = null;
+    const launch = () => {
+      const ctl = new AbortController();
+      ctls.push(ctl);
+      pending++;
+      Promise.resolve()
+        .then(() => start(ctl.signal))
+        .then(
+          (value) => {
+            if (done) return ctl.abort();
+            done = true;
+            clearTimeout(timer);
+            for (const c of ctls) if (c !== ctl) c.abort();
+            resolve({ value, extra: ctls.length - 1 });
+          },
+          (e) => {
+            if (done) return;
+            firstErr ||= e;
+            if (--pending > 0) return;
+            done = true;
+            clearTimeout(timer);
+            reject(firstErr);
+          },
+        );
+    };
+    launch();
+    if (ms > 0) timer = setTimeout(() => !done && launch(), ms);
+  });
+}

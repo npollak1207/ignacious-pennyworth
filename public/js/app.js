@@ -159,17 +159,74 @@ app.fx = (e) => {
 
 // ---------- talking out loud outside a live session (skills' bear.say, typed chat) ----------
 let sayChain = Promise.resolve();
+// His voice for typed replies, one sentence at a time. Each sentence's sound is asked for at once and streamed
+// (the first of it plays well under a second after the words appear); sentences play in order, back to back.
+// A tap on him stops the whole reply, not just the sentence playing.
+let sayGen = 0;
+app.hush = () => {
+  sayGen++;
+  app.audio.stopPlayback();
+};
+function speechStream(text) {
+  const q = [];
+  let done = false;
+  let wake = null;
+  const push = (x) => {
+    q.push(x);
+    wake?.();
+  };
+  const ctl = new AbortController();
+  (async () => {
+    try {
+      const res = await fetch('/api/tts/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: ctl.signal });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const rate = +res.headers.get('x-audio-rate') || 24000;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { value, done: end } = await reader.read();
+        if (end) break;
+        if (value?.length) push({ pcm: value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength), rate });
+      }
+    } catch {
+      if (!ctl.signal.aborted && !q.length) push({ fallback: true });
+    } finally {
+      done = true;
+      wake?.();
+    }
+  })();
+  return {
+    stop: () => ctl.abort(),
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        if (q.length) yield q.shift();
+        else if (done) return;
+        else await new Promise((r) => (wake = r)).finally(() => (wake = null));
+      }
+    },
+  };
+}
 app.speak = (text, mood) => {
   if (!text) return Promise.resolve();
   if (mood) app.bear.setMood(mood);
-  const clip = api('/api/tts', { text }).catch(() => null);
+  const gen = sayGen;
+  const sound = speechStream(text);
+  const hold = () => {
+    if (app.session.on) app.muteUntil = Date.now() + app.audio.remaining * 1000 + 400;
+  };
   sayChain = sayChain.then(async () => {
-    const audio = await clip;
-    if (!audio?.data) return;
-    if (app.session.on) app.muteUntil = Date.now() + 400;
-    const dur = await app.audio.playEncoded(audio.data).catch(() => 0);
-    if (app.session.on) app.muteUntil = Date.now() + dur * 1000 + 400;
-    await sleep(dur * 1000 * 0.85);
+    if (gen !== sayGen) return sound.stop();
+    await app.audio.ensure();
+    for await (const c of sound) {
+      if (gen !== sayGen) return sound.stop();
+      if (c.fallback) {
+        // Streaming did not work: the whole sentence instead.
+        const audio = await api('/api/tts', { text }).catch(() => null);
+        if (audio?.data && gen === sayGen) await app.audio.playEncoded(audio.data).catch(() => 0);
+      } else app.audio.playPCM(c.pcm, c.rate);
+      hold();
+    }
+    // The next sentence is queued to start straight after this one ends.
+    await sleep(app.audio.remaining * 1000 * 0.85);
   });
   return sayChain;
 };
@@ -501,6 +558,23 @@ async function takeFiles(files) {
   $('#typeInput').focus();
   return true;
 }
+// A picture copied in another app (or from his own chat), read straight from the clipboard.
+async function pasteFromClipboard() {
+  let items;
+  try {
+    items = await navigator.clipboard.read();
+  } catch {
+    return toast('Pasting needs permission: allow it when your phone asks');
+  }
+  const files = [];
+  for (const it of items) {
+    const type = it.types.find((t) => /^image\//.test(t));
+    if (type) files.push(new File([await it.getType(type)], `pasted.${type.split('/')[1]}`, { type }));
+  }
+  if (!files.length) return toast('There is no picture on the clipboard to paste');
+  await takeFiles(files);
+}
+
 // Her pictures as small thumbnails above her words on the card (tap one to see it full size).
 function showHerPics(photos) {
   const box = $('#herPics');
@@ -750,7 +824,18 @@ async function boot() {
       $('#typeBar').requestSubmit();
     }
   });
-  $('#btnAttach').onclick = () => $('#photoInput').click();
+  // On a phone the picture button also offers the clipboard: Android will not paste a picture into a text box,
+  // so a copied picture is read from the clipboard here instead. On a computer, paste (Cmd/Ctrl+V) works anywhere.
+  const phoneClipboard = () => matchMedia('(pointer: coarse)').matches && !!navigator.clipboard?.read;
+  $('#btnAttach').onclick = (e) => {
+    if (!phoneClipboard()) return $('#photoInput').click();
+    e.stopPropagation();
+    const menu = $('#picMenu');
+    menu.classList.toggle('hidden');
+    if (!menu.classList.contains('hidden')) setTimeout(() => document.addEventListener('click', () => menu.classList.add('hidden'), { once: true }));
+  };
+  $('#picChoose').onclick = () => $('#photoInput').click();
+  $('#picPaste').onclick = () => pasteFromClipboard();
   $('#photoInput').onchange = async (e) => {
     await takeFiles(e.target.files);
     e.target.value = '';
@@ -832,8 +917,8 @@ async function boot() {
   $('#bearBox').onclick = () => {
     const touched = app.world?.touch?.consumed(); // a stroke, boop, tickle or held paw got its own reaction
     if (app.audio.playing) {
-      // Tap to interrupt: stop the voice and let her speak right away.
-      app.audio.stopPlayback();
+      // Tap to interrupt: stop the voice (the whole typed reply, too) and let her speak right away.
+      app.hush();
       app.discardAudio = true;
       app.muteUntil = 0;
       app.bear.setMood('surprised', 1200);

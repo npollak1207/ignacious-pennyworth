@@ -7,7 +7,8 @@ import { ai, Modality, record, spendToday } from './gemini.js';
 import { config } from './config.js';
 import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
 import { addTurn, addMediaTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
-import { saveHerPictures } from './media.js';
+import { saveHerPictures, publicItem, historyText } from './media.js';
+import { sourcesFrom, saveSources, landSources, mergeGrounding, searched } from './web.js';
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses } from './situation.js';
 import { noteReply } from './gaps.js';
@@ -232,6 +233,11 @@ export class LiveSession {
       if (first && this.greet && !this.handle && this.active) this.greeting();
     }
     const sc = m.serverContent;
+    if (searched(sc?.groundingMetadata)) this.grounding = mergeGrounding(this.grounding, sc.groundingMetadata);
+    if (DEBUG && sc) {
+      const keys = Object.keys(sc).filter((k) => !['modelTurn', 'outputTranscription', 'inputTranscription', 'turnComplete', 'generationComplete', 'interrupted'].includes(k));
+      if (keys.length) log('debug serverContent', keys.join(','), sc.groundingMetadata ? JSON.stringify({ keys: Object.keys(sc.groundingMetadata), chunks: sc.groundingMetadata.groundingChunks?.length, queries: sc.groundingMetadata.webSearchQueries }) : clip(JSON.stringify(Object.fromEntries(keys.map((k) => [k, sc[k]]))), 300));
+    }
     if (DEBUG) {
       const other = Object.keys(m).filter((k) => !['serverContent', 'toolCall', 'toolCallCancellation', 'usageMetadata', 'sessionResumptionUpdate', 'setupComplete'].includes(k));
       const odd = (sc?.modelTurn?.parts || []).filter((p) => !p.inlineData).map((p) => Object.keys(p).join('+'));
@@ -318,6 +324,16 @@ export class LiveSession {
       // "I can't do that": what she asked is remembered as something he might learn.
       if (this.lastHer) noteReply({ her: this.lastHer, bear: b });
       this.lastHer = '';
+    }
+    // Where a searched answer came from, after his words (on her screen at once, in the history once the
+    // links are looked up).
+    const sources = this.grounding && saveSources(sourcesFrom(this.grounding));
+    this.grounding = null;
+    if (sources) {
+      this.send({ type: 'fx', fx: { type: 'media', item: publicItem(sources), text: historyText(sources) } });
+      landSources(sources)
+        .then((it) => addMediaTurn(it.id, historyText(it), { via: 'voice' }))
+        .catch(() => {});
     }
     this.userTx = '';
     this.bearTx = '';

@@ -318,19 +318,26 @@ function getOnce(url, { timeoutMs = 8000, maxBytes = 1_500_000 } = {}) {
   });
 }
 
-export async function linkPreview(url) {
+// A public web page, following up to five redirects (each hop checked again): { url (where it ended up),
+// type, body } (body is empty for anything that is not a web page).
+// With { firstHopOnly: true } it only asks where a redirect points (one request, nothing more is read).
+export async function fetchPage(url, opts = {}) {
   let cur = url;
-  for (let hop = 0; hop < 5; hop++) {
-    const r = await getOnce(cur);
-    if (r.redirect) {
-      cur = r.redirect;
-      continue;
-    }
-    if (!r.body) return { site: new URL(cur).hostname.replace(/^www\./, ''), note: r.type ? `A ${r.type.split(';')[0]} file` : undefined };
-    const meta = parseMeta(r.body);
-    return { ...meta, site: meta.site || new URL(cur).hostname.replace(/^www\./, '') };
+  for (let hop = 0; hop < 6; hop++) {
+    const r = await getOnce(cur, opts);
+    if (!r.redirect) return { url: cur, type: r.type, body: r.body };
+    if (opts.firstHopOnly) return { url: r.redirect, type: '', body: '' };
+    cur = r.redirect;
   }
   throw new Error('Too many redirects');
+}
+
+export async function linkPreview(url) {
+  const r = await fetchPage(url);
+  const site = new URL(r.url).hostname.replace(/^www\./, '');
+  if (!r.body) return { site, url: r.url, note: r.type ? `A ${r.type.split(';')[0]} file` : undefined };
+  const meta = parseMeta(r.body);
+  return { ...meta, site: meta.site || site, url: r.url };
 }
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };

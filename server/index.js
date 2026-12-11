@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON } from './util.js';
 import { config, updateConfig, validTimezone, VOICES } from './config.js';
-import { speak, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
+import { speak, speakStream, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
 import { textTurn } from './brain.js';
 import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
@@ -310,6 +310,10 @@ async function api(req, res, url, p, m) {
   if ((mm = p.match(/^\/api\/media\/(m[a-z0-9]{6,20})\/([^/]+)$/)) && m === 'GET') {
     const f = mediaFile(mm[1], decodeURIComponent(mm[2]));
     if (!f) return sendJSON(res, 404, { error: 'not found' });
+    // Google's search suggestions under a searched answer: no scripts, and its links open in a new tab.
+    if (f.mime === 'text/html' && /\/suggestions\.html$/.test(f.file) && getMedia(mm[1])?.kind === 'links') {
+      return sendFile(res, f.file, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; sandbox allow-popups allow-popups-to-escape-sandbox", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+    }
     // An SVG is only ever shown as an image; opened on its own it still cannot run anything.
     return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' });
   }
@@ -332,6 +336,25 @@ async function api(req, res, url, p, m) {
       s.send('error', { kind: describeError(e), message: clip(e.message, 200) });
     }
     return s.end();
+  }
+
+  // His words as sound while they are being made (typed chat): raw 16-bit PCM, its rate in x-audio-rate.
+  if (p === '/api/tts/stream' && m === 'POST') {
+    const body = await readBody(req);
+    const ctl = new AbortController();
+    res.on('close', () => !res.writableEnded && ctl.abort());
+    try {
+      await speakStream(clip(body.text, 600), {
+        voice: body.voice,
+        signal: ctl.signal,
+        onStart: (rate) => res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' }),
+        onChunk: (b) => !res.writableEnded && res.write(b),
+      });
+      return res.end();
+    } catch (e) {
+      if (res.headersSent) return res.end();
+      return sendJSON(res, e.code === 'BUDGET' ? 429 : 502, { error: describeError(e) });
+    }
   }
 
   if (p === '/api/tts' && m === 'POST') {

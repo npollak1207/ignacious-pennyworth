@@ -63,12 +63,37 @@ const copyText = async (text, btn) => {
 export function openViewer(url, alt) {
   viewer(url, alt);
 }
+// Copies a picture to the clipboard as PNG (the one picture type every app can paste). The PNG is made while
+// the copy is already under way, so the tap still counts as her action.
+export const canCopyPictures = () => !!(navigator.clipboard?.write && window.ClipboardItem);
+export async function copyPicture(url) {
+  const png = (async () => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth || 1024;
+    c.height = img.naturalHeight || 1024;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('no picture'))), 'image/png'));
+  })();
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+}
 function viewer(url, alt) {
   const v = document.createElement('div');
   v.className = 'media-viewer';
-  v.innerHTML = `<img alt="${esc(alt)}" src="${esc(url)}"><div class="mv-bar"><a class="mv-btn" href="${esc(url)}" download>Save</a><button class="mv-btn" type="button">Close</button></div>`;
+  v.innerHTML = `<img alt="${esc(alt)}" src="${esc(url)}"><div class="mv-bar">${canCopyPictures() ? '<button class="mv-btn mv-copy" type="button">Copy</button>' : ''}<a class="mv-btn" href="${esc(url)}" download>Save</a><button class="mv-btn" type="button">Close</button></div>`;
   const close = () => v.remove();
   v.addEventListener('click', (e) => {
+    const copy = e.target.closest('.mv-copy');
+    if (copy) {
+      copy.textContent = 'Copying…';
+      copyPicture(url).then(
+        () => (copy.textContent = 'Copied'),
+        () => (copy.textContent = 'Could not copy'),
+      );
+      return;
+    }
     if (!e.target.closest('a')) close();
   });
   document.addEventListener('keydown', function esc_(e) {
@@ -128,6 +153,15 @@ function pictureEl(url, alt, cls = 'media-pic') {
   return img;
 }
 
+const webUrl = (u) => {
+  try {
+    const x = new URL(String(u || ''));
+    return ['http:', 'https:'].includes(x.protocol) ? x.href : '';
+  } catch {
+    return '';
+  }
+};
+
 // The element for one item. `compact` (the card over the room) shows long code folded.
 export function renderMedia(item, { compact = false } = {}) {
   const el = document.createElement('div');
@@ -160,6 +194,16 @@ export function renderMedia(item, { compact = false } = {}) {
   } else if (item.kind === 'picture' || item.kind === 'photo') {
     const f = item.files?.[0];
     if (f) el.append(pictureEl(f.url, item.kind === 'photo' ? 'A picture you shared' : item.prompt || item.title));
+  } else if (item.kind === 'link' && webUrl(item.url)) {
+    // A page he found for her: tapping the card opens it in a new tab.
+    el.innerHTML = `<a class="ml-card" href="${esc(webUrl(item.url))}" target="_blank" rel="noopener noreferrer"><span class="ml-site">${esc(item.site || '')}</span><span class="ml-title">${esc(item.title || item.url)}</span>${item.description ? `<span class="ml-desc">${esc(item.description)}</span>` : ''}${item.note ? `<span class="ml-note">${esc(item.note)}</span>` : ''}<span class="ml-open">Open</span></a>`;
+  } else if (item.kind === 'links') {
+    // Where a searched answer came from, and Google's search suggestions (a locked frame: links open in a new tab).
+    const chips = (item.sources || []).filter((s) => webUrl(s.url)).map((s) => `<a class="ms-src" href="${esc(webUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join('');
+    const sug = item.files?.find((f) => f.name === 'suggestions.html');
+    // A voice answer has no list of sites, only what was searched (Google's strip below opens the results).
+    el.innerHTML = chips ? `<div class="ms-row"><span class="ms-head">Sources</span>${chips}</div>` : `<div class="ms-row"><span class="ms-head">Searched</span>${sug ? '' : `<span class="ms-q">${esc((item.queries || []).join(' · '))}</span>`}</div>`;
+    if (sug) el.insertAdjacentHTML('beforeend', `<iframe class="ms-suggest" title="Google search suggestions" src="${esc(sug.url)}" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>`);
   } else if (item.kind === 'graphic') {
     if (item.title) el.insertAdjacentHTML('beforeend', `<div class="mg-title">${esc(item.title)}</div>`);
     const svg = item.files?.find((f) => f.mime === 'image/svg+xml');

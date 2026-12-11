@@ -37,6 +37,13 @@ function save(item, files = []) {
   return full;
 }
 
+export const saveMedia = (item, files) => save(item, files);
+// Writes back an item already saved (its files stay as they are).
+export function updateMedia(item) {
+  if (!okId(item?.id) || !getMedia(item.id)) return;
+  writeJSON(path.join(dirOf(item.id), 'item.json'), item);
+}
+
 export function getMedia(id) {
   if (!okId(id)) return null;
   return readJSON(path.join(dirOf(id), 'item.json'), null);
@@ -67,6 +74,8 @@ export function publicItem(item) {
     ...(kind === 'picture' ? { prompt } : {}),
     ...(kind === 'photo' ? { from: 'her' } : {}),
     ...(kind === 'graphic' ? { svg: !!svg, frame: item.html ? `/mframe/${id}?t=${mediaToken(id)}` : null } : {}),
+    ...(kind === 'link' ? { url: item.url, site: item.site, description: item.description, note: item.note } : {}),
+    ...(kind === 'links' ? { sources: item.sources, queries: item.queries } : {}),
     files: (item.files || []).map((f) => ({ name: f.name, mime: f.mime, bytes: f.bytes, url: `/api/media/${id}/${encodeURIComponent(f.name)}` })),
   };
 }
@@ -80,6 +89,11 @@ export function historyText(item) {
   }
   if (item.kind === 'picture') return `[A picture he drew: ${clip(item.prompt, 300)}]`;
   if (item.kind === 'graphic') return `[A ${item.html ? 'live graphic' : 'diagram'} he showed: ${clip(item.title || '', 120)}]`;
+  if (item.kind === 'link') return `[A link he showed her: ${clip(item.title || '', 120)} <${item.url}>]`;
+  if (item.kind === 'links') {
+    if (!item.sources?.length) return `[He searched Google for: ${(item.queries || []).join('; ')}]`;
+    return `[Sources of his answer${item.queries?.length ? ` (searched: ${item.queries.join('; ')})` : ''}: ${item.sources.map((s) => `${s.title} <${s.url}>`).join(', ')}]`;
+  }
   return '[Something he showed]';
 }
 
