@@ -20,6 +20,7 @@ import { initTalk } from './talk-ui.js';
 import { renderMedia, remember as rememberMedia, openViewer, listChanged } from './media-ui.js';
 import { cardOptions } from './cards.js';
 import { plainText, spokenText } from './speech-text.js';
+import { speechPieces } from './speech-pieces.js';
 import { setupExtras } from './extras.js';
 
 const app = {
@@ -189,8 +190,14 @@ let sayChain = Promise.resolve();
 // (the first of it plays well under a second after the words appear); sentences play in order, back to back.
 // A tap on him stops the whole reply, not just the sentence playing.
 let sayGen = 0;
+// Pieces waiting their turn: each one's sound is asked for when the piece before it starts playing (a long reply
+// never asks for all of it at once: the speech service allows about 10 a minute, and running out cut him off).
+let sayAhead = [];
+const sayWaiting = new Set(); // pieces asked for or queued that have not started playing yet
 app.hush = () => {
   sayGen++;
+  sayAhead = [];
+  sayWaiting.clear();
   app.audio.stopPlayback();
 };
 function speechStream(text, how = {}) {
@@ -245,32 +252,50 @@ app.speak = (text, mood, how = {}, hooks = {}) => {
     hooks.onVoice?.();
   };
   const opts = Object.fromEntries(Object.entries({ tone: mood, ...how }).filter(([, v]) => v));
-  const sound = speechStream(text, opts);
+  let sound = null;
+  const start = () => (sound ||= speechStream(text, opts));
+  // nothing ahead of it still waiting to play: asked for now; else when the piece before it starts playing (or
+  // gives up without a sound), so at most this piece and the next are being made at once
+  const me = {};
+  if (sayWaiting.size) sayAhead.push(start);
+  else start();
+  sayWaiting.add(me);
+  const playing = () => sayWaiting.delete(me) && sayAhead.shift()?.();
   const hold = () => {
     if (app.session.on) app.muteUntil = Date.now() + app.audio.remaining * 1000 + 400;
   };
-  sayChain = sayChain.then(async () => {
-    if (gen !== sayGen) return sound.stop();
-    await app.audio.ensure();
-    for await (const c of sound) {
-      if (gen !== sayGen) return sound.stop();
-      if (c.fallback) {
-        // Streaming did not work: the whole sentence instead.
-        const audio = await api('/api/tts', { text, ...opts }).catch(() => null);
-        if (audio?.data && gen === sayGen) {
+  sayChain = sayChain
+    .then(async () => {
+      if (gen !== sayGen) return sound?.stop();
+      sayAhead = sayAhead.filter((f) => f !== start);
+      start();
+      try {
+        await app.audio.ensure();
+      } catch {}
+      for await (const c of sound) {
+        if (gen !== sayGen) return sound.stop();
+        if (c.fallback) {
+          // Streaming did not work: the whole piece instead.
+          const audio = await api('/api/tts', { text, ...opts }).catch(() => null);
+          if (audio?.data && gen === sayGen) {
+            voice();
+            playing();
+            await app.audio.playEncoded(audio.data).catch(() => 0);
+          }
+        } else {
+          app.audio.playPCM(c.pcm, c.rate);
           voice();
-          await app.audio.playEncoded(audio.data).catch(() => 0);
+          playing();
         }
-      } else {
-        app.audio.playPCM(c.pcm, c.rate);
-        voice();
+        hold();
       }
-      hold();
-    }
-    // The next sentence is queued to start straight after this one ends; hushing him ends the wait at once.
-    const until = Date.now() + app.audio.remaining * 1000 * 0.85;
-    while (gen === sayGen && Date.now() < until) await sleep(Math.min(200, until - Date.now()));
-  });
+      // The next piece is queued to start straight after this one ends; hushing him ends the wait at once.
+      const until = Date.now() + app.audio.remaining * 1000 * 0.85;
+      while (gen === sayGen && Date.now() < until) await sleep(Math.min(200, until - Date.now()));
+    })
+    // (one piece going wrong never stops the ones after it, or his voice for the rest of the visit)
+    .catch(() => {})
+    .finally(playing);
   return sayChain;
 };
 app.say = (text, mood) => {
@@ -641,7 +666,9 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
   // He says the whole reply in one go, so it flows like one thought in one voice (sentence by sentence, the
   // voice shifted between sentences). A long one (a story) goes in paragraph-sized pieces, so he starts soon.
   const sayNow = () => {
-    if (voiced && toSay.trim() && !stop.signal.aborted) lastPiece = app.speak(toSay.trim(), null, { tone, her: text }, { onVoice: () => words.voice() });
+    if (voiced && toSay.trim() && !stop.signal.aborted) {
+      for (const piece of speechPieces(toSay, 480)) lastPiece = app.speak(piece, null, { tone, her: text }, { onVoice: () => words.voice() });
+    }
     toSay = '';
   };
   // Only his sentences are said: a list, table or code he wrote is for reading (speech-text.js). Whole lines
@@ -653,12 +680,15 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
       spokenFed = said.length;
     }
   };
+  // every finished sentence moves on (a whole paragraph can arrive at once), the last unfinished one waits
   const flushSentence = (force) => {
-    const m = force ? [sentence, sentence] : /^([\s\S]*?[.!?…]["')\]]?)(\s+[\s\S]*)?$/.exec(sentence);
-    if (m && m[1].trim()) {
+    for (;;) {
+      const m = force ? [sentence, sentence] : /^([\s\S]*?[.!?…]["')\]]?)(\s+[\s\S]*)?$/.exec(sentence);
+      if (!m || !m[1].trim()) return;
       toSay += (toSay ? ' ' : '') + m[1].trim();
       sentence = force ? '' : (m[2] || '').trimStart();
       if (toSay.length > 380) sayNow();
+      if (force || !m[2]) return;
     }
   };
   try {

@@ -172,7 +172,8 @@ test('the nightly reflection writes intentions that feed the day, and an offer m
   assert.match(prompt, /Write a short private reflection/);
   assert.match(prompt, /"offer"/, 'an offer may be planned while the week is free');
   assert.equal(r.items.length, 2);
-  assert.match(reflect.intentionsLine(), /Ask: Ask how her run felt\./);
+  // (today's intentions start at 5 am her time: look just after, so the test passes at any hour)
+  assert.match(reflect.intentionsLine({ now: Date.parse(r.items[0].from) + 60_000 }), /Ask: Ask how her run felt\./);
   const offer = r.items.find((x) => x.kind === 'offer');
   reflect.markUsed([offer.id]);
   assert.equal(offers.canOffer(), false);

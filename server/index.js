@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON } from './util.js';
 import { config, updateConfig, validTimezone, VOICES } from './config.js';
-import { speak, speakStream, spendToday, usageHistory, onUsage, quickText, describeError } from './gemini.js';
+import { speak, speakStream, spendToday, usageHistory, onUsage, quickText, describeError, pcmToWav } from './gemini.js';
+import { speechPieces } from '../public/js/speech-pieces.js';
 import { textTurn } from './brain.js';
 import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
@@ -520,22 +521,29 @@ async function api(req, res, url, p, m) {
     return s.end();
   }
 
-  // His words as sound while they are being made (typed chat): raw 16-bit PCM, its rate in x-audio-rate.
+  // His words as sound while they are being made (typed chat): raw 16-bit PCM, its rate in x-audio-rate. A long
+  // line is said in pieces the speech service takes in one go (speech-pieces.js), one after another in the same
+  // stream: never cut off at a length.
   if (p === '/api/tts/stream' && m === 'POST') {
     const body = await readBody(req);
     const ctl = new AbortController();
     res.on('close', () => !res.writableEnded && ctl.abort());
+    const pieces = speechPieces(clip(body.text, 6000), 600);
+    let i = 0;
     try {
-      await speakStream(clip(body.text, 600), {
-        voice: body.voice,
-        tone: body.tone,
-        her: body.her,
-        signal: ctl.signal,
-        onStart: (rate) => res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' }),
-        onChunk: (b) => !res.writableEnded && res.write(b),
-      });
+      for (; i < pieces.length && !ctl.signal.aborted; i++) {
+        await speakStream(pieces[i], {
+          voice: body.voice,
+          tone: body.tone,
+          her: body.her,
+          signal: ctl.signal,
+          onStart: (rate) => res.headersSent || res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' }),
+          onChunk: (b) => !res.writableEnded && res.write(b),
+        });
+      }
       return res.end();
     } catch (e) {
+      if (!ctl.signal.aborted) log('speech stopped', `piece ${i + 1} of ${pieces.length}`, res.headersSent ? 'part way through' : 'before it began', clip(describeError(e), 120));
       if (res.headersSent) return res.end();
       return sendJSON(res, e.code === 'BUDGET' ? 429 : 502, { error: describeError(e) });
     }
@@ -544,8 +552,20 @@ async function api(req, res, url, p, m) {
   if (p === '/api/tts' && m === 'POST') {
     const body = await readBody(req);
     try {
-      return sendJSON(res, 200, await speak(clip(body.text, 600), { voice: body.voice, tone: body.tone, her: body.her }));
+      const how = { voice: body.voice, tone: body.tone, her: body.her };
+      const pieces = speechPieces(clip(body.text, 6000), 600);
+      if (pieces.length <= 1) return sendJSON(res, 200, await speak(pieces[0] || '', how));
+      // several pieces: one recording (they all come back as 16-bit WAV at the same rate)
+      const parts = [];
+      let rate = 24000;
+      for (const t of pieces) {
+        const w = Buffer.from((await speak(t, how)).data, 'base64');
+        rate = w.readUInt32LE(24);
+        parts.push(w.subarray(44));
+      }
+      return sendJSON(res, 200, { mime: 'audio/wav', data: pcmToWav(Buffer.concat(parts), rate).toString('base64') });
     } catch (e) {
+      log('speech failed', clip(describeError(e), 120));
       return sendJSON(res, e.code === 'BUDGET' ? 429 : 502, { error: describeError(e) });
     }
   }
