@@ -113,6 +113,26 @@ export class BearFacade {
   touch(kind, part, info) {
     return !!this.b.touch?.(kind, part, info);
   }
+  // listening to her (her words and voice), giving her the floor, watching her type, what he was doing
+  herWords(text, names) {
+    this.b.herWords?.(text, names);
+  }
+  herVoice(level) {
+    this.b.herVoice?.(level);
+  }
+  yieldTurn() {
+    this.b.yieldTurn?.();
+  }
+  expect() {
+    this.b.expect?.();
+  }
+  typing(clientX, clientY) {
+    if (this.b.typing) this.b.typing(clientX, clientY);
+    else this.lookAtPoint(clientX, clientY);
+  }
+  doing() {
+    return this.b.doing?.() || null;
+  }
   // where his face is on the page (client px), for aiming eye contact
   faceScreenPoint() {
     return this.b.faceScreenPoint?.() || null;

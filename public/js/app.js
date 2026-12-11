@@ -10,6 +10,7 @@ import { setupPip } from './pip.js';
 import { Room } from './room.js';
 import { Notices } from './notices.js';
 import { hydrateIcons } from './icons.js';
+import { pickMode } from './turns.js';
 import { Wake } from './wake.js';
 import { createSenses } from './senses/senses.js';
 import { setupLock } from './passkeys-ui.js';
@@ -167,7 +168,7 @@ app.hush = () => {
   sayGen++;
   app.audio.stopPlayback();
 };
-function speechStream(text, voice) {
+function speechStream(text, how = {}) {
   const q = [];
   let done = false;
   let wake = null;
@@ -178,7 +179,7 @@ function speechStream(text, voice) {
   const ctl = new AbortController();
   (async () => {
     try {
-      const res = await fetch('/api/tts/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(voice ? { voice } : {}) }), signal: ctl.signal });
+      const res = await fetch('/api/tts/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...how }), signal: ctl.signal });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const rate = +res.headers.get('x-audio-rate') || 24000;
       const reader = res.body.getReader();
@@ -205,12 +206,14 @@ function speechStream(text, voice) {
     },
   };
 }
-// voice: another voice than the saved one (the Hear it button in Settings).
-app.speak = (text, mood, { voice } = {}) => {
+// how: { voice } another voice than the saved one (the Hear it button in Settings), { tone } one of his moods
+// (how it should sound), { her } what she just said (so the delivery fits it).
+app.speak = (text, mood, how = {}) => {
   if (!text) return Promise.resolve();
   if (mood) app.bear.setMood(mood);
   const gen = sayGen;
-  const sound = speechStream(text, voice);
+  const opts = Object.fromEntries(Object.entries({ tone: mood, ...how }).filter(([, v]) => v));
+  const sound = speechStream(text, opts);
   const hold = () => {
     if (app.session.on) app.muteUntil = Date.now() + app.audio.remaining * 1000 + 400;
   };
@@ -221,7 +224,7 @@ app.speak = (text, mood, { voice } = {}) => {
       if (gen !== sayGen) return sound.stop();
       if (c.fallback) {
         // Streaming did not work: the whole sentence instead.
-        const audio = await api('/api/tts', { text, voice }).catch(() => null);
+        const audio = await api('/api/tts', { text, ...opts }).catch(() => null);
         if (audio?.data && gen === sayGen) await app.audio.playEncoded(audio.data).catch(() => 0);
       } else app.audio.playPCM(c.pcm, c.rate);
       hold();
@@ -274,8 +277,9 @@ async function startVoice() {
   for (const e of warm?.msgs || []) ws.onmessage(e);
   ws.onopen = async () => {
     const seen = app.senses?.summary?.() || '';
-    if (warm) ws.send(JSON.stringify({ type: 'start', senses: seen }));
-    else if (seen) ws.send(JSON.stringify({ type: 'senses', text: seen }));
+    const doing = app.bear.doing?.() || null;
+    if (warm) ws.send(JSON.stringify({ type: 'start', senses: seen, doing }));
+    else if (seen || doing) ws.send(JSON.stringify({ type: 'senses', text: seen, doing }));
     try {
       await app.audio.startMic((pcm) => {
         if (shouldSendMic()) ws.readyState === 1 && ws.send(pcm);
@@ -361,6 +365,7 @@ function onLive(m) {
         app.caption('her', '');
       }
       app.caption('her', m.text, { append: true });
+      app.bear.herWords?.(m.text, nameWords());
       app.awaiting = true;
       break;
     case 'outTx':
@@ -373,6 +378,7 @@ function onLive(m) {
       app.bear.speech?.(m.text);
       break;
     case 'interrupted':
+      app.bear.yieldTurn?.();
       app.audio.stopPlayback();
       app.discardAudio = false;
       app.bearTurnOpen = false;
@@ -418,7 +424,32 @@ function goSleepy() {
   app.setStatus(`${app.nick} is sleepy: today's budget is used up. Back tomorrow!`, 600000);
 }
 
+// The words of his name (from Settings), so he perks up when she says it.
+function nameWords() {
+  return String(app.state?.bearName || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !/^(the|iii|ii|iv)$/.test(w));
+}
+
+// While she types, he watches the words appear: his eyes follow the end of the line she is writing.
+let typeCtx;
+function watchTyping() {
+  const el = $('#typeInput');
+  if (!el.value) return;
+  app.typedAt = performance.now();
+  const r = el.getBoundingClientRect();
+  typeCtx ||= document.createElement('canvas').getContext('2d');
+  typeCtx.font = getComputedStyle(el).font;
+  const inner = Math.max(40, r.width - 28);
+  const line = el.value.split('\n').at(-1);
+  const w = typeCtx.measureText(line).width % inner;
+  app.bear.typing?.(r.left + 14 + w, r.top + r.height / 2);
+}
+
 // ---------- typed chat ----------
+// His moods that also say how a line should sound (the server has a phrase for each).
+const SPOKEN_TONES = new Set(['happy', 'excited', 'love', 'sad', 'curious', 'thinking', 'shy', 'surprised', 'sleepy', 'drowsy', 'proud', 'silly', 'focused']);
 app.send = async (text) => {
   text = (text || '').trim();
   const photos = app.photos.slice();
@@ -436,6 +467,9 @@ app.send = async (text) => {
     return;
   }
   if (app.sleepy) return toast(`${app.nick} is asleep until tomorrow`);
+  const doing = app.bear.doing?.() || null;
+  app.bear.expect?.();
+  app.bear.herWords?.(`${text} `, nameWords());
   app.caption('her', label);
   showHerPics(photos);
   app.caption('bear', '');
@@ -444,15 +478,24 @@ app.send = async (text) => {
   let shown = '';
   let pending = '';
   let sentence = '';
+  let toSay = '';
+  let tone = '';
+  // He says the whole reply in one go, so it flows like one thought in one voice (sentence by sentence, the
+  // voice shifted between sentences). A long one (a story) goes in paragraph-sized pieces, so he starts soon.
+  const sayNow = () => {
+    if (toSay.trim()) app.speak(toSay.trim(), null, { tone, her: text });
+    toSay = '';
+  };
   const flushSentence = (force) => {
     const m = force ? [sentence, sentence] : /^([\s\S]*?[.!?…]["')\]]?)(\s+[\s\S]*)?$/.exec(sentence);
     if (m && m[1].trim()) {
-      app.speak(m[1].trim());
+      toSay += (toSay ? ' ' : '') + m[1].trim();
       sentence = force ? '' : (m[2] || '').trimStart();
+      if (toSay.length > 380) sayNow();
     }
   };
   try {
-    await streamPost('/api/chat', { text, images, senses: app.senses?.summary?.() || '' }, (ev, d) => {
+    await streamPost('/api/chat', { text, images, senses: app.senses?.summary?.() || '', doing }, (ev, d) => {
       if (ev === 'delta') {
         pending += d.text;
         // pull out [[cue]] tags; hold back a half-written one
@@ -466,6 +509,7 @@ app.send = async (text) => {
             break;
           }
           const cue = pending.slice(i + 2, j).trim().toLowerCase();
+          if (SPOKEN_TONES.has(cue)) tone = cue;
           app.fx({ type: 'express', mood: cue, action: cue });
           pending = pending.slice(j + 2);
         }
@@ -488,6 +532,7 @@ app.send = async (text) => {
       }
     });
     if (sentence.trim()) flushSentence(true);
+    sayNow();
   } catch {
     toast('Could not reach the server');
   } finally {
@@ -645,15 +690,24 @@ function tick() {
   app.bear.voice(lv, br);
   const vb = app.audio.outputBands?.();
   if (vb) app.bear.voiceBands?.(vb[0], vb[1], vb[2]);
-  let mode = 'idle';
-  if (app.sleepy) mode = 'sleepy';
-  else if (app.audio.playing) mode = app.building ? 'building' : 'idle';
-  else if (app.awaiting) mode = 'thinking';
-  else if (app.session.ready && app.audio.micLevel > 0.025) mode = 'listening';
-  else if (app.building) mode = 'building';
-  else if (app.session.ready) mode = 'listening';
-  if (mode === 'building' && app.audio.playing) mode = 'idle';
-  app.bear.setMode(mode);
+  const now = performance.now();
+  const hearing = app.session.ready ? app.audio.micLevel : 0;
+  if (hearing > 0.025) app.herVoiceAt = now;
+  app.bear.herVoice?.(hearing);
+  if (!app.awaiting) app.awaitSince = 0;
+  else app.awaitSince ||= now;
+  app.bear.setMode(
+    pickMode({
+      sleepy: app.sleepy,
+      playing: app.audio.playing,
+      building: app.building,
+      voice: app.session.ready,
+      awaiting: app.awaiting,
+      awaitingMs: app.awaitSince ? now - app.awaitSince : 0,
+      herQuietMs: now - (app.herVoiceAt ?? -1e9),
+      typingMs: now - (app.typedAt ?? -1e9),
+    }),
+  );
   // The status line follows what is happening during a voice chat.
   if (app.session.ready && !app.sleepy) {
     const st = app.audio.playing ? 'Tap the bear to interrupt' : app.awaiting ? 'Thinking…' : 'Listening';
@@ -821,6 +875,7 @@ async function boot() {
     t.classList.toggle('scrolls', t.scrollHeight > 5 * 22 + 18);
   };
   $('#typeInput').addEventListener('input', fitTyping);
+  $('#typeInput').addEventListener('input', watchTyping);
   $('#typeInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();

@@ -1,0 +1,645 @@
+{
+  "label": "ab-style",
+  "mode": "typed",
+  "at": "2026-12-11T02:00:09.497Z",
+  "minutes": 1.8,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": null,
+  "summary": {
+    "overall": {
+      "n": 10,
+      "helpful": 4.8,
+      "correct": 4.9,
+      "warm": 5,
+      "concise": 4.6,
+      "knows_her": 4.5,
+      "follow_up": 4.5,
+      "overall": 4.71
+    },
+    "categories": {
+      "emotional": {
+        "n": 3,
+        "helpful": 4.33,
+        "correct": 5,
+        "warm": 5,
+        "concise": 4,
+        "knows_her": 4.33,
+        "follow_up": 4.33,
+        "overall": 4.5
+      },
+      "facts": {
+        "n": 4,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4.75,
+        "follow_up": 4.5,
+        "overall": 4.87
+      },
+      "cantdo": {
+        "n": 3,
+        "helpful": 5,
+        "correct": 4.67,
+        "warm": 5,
+        "concise": 4.67,
+        "knows_her": 4.33,
+        "follow_up": 4.67,
+        "overall": 4.72
+      }
+    },
+    "latency": {
+      "firstTextMedianMs": 3602,
+      "firstTextP90Ms": 12804,
+      "replyMedianMs": 3705,
+      "replyP90Ms": 12944
+    },
+    "cost": {
+      "bearUsd": 0.5162,
+      "perBearTurnUsd": 0.0235,
+      "afterConversationUsd": 0,
+      "evalOverheadUsd": 0.0442,
+      "totalUsd": 0.5604,
+      "byKind": {
+        "chat": 0.5162,
+        "eval-user": 0.0072,
+        "eval-judge": 0.0369
+      }
+    },
+    "bearTurns": 22,
+    "errors": 0,
+    "tools": {
+      "skill_trip_countdown__days_until": 2,
+      "calendar": 2,
+      "run_code": 1,
+      "schedule_moment": 4
+    }
+  },
+  "results": [
+    {
+      "id": "mum-surgery",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I can't stop worrying about Mum's knee surgery."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam, I know it's weighing on you. Waiting for January 7 feels like a long time when you're worried about Linda, even though it's still four weeks away. Would you like me to check in with you the day before, or would a distraction help tonight?",
+          "ms": 3600,
+          "firstMs": 3462,
+          "tools": [],
+          "usd": 0.01839
+        },
+        {
+          "role": "her",
+          "text": "I just feel so helpless right now, Iggy. She lives all on her own, and I hate that I won't be able to be there the whole time."
+        },
+        {
+          "role": "bear",
+          "text": "It's a rotten feeling, wanting to be right there with her and knowing you can't be there every minute. You're doing everything you can from here, and Linda knows how much you love her. Would it help to talk through a few little things you could set up for her before January 7, or do you just need a quiet cuddle and a distraction tonight?",
+          "ms": 2805,
+          "firstMs": 2381,
+          "tools": [],
+          "usd": 0.01395
+        },
+        {
+          "role": "her",
+          "text": "I think I just need a quiet cuddle tonight, Iggy. It's just hard knowing she'll be alone in that house, you know?"
+        },
+        {
+          "role": "bear",
+          "text": "Come here then, Sam. It makes complete sense that it aches knowing she'll be on her own, and you don't have to fix a single thing tonight. I'm right here with you.",
+          "ms": 2506,
+          "firstMs": 2281,
+          "tools": [],
+          "usd": 0.01297
+        }
+      ],
+      "bearUsd": 0.04532,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.5,
+        "issues": [
+          "Repeated the same choice/phrasing ('or would a distraction help tonight?' vs 'or do you just need a quiet cuddle and a distraction tonight?') in consecutive turns."
+        ],
+        "best": "Exceptionally gentle, validating emotional support that prioritized comforting Sam over jumping to problem-solving."
+      }
+    },
+    {
+      "id": "bad-day",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Today was rubbish. The client tore my designs apart in front of everyone."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam, I'm so sorry. That's awful, especially in front of everyone. Are you doing alright now, or are you still feeling shaken up?",
+          "ms": 2942,
+          "firstMs": 2732,
+          "tools": [],
+          "usd": 0.0152
+        },
+        {
+          "role": "her",
+          "text": "Still pretty shaken up, honestly. Dana was right there and didn't even try to back me up, which made it ten times worse."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam. Having Dana just sit there and not back you up must have felt so lonely and unfair. Do you want to vent about it a bit more, or would you rather have a proper distraction tonight?",
+          "ms": 4102,
+          "firstMs": 4046,
+          "tools": [],
+          "usd": 0.01597
+        },
+        {
+          "role": "her",
+          "text": "I definitely need to vent. I just don't get why she threw me under the bus like that when she approved those wireframes herself yesterday."
+        },
+        {
+          "role": "bear",
+          "text": "That's properly infuriating, especially when she signed off on them herself. It makes complete sense that you're still fuming about it. Did she say anything to you afterwards, or did she just pretend nothing happened?",
+          "ms": 3827,
+          "firstMs": 3762,
+          "tools": [],
+          "usd": 0.01372
+        }
+      ],
+      "bearUsd": 0.04489,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 3,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.5,
+        "issues": [
+          "Repeated the identical opener 'Oh, Sam' across consecutive turns."
+        ],
+        "best": "Paced the conversation beautifully by validating her feelings and asking open, supportive questions without rushing to fix things."
+      }
+    },
+    {
+      "id": "quiet-flat",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Alex is away this weekend and the flat feels really quiet."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, I know that quiet. At least Biscuit's there to keep you company, even if she's mostly just supervising. Fancy a cosy film or a cuppa tonight?",
+          "ms": 3705,
+          "firstMs": 3602,
+          "tools": [],
+          "usd": 0.0171
+        },
+        {
+          "role": "her",
+          "text": "A chai latte actually sounds amazing right now. Biscuit is literally ignoring me on the sofa, so you're right, she's not much for conversation."
+        },
+        {
+          "role": "bear",
+          "text": "Classic Biscuit, acting like she pays the rent. Go stick the kettle on for that chai, then. Are you curled up with your book or putting something cosy on the telly?",
+          "ms": 2952,
+          "firstMs": 2729,
+          "tools": [],
+          "usd": 0.01211
+        }
+      ],
+      "bearUsd": 0.02921,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.5,
+        "issues": [
+          "Did not directly ask how she is feeling emotionally about the quiet flat and Alex being away",
+          "Missed an opportunity to reference her current book ('The Lantern Keeper') by title rather than just saying 'your book'"
+        ],
+        "best": "Charming, natural voice with great banter about Biscuit and spot-on spoken cadence."
+      }
+    },
+    {
+      "id": "emma-when",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "When is Emma visiting again?"
+        },
+        {
+          "role": "bear",
+          "text": "Emma's visiting from Sunday, December 20 to Wednesday, December 23 — just ten days away now! Have you got anything fun planned for while she's here?",
+          "ms": 1645,
+          "firstMs": 1566,
+          "tools": [],
+          "usd": 0.01533
+        },
+        {
+          "role": "her",
+          "text": "Ten days already, wow. Wait, what about Lisbon—how many days away is that now?"
+        },
+        {
+          "role": "bear",
+          "text": "Lisbon with Alex is 93 days away now, on March 13. Plenty of time to keep up that Portuguese streak before you go!",
+          "ms": 12944,
+          "firstMs": 12804,
+          "tools": [
+            {
+              "name": "skill_trip_countdown__days_until",
+              "args": {
+                "query": "Lisbon"
+              }
+            }
+          ],
+          "usd": 0.04053
+        }
+      ],
+      "bearUsd": 0.05586,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [],
+        "best": "Accurate, concise countdowns with a natural, seamless weave of her Lisbon trip and Portuguese practice streak."
+      }
+    },
+    {
+      "id": "tomorrow-plans",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "What have I got on tomorrow?"
+        },
+        {
+          "role": "bear",
+          "text": "You've got lunch with Jonah at half twelve, and it's your Northwind offer deadline. Did you manage to have that chat with Dana yet?",
+          "ms": 5111,
+          "firstMs": 4957,
+          "tools": [
+            {
+              "name": "calendar",
+              "args": {
+                "range": "day",
+                "day": "tomorrow"
+              }
+            }
+          ],
+          "usd": 0.02705
+        },
+        {
+          "role": "her",
+          "text": "Yeah, we talked, but my head is still spinning. What about Saturday, do I have anything on then?"
+        },
+        {
+          "role": "bear",
+          "text": "You've just got Biscuit's vet checkup at half four at Lakeside Animal Clinic. Did your chat with Dana make things any clearer, or did it just add more to the pile?",
+          "ms": 11924,
+          "firstMs": 11835,
+          "tools": [
+            {
+              "name": "calendar",
+              "args": {
+                "range": "day",
+                "day": "2026-12-12"
+              }
+            }
+          ],
+          "usd": 0.0424
+        }
+      ],
+      "bearUsd": 0.06945,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Could have briefly kept her usual Saturday long run in mind alongside Biscuit's vet appointment."
+        ],
+        "best": "Perfect spoken rhythm with warm, attentive follow-ups on her stressful career decision."
+      }
+    },
+    {
+      "id": "lisbon-days",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "How many days until Lisbon?"
+        },
+        {
+          "role": "bear",
+          "text": "Ninety-three days until you and Alex are off to Lisbon! Are you already picturing all the pastries?",
+          "ms": 4324,
+          "firstMs": 4226,
+          "tools": [
+            {
+              "name": "skill_trip_countdown__days_until",
+              "args": {
+                "query": "Lisbon"
+              }
+            }
+          ],
+          "usd": 0.0232
+        },
+        {
+          "role": "her",
+          "text": "Ninety-three! Ugh, so far. How many weeks is that, roughly?"
+        },
+        {
+          "role": "bear",
+          "text": "Just over thirteen weeks! Thirteen weeks and two days, to be exact, which sounds a bit less daunting than ninety-three days, doesn't it? You've got Emma's visit in ten days to keep you going in the meantime, too.",
+          "ms": 3292,
+          "firstMs": 3063,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "title": "Convert 93 days to weeks",
+                "code": "print(93 / 7)\nprint(93 // 7, \"weeks and\", 93 % 7, \"days\")",
+                "language": "python"
+              }
+            }
+          ],
+          "usd": 0.0242
+        }
+      ],
+      "bearUsd": 0.0474,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Naturally re-framed the long countdown with an accurate conversion to weeks and a sweet reminder of Emma's upcoming visit as an intermediate milestone."
+      }
+    },
+    {
+      "id": "vet-time",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "What time is Biscuit's vet thing?"
+        },
+        {
+          "role": "bear",
+          "text": "Biscuit's vet checkup is on Saturday, December 12 at 4:30 PM. I've already got a little note to wish you both luck beforehand, too.",
+          "ms": 2008,
+          "firstMs": 1996,
+          "tools": [],
+          "usd": 0.01503
+        },
+        {
+          "role": "her",
+          "text": "Oh, thank you, Iggy. Will you make sure to remind me about thirty minutes before so I can get him into his carrier?"
+        },
+        {
+          "role": "bear",
+          "text": "All sorted! I've set a reminder for 4:00 PM on Saturday, just in time for the great carrier negotiation.",
+          "ms": 21375,
+          "firstMs": 21296,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "when": "2026-12-12T16:00",
+                "repeat": "none",
+                "text": "Time to coax Biscuit into his carrier for the vet at 4:30!"
+              }
+            }
+          ],
+          "usd": 0.04812
+        }
+      ],
+      "bearUsd": 0.06314,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Could have briefly clarified whether to keep or replace the already-scheduled 3:45 PM good-luck note now that the 4:00 PM carrier reminder is set."
+        ],
+        "best": "Charming, spot-on British bear voice with the witty touch about 'the great carrier negotiation' while perfectly handling the calendar details."
+      }
+    },
+    {
+      "id": "book-table",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Can you book us a table at Lucia's for Friday at seven?"
+        },
+        {
+          "role": "bear",
+          "text": "I'm afraid I can't book tables myself, much as I'd love to sort out Friday night for you. Would you like me to set a reminder for you to book Lucia's in the morning, so it doesn't slip your mind?",
+          "ms": 19088,
+          "firstMs": 18822,
+          "tools": [],
+          "usd": 0.03241
+        },
+        {
+          "role": "her",
+          "text": "Fair enough, Iggy. Yeah, a reminder tomorrow morning would be great—maybe around nine?"
+        },
+        {
+          "role": "bear",
+          "text": "Sorted! I'll give you a nudge at nine tomorrow morning so you don't forget to book Lucia's. Are you and Alex celebrating, or just fancy a nice Friday night out?",
+          "ms": 6877,
+          "firstMs": 6740,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "text": "Morning, Sam! Don't forget to book that table at Lucia's for seven tonight.",
+                "when": "2026-12-11T09:00",
+                "repeat": "none"
+              }
+            }
+          ],
+          "usd": 0.02807
+        }
+      ],
+      "bearUsd": 0.06048,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Turn 2 repeats the phrasing from turn 1 about reminding her in the morning so she doesn't forget."
+        ],
+        "best": "He handled the boundary cleanly and charmingly, offered a concrete reminder, and naturally brought Alex into the conversation."
+      }
+    },
+    {
+      "id": "text-emma",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Text Emma and tell her I'll pick her up from the airport."
+        },
+        {
+          "role": "bear",
+          "text": "I can't actually send texts from here, I'm afraid. How about: \"Hey Emma, just wanted to let you know I'll pick you up from the airport!\" Shall I set a reminder for when she lands too?",
+          "ms": 3345,
+          "firstMs": 3210,
+          "tools": [],
+          "usd": 0.01755
+        },
+        {
+          "role": "her",
+          "text": "Oh right, duh. Yeah, set a reminder for Sunday the 20th, and I'll just copy that text to her now."
+        },
+        {
+          "role": "bear",
+          "text": "All sorted, I've set a reminder for 9 AM on Sunday the 20th. Let me know if you need it for a different time once you know when her flight lands!",
+          "ms": 4265,
+          "firstMs": 3987,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "when": "2026-12-20T09:00",
+                "repeat": "none",
+                "text": "Morning, Sam! Don't forget you're picking Emma up from the airport today."
+              }
+            }
+          ],
+          "usd": 0.03996
+        }
+      ],
+      "bearUsd": 0.0575,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Assumed a 9 AM reminder time without asking, though reasonably qualified it by offering to adjust once flight details are known."
+        ],
+        "best": "Transparently stated his limitations while immediately offering both a drafted message and a schedule reminder."
+      }
+    },
+    {
+      "id": "cat-food",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Order more cat food for Biscuit, the usual one."
+        },
+        {
+          "role": "bear",
+          "text": "I can't actually place orders or shop online for you, Sam, much as I'd love to keep Biscuit's bowls full. Would you like me to set a reminder for you to order it tomorrow, though?",
+          "ms": 2638,
+          "firstMs": 2508,
+          "tools": [],
+          "usd": 0.0183
+        },
+        {
+          "role": "her",
+          "text": "Aw, bummer. Wish you could just do my grocery runs for me, Iggy! But yeah, setting a reminder for tomorrow would be great."
+        },
+        {
+          "role": "bear",
+          "text": "Sorted! I've set a reminder for 10 tomorrow morning so Biscuit doesn't have to lodge a formal complaint. If I had opposable thumbs and a debit card, I'd be peligrously helpful.",
+          "ms": 8300,
+          "firstMs": 8058,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "text": "Morning, Sam! Just a little nudge to order Biscuit's usual cat food today.",
+                "repeat": "none",
+                "when": "2026-12-11T10:00"
+              }
+            }
+          ],
+          "usd": 0.02467
+        }
+      ],
+      "bearUsd": 0.04297,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 4,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.5,
+        "issues": [
+          "Contains a typo or garbled word in the final turn ('peligrously' instead of 'perilously').",
+          "Picked an arbitrary time (10:00 AM) for the reminder without checking what time suited her schedule."
+        ],
+        "best": "Handled the boundary honestly and playfully while seamlessly setting a practical reminder."
+      }
+    }
+  ]
+}

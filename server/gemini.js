@@ -110,11 +110,46 @@ const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation fr
 // A plain "say this in a British accent:" prefix gets read out loud, and the language code alone is not
 // enough (slangy lines come out American). Director's notes above a TRANSCRIPT heading are followed and never
 // spoken, so the accent goes there.
-function speechPrompt(text, cfg) {
+//
+// To sound like a person rather than someone reading lines, a whole reply is said in one go (sentence by
+// sentence, the voice shifted between sentences and the pauses were awkward: an audio judge preferred the
+// whole-reply recording 12 times out of 12), with the feeling of the moment (tone, from his mood) and what
+// she just said, so the delivery fits it.
+const TONES = {
+  happy: 'cheerful, with a smile in the voice',
+  excited: 'bright and genuinely excited',
+  love: 'tender and fond',
+  sad: 'soft, gentle and caring',
+  curious: 'curious and interested',
+  thinking: 'thoughtful and unhurried',
+  shy: 'a little bashful',
+  surprised: 'genuinely surprised',
+  sleepy: 'sleepy, soft and slow',
+  drowsy: 'soft and a little sleepy',
+  proud: 'quietly proud',
+  silly: 'playful and cheeky, a chuckle in the voice',
+  focused: 'calm and clear',
+};
+const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+function speechPrompt(text, cfg, { tone, her } = {}) {
   const note = ACCENT_NOTES[cfg.accent];
-  return note ? `# AUDIO PROFILE: a gentle, warm-hearted teddy bear\n## DIRECTOR'S NOTES\nAccent: ${note}.\nStyle: warm and friendly.\n## TRANSCRIPT\n${text}` : text;
+  const feel = TONES[tone];
+  const said = cleanHer(her);
+  return [
+    `# AUDIO PROFILE: ${cfg.bearName || 'a teddy bear'}, a small, warm-hearted teddy bear, talking with the person he loves most`,
+    '## THE SCENE',
+    `An unhurried, cosy chat, face to face.${said ? ` She has just said to him: "${said}"` : ''}`,
+    "## DIRECTOR'S NOTES",
+    note ? `Accent: ${note}.` : '',
+    'Delivery: completely natural and conversational, like a real person talking to someone they love, never reading aloud or performing. The pace and pitch move with the meaning; small natural pauses where a person would breathe; the feeling comes through in the voice. Say exactly the words of the transcript.',
+    feel ? `Feeling: ${feel}.` : '',
+    '## TRANSCRIPT',
+    text,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
-const speechKey = (text, voice, cfg) => `${voice}|${cfg.accent || ''}|${text}`;
+const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${text}`;
 function keepSpeech(key, out) {
   ttsCache.set(key, out);
   if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
@@ -129,14 +164,15 @@ function restSpeech(m, e) {
   return true;
 }
 
-export async function speak(text, { voice } = {}) {
+// tone: one of his moods (how the line should feel); her: what she just said (so the delivery fits it).
+export async function speak(text, { voice, tone, her } = {}) {
   assertBudget();
   const cfg = config();
   voice ||= cfg.voice;
-  const key = speechKey(text, voice, cfg);
+  const key = speechKey(text, voice, cfg, { tone, her });
   if (ttsCache.has(key)) return ttsCache.get(key);
   const model = cfg.models.tts;
-  const prompt = speechPrompt(text, cfg);
+  const prompt = speechPrompt(text, cfg, { tone, her });
   // Each speech model has its own daily request quota (100 a day on some keys). When one is used up it rests
   // until Google says it resets, and the next one speaks instead, so his voice never just stops.
   let resp, used;
@@ -178,11 +214,11 @@ export async function speak(text, { voice } = {}) {
 // whole sentence (about 3.5 s). onStart(rate) is called once, then onChunk(Buffer) with 16-bit mono PCM
 // (always whole samples). A sentence said before comes from the cache at once. Throws when nothing could be
 // said; once sound has started it never switches to another model halfway through a sentence.
-export async function speakStream(text, { voice, signal, onStart, onChunk } = {}) {
+export async function speakStream(text, { voice, tone, her, signal, onStart, onChunk } = {}) {
   assertBudget();
   const cfg = config();
   voice ||= cfg.voice;
-  const key = speechKey(text, voice, cfg);
+  const key = speechKey(text, voice, cfg, { tone, her });
   const hit = ttsCache.get(key);
   if (hit && /wav/i.test(hit.mime)) {
     const wav = Buffer.from(hit.data, 'base64');
@@ -190,7 +226,7 @@ export async function speakStream(text, { voice, signal, onStart, onChunk } = {}
     onChunk(wav.subarray(44));
     return;
   }
-  const prompt = speechPrompt(text, cfg);
+  const prompt = speechPrompt(text, cfg, { tone, her });
   for (const m of [...new Set([cfg.models.tts, ...TTS_BACKUPS])]) {
     if ((ttsResting.get(m) || 0) > Date.now()) continue;
     let started = false;

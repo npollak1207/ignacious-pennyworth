@@ -48,6 +48,7 @@ export function personaParts(mode = 'live', opts = {}) {
     s.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
   }
   s.push('- Never use emoji or emoticons in anything you say or write, not even a heart or a smiley. Your words carry the warmth.');
+  s.push(`- Sound like a real person talking, not someone reading: contractions, sentences of different lengths, and a natural first reaction when it fits ("Oh no.", "Ooh!", "Mm.", "Ha!"). Start your replies in different ways (never two in a row the same) and say her name only now and then. Laugh softly when something is genuinely funny; sigh when something is sad. Don't announce what you're about to do ("let me think about that properly") unless you really stop to do it: just answer.`);
   s.push(
     mode === 'live'
       ? '- You can show things on her screen while you talk: run_code (write and run a program in many languages), show_code, draw_picture and show_graphic (a diagram, chart or small interactive page). Use them when seeing beats hearing or when getting it exactly right needs code (sums, dates, money, data). Never read code out loud: say in a sentence what it does or found, e.g. "I\'ve put it on your screen; it comes to 412."'
@@ -144,7 +145,7 @@ She can share pictures, links and notes with you from other apps. React to what 
   if (bt.on) d.push(`It is bedtime right now (since ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(bt.since))}): speak softly and slowly, keep things calm.`);
   // The situation right now: time of her day, weather, today's calendar, how she seems, his apps, what she is
   // waiting on, what matters in her life now, what they last talked about, what he meant to do today.
-  d.push(`\n${situationLines({ senses: opts.senses, text: opts.text }).join('\n')}`);
+  d.push(`\n${situationLines({ senses: opts.senses, text: opts.text, doing: opts.doing }).join('\n')}`);
   return { stable: s.join('\n'), dynamic: d.join('\n') };
 }
 
@@ -545,7 +546,8 @@ const QUIET_TOOLS = new Set(['remember', 'schedule_moment', 'cancel_moment', 'we
 const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // senses: a few words from the camera about how she seems (only sent when she switched that on).
-export async function textTurn({ text, image, images, onDelta, fx, senses = '' }) {
+// doing: what he was doing on her screen when she wrote ({ kind, ago } from the app; see situation.js doingLine).
+export async function textTurn({ text, image, images, onDelta, fx, senses = '', doing = null }) {
   assertBudget();
   const c = config();
   // While the big model is rate limited (Tier 1 keys have tight per-minute limits), the fast one answers.
@@ -555,7 +557,7 @@ export async function textTurn({ text, image, images, onDelta, fx, senses = '' }
   // together (bounded, so it never costs more than a moment); a small memory is in the persona whole.
   const core = coreFacts(40);
   const lookup = text && facts().length > core.length ? withTimeout(relevantMemories(text, { exclude: core.map((f) => f.id) }), 350, []) : Promise.resolve([]);
-  const { stable, dynamic } = personaParts('text', { senses, text });
+  const { stable, dynamic } = personaParts('text', { senses, text, doing });
   const history = historyContents(20);
   const extra = await lookup.catch(() => []);
   const tLookup = Date.now() - t0;

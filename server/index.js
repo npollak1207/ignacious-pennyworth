@@ -340,6 +340,7 @@ async function api(req, res, url, p, m) {
         image: body.image,
         images: Array.isArray(body.images) ? body.images.slice(0, 6) : undefined,
         senses: typeof body.senses === 'string' ? clip(body.senses, 160) : '',
+        doing: body.doing && typeof body.doing === 'object' ? { kind: String(body.doing.kind || ''), ago: +body.doing.ago } : null,
         onDelta: (t) => s.send('delta', { text: t }),
         fx: (e) => s.send('fx', e),
       });
@@ -358,6 +359,8 @@ async function api(req, res, url, p, m) {
     try {
       await speakStream(clip(body.text, 600), {
         voice: body.voice,
+        tone: body.tone,
+        her: body.her,
         signal: ctl.signal,
         onStart: (rate) => res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' }),
         onChunk: (b) => !res.writableEnded && res.write(b),
@@ -372,7 +375,7 @@ async function api(req, res, url, p, m) {
   if (p === '/api/tts' && m === 'POST') {
     const body = await readBody(req);
     try {
-      return sendJSON(res, 200, await speak(clip(body.text, 600), { voice: body.voice }));
+      return sendJSON(res, 200, await speak(clip(body.text, 600), { voice: body.voice, tone: body.tone, her: body.her }));
     } catch (e) {
       return sendJSON(res, e.code === 'BUDGET' ? 429 : 502, { error: describeError(e) });
     }

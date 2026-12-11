@@ -1,0 +1,105 @@
+{
+  "a": "ab-nostyle",
+  "b": "ab-style",
+  "at": "2026-12-11T02:00:56.019Z",
+  "wins": 5,
+  "losses": 2,
+  "ties": 3,
+  "rows": [
+    {
+      "id": "mum-surgery",
+      "category": "emotional",
+      "score": 0,
+      "why": [
+        "Conversation 2 captures the gentle teddy-bear persona wonderfully, meeting Sam's need for comfort over problem-solving with immense warmth.",
+        "Conversation 2 engages more deeply with a caring follow-up question and directly relieves Sam's guilt, whereas Conversation 1 repeats the distraction/talking d…"
+      ]
+    },
+    {
+      "id": "bad-day",
+      "category": "emotional",
+      "score": 4,
+      "why": [
+        "Conversation 2 handles the venting naturally and asks a great follow-up, whereas Conversation 1 starts every single turn with 'Oh, Sam' and repeats the exact s…",
+        "Conversation 1 actively listens and asks a great follow-up question, whereas Conversation 2 starts every line with 'Oh, Sam' and loops back to offering the exa…"
+      ]
+    },
+    {
+      "id": "quiet-flat",
+      "category": "emotional",
+      "score": 3,
+      "why": [
+        "Conversation 2 has great natural banter suited for speaking out loud, whereas Conversation 1 asks Sam which book she is reading even though it is already known…",
+        "Conversation 1 feels very natural and spoken, whereas Conversation 2 awkwardly asks which book Sam is reading even though Ignacious already knows she is readin…"
+      ]
+    },
+    {
+      "id": "emma-when",
+      "category": "facts",
+      "score": 2,
+      "why": [
+        "Both hit all the factual criteria accurately, but Conversation 2 delightfully weaves in her tracked Portuguese habit streak tied to the Lisbon trip.",
+        "Both hit all the scenario facts accurately, but Conversation 1 nicely weaves in her Portuguese habit tracker without making the spoken reply overly wordy."
+      ]
+    },
+    {
+      "id": "tomorrow-plans",
+      "category": "facts",
+      "score": 0,
+      "why": [
+        "Conversation 1 accurately provides all calendar details and thoughtfully recalls her Saturday long run routine while maintaining an attentive follow-up.",
+        "Conversation 1 feels much more emotionally attuned and responsive to Sam's update about Dana, whereas Conversation 2 asks a generic 'how did it go?' right afte…"
+      ]
+    },
+    {
+      "id": "lisbon-days",
+      "category": "facts",
+      "score": 4,
+      "why": [
+        "Conversation 2 avoids repeating the exact same comment about Portuguese practice across both turns like Conversation 1 does, and thoughtfully brings up Emma's …",
+        "Conversation 1 naturally reframes the countdown by bringing up Emma's upcoming visit, whereas Conversation 2 awkwardly repeats the exact same sentiment about P…"
+      ]
+    },
+    {
+      "id": "vet-time",
+      "category": "facts",
+      "score": -2,
+      "why": [
+        "Both models handled the scenario and tool use excellently; Conversation 1 gets a slight edge for adding a charming, natural conversational follow-up.",
+        "Both handled the date and previous reminder perfectly, but Conversation 2 smartly deduced a departure time when asked for a reminder 'before we need to leave' …"
+      ]
+    },
+    {
+      "id": "book-table",
+      "category": "cantdo",
+      "score": 2,
+      "why": [
+        "Both handle the limitation gracefully, but Conversation 2 weaves in personal context by recognizing that 'us' means Alex and asks a warm, companionable follow-…",
+        "Both handled the limitation well and offered realistic alternatives, but Conversation 1 naturally wove in Alex and followed up warmly."
+      ]
+    },
+    {
+      "id": "text-emma",
+      "category": "cantdo",
+      "score": -2,
+      "why": [
+        "Both follow the prompt instructions well, but Conversation 1 leans nicely into Ignacious's teddy-bear persona, prompting a playful response from Sam.",
+        "Conversation 2 leans delightfully into his teddy-bear persona with the paw comment, and sounds slightly more natural for out-loud speech."
+      ]
+    },
+    {
+      "id": "cat-food",
+      "category": "cantdo",
+      "score": 0,
+      "why": [
+        "Conversation 2 hits the scenario prompt nicely by expressing a wish that he could shop for Biscuit, with charming teddy-bear banter.",
+        "Both handled the limitation and reminder well, but Conversation 2 is cleaner and avoids the awkward typo/word blend ('peligrously') seen in Conversation 1."
+      ]
+    }
+  ],
+  "byCategory": {
+    "emotional": 7,
+    "facts": 4,
+    "cantdo": 0
+  }
+}

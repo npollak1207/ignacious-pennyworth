@@ -149,3 +149,13 @@ test('the snapshot marks calendar events that are already behind her', async () 
   assert.equal(markPastEvents(line, Date.parse('2026-12-10T14:00:00Z'), 'America/Chicago'), line);
   assert.equal(markPastEvents('Her calendar is clear today.', Date.now(), 'America/Chicago'), 'Her calendar is clear today.');
 });
+
+test('what he was doing on her screen: only known pastimes, recent ones, as one line', () => {
+  assert.match(situation.doingLine({ kind: 'tea', ago: 3 }), /having a cup of tea/);
+  assert.match(situation.doingLine({ kind: 'read', ago: 0 }), /storybook.*only when it fits/);
+  assert.equal(situation.doingLine({ kind: 'hack the planet', ago: 0 }), '');
+  assert.equal(situation.doingLine({ kind: 'tea', ago: 600 }), '');
+  assert.equal(situation.doingLine(null), '');
+  assert.match(situation.situationLines({ doing: { kind: 'knit', ago: 5 } }).join('\n'), /knitting/);
+  assert.doesNotMatch(situation.situationLines({}).join('\n'), /When she started talking/);
+});

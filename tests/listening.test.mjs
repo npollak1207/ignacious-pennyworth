@@ -1,0 +1,83 @@
+// Listening like a person: the pose he holds through a conversation's turns, and the small replies he gives
+// to her words and her voice while she talks (pure logic; the 3D bear only plays the gestures).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { pickMode } from '../public/js/turns.js';
+import { ListenActor, feelFace } from '../public/js/world/bear/acting.js';
+
+const base = { sleepy: false, playing: false, building: false, voice: false, awaiting: false, awaitingMs: 0, herQuietMs: 1e9, typingMs: 1e9 };
+const mode = (o) => pickMode({ ...base, ...o });
+
+test('he keeps listening while she is still talking, even though her words are already transcribed', () => {
+  // the old rule went to "thinking" (eyes up, paw to the chin) the moment her first words arrived
+  assert.equal(mode({ voice: true, awaiting: true, awaitingMs: 4000, herQuietMs: 100 }), 'listening');
+});
+
+test('after she stops he takes it in for a moment, and only then looks thoughtful', () => {
+  assert.equal(mode({ voice: true, awaiting: true, awaitingMs: 4000, herQuietMs: 700 }), 'listening');
+  assert.equal(mode({ voice: true, awaiting: true, awaitingMs: 4000, herQuietMs: 1500 }), 'thinking');
+  // typed chat: no microphone, the moment starts when she sends
+  assert.equal(mode({ awaiting: true, awaitingMs: 300 }), 'listening');
+  assert.equal(mode({ awaiting: true, awaitingMs: 2000 }), 'thinking');
+});
+
+test('his voice, sleep and typing win in the right order', () => {
+  assert.equal(mode({ sleepy: true, playing: true }), 'sleepy');
+  assert.equal(mode({ playing: true, awaiting: true }), 'idle');
+  assert.equal(mode({ typingMs: 400, building: true }), 'listening');
+  assert.equal(mode({ building: true }), 'building');
+  assert.equal(mode({ voice: true }), 'listening');
+  assert.equal(mode({}), 'idle');
+});
+
+// Runs a listener over time and collects the gestures it starts.
+function run(feedAt, { levels = [], until = 8, listening = true } = {}) {
+  const a = new ListenActor();
+  const started = [];
+  for (let t = 0, i = 0; t <= until; t += 1 / 60) {
+    for (const [at, text] of feedAt) if (Math.abs(at - t) < 1 / 120) a.feed(text, t);
+    const lv = levels.find(([s, e]) => t >= s && t < e) ? 0.2 : 0;
+    a.level(lv, t);
+    a.update(t, (name, o) => started.push({ name, t, ...o }), listening);
+    i++;
+  }
+  return { a, started };
+}
+
+test('a bad day shows on his face as concern, and fades again', () => {
+  const { a } = run([[0.5, 'I had the worst day, my boss was awful to me. ']], { until: 2 });
+  assert.ok(a.feeling(2) < -0.5, `concern ${a.feeling(2)}`);
+  assert.ok(a.feeling(40) > -0.05, 'it fades');
+  const T = { browTilt: 0, browY: 0, smile: 0.35, lidTL: 0, lidTR: 0, earL: 0, earR: 0, headRoll: 0, spinePitch: 0 };
+  feelFace(T, a.feeling(2), 1);
+  assert.ok(T.browTilt > 0.3 && T.smile < 0.1, 'worried brows, the smile goes');
+});
+
+test('"not bad" is not sad, and good news brightens him', () => {
+  assert.equal(run([[0.2, "honestly it's not bad at all. "]], { until: 1 }).a.feeling(1), 0);
+  assert.ok(run([[0.2, 'I got the promotion, I am so happy! ']], { until: 1 }).a.feeling(1) > 0.5);
+});
+
+test('his name makes his ears prick up; laughing makes him laugh along', () => {
+  const names = run([[0.3, 'Ignacious, are you there? ']], { until: 2 }).started.map((g) => g.name);
+  assert.ok(names.includes('perk'), names.join());
+  const laugh = run([[0.3, 'hahaha that is so silly. ']], { until: 2 }).started.map((g) => g.name);
+  assert.ok(laugh.includes('chuckle'), laugh.join());
+});
+
+test('small nods come at her pauses, not constantly, and never with his paws', () => {
+  // she talks in phrases: 2 s on, 0.5 s pause, for 20 s
+  const levels = [];
+  for (let s = 0; s < 20; s += 2.5) levels.push([s, s + 2]);
+  let nods = 0;
+  for (let k = 0; k < 20; k++) nods += run([], { levels, until: 20 }).started.filter((g) => g.name === 'mm').length;
+  const per = nods / 20;
+  assert.ok(per >= 1.5 && per <= 6, `about one nod every few seconds, got ${per} in 20 s`);
+  const all = run([[0.5, 'Ignacious, hahaha, guess what! ']], { levels, until: 20 }).started;
+  assert.ok(all.every((g) => g.arms === false), 'face and head only');
+});
+
+test('nothing is cued while he is the one talking', () => {
+  const { started } = run([[0.3, 'Ignacious hahaha ']], { levels: [[0, 3]], until: 5, listening: false });
+  assert.equal(started.length, 0);
+});

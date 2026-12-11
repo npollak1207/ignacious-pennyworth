@@ -10,7 +10,7 @@ import { addTurn, addMediaTurn, writeDiaryEntry, history, relevantMemories, core
 import { saveHerPictures, publicItem, historyText } from './media.js';
 import { sourcesFrom, saveSources, landSources, mergeGrounding, searched } from './web.js';
 import { conversationEnded } from './loops.js';
-import { situationLines, cleanSenses } from './situation.js';
+import { situationLines, cleanSenses, doingLine } from './situation.js';
 import { noteReply } from './gaps.js';
 import { thinkLimits } from './think.js';
 import { setReaction, shareLabel } from './share.js';
@@ -102,6 +102,7 @@ export class LiveSession {
     this.thinks = new Map();
     // How she seems, from the camera (a few plain words; only sent when she switched that on).
     this.senses = '';
+    this.doing = ''; // what he was doing on her screen when she started (one line, see setDoing)
     this.contextAt = Date.now();
     // Off unless config.json sets affectiveDialog: true (gemini-4-live refuses it).
     this.affective = !!config().affectiveDialog && !noAffective.has(config().models.live);
@@ -567,10 +568,13 @@ export class LiveSession {
     switch (msg.type) {
       case 'start':
         if (msg.senses) this.senses = cleanSenses(msg.senses);
+        if (!this.active) this.greet = msg.greet !== false; // so setDoing knows whether a greeting is coming
+        this.setDoing(msg.doing);
         this.start(msg.greet);
         break;
       case 'senses':
         this.senses = cleanSenses(msg.text);
+        this.setDoing(msg.doing);
         break;
       case 'text':
         if (!msg.text?.trim()) return;
@@ -633,7 +637,21 @@ export class LiveSession {
       since = mins < 10 ? 'again after a short break' : mins < 180 ? `again after about ${Math.round(mins / 10) * 10} minutes` : mins < 60 * 36 ? `again after ${Math.round(mins / 60)} hours` : `again after ${Math.round(mins / 1440)} days`;
     }
     const seen = this.senses ? ` How she seems right now (from the camera, a hint only): ${this.senses}` : '';
-    this.note(`App note (not words from ${c.herName}): she just opened you ${since}. Greet her in one or two short sentences${last ? ', maybe picking up something from before or one thing you meant to do today' : ' and introduce yourself'}.${seen}`);
+    const was = this.doing ? ` ${this.doing}` : '';
+    this.doing = '';
+    this.note(`App note (not words from ${c.herName}): she just opened you ${since}. Greet her in one or two short sentences${last ? ', maybe picking up something from before or one thing you meant to do today' : ' and introduce yourself'}.${seen}${was}`);
+  }
+
+  // What he was doing on her screen when she started talking (a pastime, from the app). It goes with the greeting;
+  // with no greeting coming, it is added quietly (no reply asked for).
+  setDoing(d) {
+    const line = doingLine(d);
+    if (!line) return;
+    this.doing = line;
+    if (this.greet === false || this.greeted) {
+      this.doing = '';
+      this.note(`Context update, not words from ${config().herName}; don't reply to it: ${line}`, { quiet: true });
+    }
   }
 
   shutdown() {

@@ -4,6 +4,9 @@
 //                leaning in on a question, a paw to his chest for "I"/"me", counting on his paws, a shrug on
 //                "maybe", laughing with his whole body, glancing away to remember, a nod for "yes".
 //   Visemes      turns three loudness bands of his voice into mouth shapes (ah / ee / oo / closed).
+//   ListenActor  the same for HER words and voice while he listens: a small nod when she pauses, his ears
+//                pricking at his name, laughing along, eyebrows up at news, and a face that follows the feeling
+//                of what she says (concern for a bad day, delight at good news). See feelFace.
 //   TouchPlay    the continuous touch reactions: leaning into a stroke, squirming when tickled, holding hands.
 //   GESTURES     the one-shot choreography (same signature as motion.js CHOREO: p 0..1, e seconds, T, S, a).
 //
@@ -205,6 +208,46 @@ export const GESTURES = {
     T.lidB = Math.max(T.lidB, 0.35 * u);
     T.headRoll += a.side * 0.06 * u;
   },
+  // --- listening: small replies with his face and head only, never his paws
+  // "mm": a small, slow nod with soft eyes (a.n = 2: two dips)
+  mm(p, e, T, S, a) {
+    const env = keys(p, [[0, 0], [0.12, 1], [0.85, 1], [1, 0]]);
+    T.headPitch += 0.075 * env * Math.max(0, Math.sin(p * Math.PI * (a.n || 1)));
+    T.lidB = Math.max(T.lidB, 0.22 * env);
+    T.smile += 0.12 * env;
+    T.browY += 0.08 * env;
+  },
+  // his name: ears prick up, eyes open a touch, the head lifts a little
+  perk(p, e, T) {
+    const u = keys(p, [[0, 0], [0.12, 1], [0.6, 1], [1, 0]]);
+    T.earFL -= 0.3 * u;
+    T.earFR -= 0.3 * u;
+    T.eye = Math.max(T.eye, 1 + 0.07 * u);
+    T.browY += 0.35 * u;
+    T.headPitch += -0.04 * u;
+    T.smile += 0.15 * u;
+  },
+  // laughing along with her: the shoulders shake a little, eyes crinkle, a big smile
+  chuckle(p, e, T) {
+    const env = bell(p);
+    T.spinePitch += -0.03 * env + Math.sin(e * 34) * 0.012 * env;
+    T.headPitch += -0.03 * env + Math.sin(e * 34 + 0.5) * 0.018 * env;
+    T.lidB = Math.max(T.lidB, 0.5 * env);
+    T.smile = Math.max(T.smile, lerp(T.smile, 1, env));
+    T.open = Math.max(T.open, 0.14 * env);
+    T.blush = Math.max(T.blush, 0.45 * env);
+  },
+  // she talks over him: he stops, eyebrows up, a small lean back, then he is all ears
+  yieldT(p, e, T) {
+    const u = keys(p, [[0, 0], [0.1, 1], [0.5, 0.8], [1, 0]]);
+    T.browY += 0.45 * u;
+    T.eye = Math.max(T.eye, 1 + 0.06 * u);
+    T.spinePitch += -0.03 * u;
+    T.headPitch += -0.03 * u;
+    T.round = Math.max(T.round, 0.35 * keys(p, [[0, 0], [0.08, 1], [0.3, 0], [1, 0]]));
+    T.earFL -= 0.25 * u;
+    T.earFR -= 0.25 * u;
+  },
   // waking with a little start (the end of a doze)
   startle(p, e, T) {
     T.headPitch += keys(p, [[0, 0.2], [0.25, -0.06], [0.5, 0.02], [1, 0]]);
@@ -338,6 +381,175 @@ export class SpeechActor {
   clear() {
     this.queue.length = 0;
     this.buf = '';
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- listening
+// Words in what she says that carry a feeling. Short, everyday words; a "not" or "never" just before one
+// cancels it ("not bad" is not sad).
+const SAD = new Set('sad awful terrible horrible rough exhausted tired stressed stressful upset cried crying cry lonely miss missed sick ill hurt hurts hurting pain worried worry worrying anxious scared afraid died funeral worst hate ugh sucks failed fired overwhelmed angry annoyed frustrated disappointed heartbroken grief nightmare'.split(' '));
+const GOOD = new Set('great amazing awesome wonderful fantastic brilliant excited exciting happy yay finally won promoted promotion engaged perfect best fun beautiful delicious proud lovely incredible celebrate celebrating hooray'.split(' '));
+const NEG = new Set(['not', "isn't", "wasn't", "aren't", "don't", "didn't", 'never', 'no', 'hardly']);
+const ASK = new Set(['what', 'how', 'why', 'when', 'where', 'who', 'which', 'do', 'does', 'did', 'can', 'could', 'would', 'will', 'are', 'is', 'should', 'have']);
+const NEWS = [['guess', 'what'], ['no', 'way'], ['oh', 'my'], ['you', "won't"], ['believe', 'it'], ['omg']];
+const L_COOL = { mm: 2.2, perk: 4, chuckle: 3, wow: 4, lean: 5 };
+const L_LEN = { mm: 1.1, perk: 1.3, chuckle: 1.4, wow: 1.3, lean: 1.8 };
+
+export class ListenActor {
+  constructor() {
+    this.buf = '';
+    this.queue = [];
+    this.last = {};
+    this.lastAny = -10;
+    this.words = 0;
+    this.prev = '';
+    this.heardAt = -10;
+    this.f = 0; // the feeling of what she is saying, -1 (sad) .. 1 (happy), as of fAt
+    this.fAt = -99;
+    this.names = new Set(['ignacious', 'iggy', 'iggie', 'pennyworth', 'teddy']);
+    // her voice: speaking now, since when, how long she has spoken since the last nod
+    this.loud = false;
+    this.loudSince = 0;
+    this.lastLoud = -10;
+    this.spoke = 0;
+    this.lastNod = -10;
+    this.gap = 3;
+  }
+
+  // Words that are his name (from Settings), besides the usual nicknames.
+  setNames(list) {
+    for (const w of list || []) if (w && w.length > 2) this.names.add(String(w).toLowerCase());
+  }
+
+  // A piece of her transcript as it streams in (whole words only, like SpeechActor).
+  feed(text, t) {
+    if (!text) return;
+    this.heardAt = t;
+    this.buf += text;
+    const cut = Math.max(this.buf.lastIndexOf(' '), this.buf.lastIndexOf('\n'), ...'?!.,;:'.split('').map((c) => this.buf.lastIndexOf(c)));
+    if (cut < 0) {
+      if (this.buf.length > 60) this.buf = '';
+      return;
+    }
+    const done = this.buf.slice(0, cut + 1);
+    this.buf = this.buf.slice(cut + 1);
+    for (const m of done.matchAll(WORD)) this.token(m[0], t);
+  }
+
+  token(raw, t) {
+    const w = raw.toLowerCase().replace(/[’]/g, "'");
+    const p = this.prev;
+    this.prev = w;
+    if (w === '?') return this.cue('lean', t + 0.2, 0.5);
+    if (w === '.' || w === '!' || w === ';') {
+      this.words = 0;
+      return;
+    }
+    if (w === ',' || w === ':') return;
+    this.words++;
+    if (LAUGH.test(w)) {
+      this.push(0.45, t);
+      return this.cue('chuckle', t + 0.15, 0.9);
+    }
+    if (this.names.has(w)) return this.cue('perk', t + 0.1, 1);
+    if (this.words === 1 && ASK.has(w)) this.cue('lean', t + 0.8, 0.35);
+    for (const [a, b] of NEWS) if ((b ? p === a && w === b : w === a)) return this.cue('wow', t + 0.15, 0.85);
+    if (NEG.has(p)) return;
+    if (SAD.has(w)) this.push(-0.55, t);
+    else if (GOOD.has(w)) this.push(0.5, t);
+  }
+
+  push(d, t) {
+    this.f = Math.max(-1, Math.min(1, this.feeling(t) + d));
+    this.fAt = t;
+  }
+
+  // The feeling now: it fades over about ten seconds after the last word that carried one.
+  feeling(t) {
+    return this.f * Math.exp(-Math.max(0, t - this.fAt) / 9);
+  }
+
+  // Her microphone level (0..1), every frame while they talk. A pause after she has been talking a while
+  // brings a small nod, now and then, the way people listen.
+  level(lv, t) {
+    if (lv > 0.03) {
+      if (!this.loud) {
+        this.loud = true;
+        this.loudSince = t;
+      }
+      this.lastLoud = t;
+    } else if (this.loud && t - this.lastLoud > 0.28) {
+      this.loud = false;
+      this.spoke += this.lastLoud - this.loudSince;
+      if (this.spoke > 1.6 && t - this.lastNod > this.gap) {
+        this.spoke = 0;
+        this.lastNod = t;
+        this.gap = 2.5 + Math.random() * 3.5;
+        this.cue('mm', t, 0.75, { n: Math.random() < 0.3 ? 2 : 1 });
+      }
+    }
+  }
+
+  cue(name, at, chance, extra) {
+    if (Math.random() > chance) return;
+    this.queue.push({ at, name, ...extra });
+    if (this.queue.length > 6) this.queue.shift();
+  }
+
+  // Starts the cues that are due, while he is listening (not while he talks: then they are dropped).
+  update(t, start, listening) {
+    if (!listening) {
+      this.queue.length = 0;
+      if (t - this.heardAt > 3) this.buf = '';
+      return;
+    }
+    for (let i = 0; i < this.queue.length; i++) {
+      const c = this.queue[i];
+      if (c.at > t) continue;
+      this.queue.splice(i--, 1);
+      if (t - c.at > 1.5) continue;
+      if (t - (this.last[c.name] ?? -99) < L_COOL[c.name]) continue;
+      if (t - this.lastAny < 0.8 && c.name !== 'perk') continue;
+      this.last[c.name] = t;
+      this.lastAny = t;
+      const slow = c.name === 'mm' && this.feeling(t) < -0.3; // gentler nods when it is sad
+      start(c.name, { len: L_LEN[c.name] * (slow ? 1.4 : 1) + (c.n === 2 ? 0.4 : 0), n: c.n, arms: false, side: Math.random() < 0.5 ? -1 : 1 });
+    }
+  }
+
+  clear() {
+    this.queue.length = 0;
+    this.buf = '';
+    this.loud = false;
+    this.spoke = 0;
+  }
+}
+
+// How the feeling of what she says shows on his face while he listens (and as he starts to answer):
+// f < 0 concern (worried brows, a softer mouth, ears a little down, leaning in), f > 0 delight (a smile that
+// reaches his eyes, brows up, ears up). side: which way his head tilts.
+export function feelFace(T, f, side) {
+  // His brows are mostly under fur, so the feeling is carried by the lids, the mouth, the head and the ears.
+  if (f < 0) {
+    const k = -f;
+    T.browTilt += 0.8 * k;
+    T.smile = lerp(T.smile, -0.4, 0.85 * k);
+    T.lidTL += 0.24 * k;
+    T.lidTR += 0.24 * k;
+    T.earL += 0.22 * k;
+    T.earR += 0.22 * k;
+    T.headRoll += side * 0.11 * k;
+    T.headPitch += 0.04 * k;
+    T.spinePitch += 0.04 * k;
+  } else if (f > 0) {
+    T.smile = lerp(T.smile, 1, 0.8 * f);
+    T.lidB = Math.max(T.lidB, 0.45 * f);
+    T.open = Math.max(T.open, 0.1 * f);
+    T.browY += 0.25 * f;
+    T.blush = Math.max(T.blush, 0.45 * f);
+    T.earFL -= 0.18 * f;
+    T.earFR -= 0.18 * f;
+    T.headPitch += -0.03 * f;
   }
 }
 

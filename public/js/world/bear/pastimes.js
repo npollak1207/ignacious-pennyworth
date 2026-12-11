@@ -71,6 +71,9 @@ export class Pastimes {
     if (this.cur && this.cur.end == null) {
       this.cur.end = t;
       this.cur.fade = quick ? 0.45 : 1.4;
+      // remembered for a little while, so he can say what she caught him doing
+      this.lastEndAt = t;
+      this.lastRan = t - this.cur.t0;
     }
   }
 

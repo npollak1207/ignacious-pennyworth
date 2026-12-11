@@ -23,7 +23,7 @@ import { Scarf, FloppyCap, Posed, makeSpectacles, makePen, makeNotebook, makeMal
 import { Particles } from './bear/particles.js';
 import { Spring, clamp, smooth, lerp, rnd, noise1, bell, DEG } from './bear/util.js';
 import { Wardrobe } from './bear/outfits.js';
-import { GESTURES, ARM_GESTURES, SpeechActor, Visemes, TouchPlay } from './bear/acting.js';
+import { GESTURES, ARM_GESTURES, SpeechActor, ListenActor, feelFace, Visemes, TouchPlay } from './bear/acting.js';
 import { Pastimes, PASTIMES } from './bear/pastimes.js';
 
 export { MOODS, ACTION_LEN };
@@ -161,6 +161,8 @@ export class Bear3D {
 
     // acting, touch and pastimes
     this.speechActor = new SpeechActor();
+    this.listenActor = new ListenActor();
+    this.feelSide = 1;
     this.vis = new Visemes();
     this.touchPlay = new TouchPlay();
     this.pastimes = new Pastimes(this);
@@ -320,6 +322,48 @@ export class Bear3D {
     if (this.still || typeof text !== 'string') return;
     this.interrupt();
     this.speechActor.feed(text, this.time);
+  }
+
+  // Streaming transcript of what SHE is saying (voice chat), or her typed message as he reads it: small
+  // listening replies and a face that follows the feeling of it. names: the words of his name (Settings).
+  herWords(text, names) {
+    if (this.still || typeof text !== 'string') return;
+    if (names) this.listenActor.setNames(names);
+    if (Math.abs(this.listenActor.feeling(this.time)) < 0.05) this.feelSide = Math.random() < 0.5 ? -1 : 1;
+    this.listenActor.feed(text, this.time);
+  }
+
+  // Her microphone level (0..1), every frame of a voice chat: he nods now and then when she pauses.
+  herVoice(level) {
+    if (!this.still) this.listenActor.level(level || 0, this.time);
+  }
+
+  // She started talking while he was speaking: he stops and gives her the floor.
+  yieldTurn() {
+    this.speechActor.clear();
+    if (!this.still) this.gesture('yieldT', { len: 1.0, arms: false });
+  }
+
+  // She has just sent a message: eyes back up to her, ears up, waiting for what comes next.
+  expect() {
+    this.lookPtrT = -10;
+    if (!this.still) this.gesture('perk', { len: 1.1, arms: false });
+  }
+
+  // She is typing to him: he puts down what he was doing and watches the words appear (a screen point).
+  typing(clientX, clientY) {
+    this.lookAtPoint(clientX, clientY);
+    if (this.time - (this.typedAt ?? -10) > 1) this.interrupt();
+    this.typedAt = this.time;
+  }
+
+  // What he is doing on his own, or was until a moment ago: { kind, ago } (seconds), or null. The conversation
+  // gets it, so he can say what she saw him doing ("I was just finishing my tea").
+  doing() {
+    const p = this.pastimes;
+    if (p.name) return { kind: p.name, ago: 0 };
+    if (p.lastName && p.lastEndAt != null && p.lastRan > 4 && this.time - p.lastEndAt < 90) return { kind: p.lastName, ago: Math.round(this.time - p.lastEndAt) };
+    return null;
   }
 
   // Touch from touch.js. kind: tap | stroke | tickle | hold | release; part: head, nose, ear-l, ear-r, tummy,
@@ -676,6 +720,9 @@ export class Bear3D {
       T.gx = 0.6;
       T.gy = -0.7;
     }
+    // --- the feeling of what she just said, on his face (fades over ~10 s)
+    const felt = this.listenActor.feeling(t);
+    if (!still && Math.abs(felt) > 0.02) feelFace(T, felt, this.feelSide);
     if (this.mode === 'thinking' && Math.floor(t / 2.5) !== this.dotT) {
       this.dotT = Math.floor(t / 2.5);
       this.burst('dot', 3);
@@ -724,6 +771,8 @@ export class Bear3D {
 
     // --- words: gestures cued by what he is saying
     this.speechActor.update(t, this.startGesture ||= (n, o) => this.gesture(n, o), this.armsBusyFn ||= () => this.armsBusy(), this.talking);
+    // --- her words and voice: listening replies (only while he listens)
+    this.listenActor.update(t, this.startGesture, this.mode === 'listening' && !this.talking && !still);
 
     if (this.debugPose) Object.assign(T, this.debugPose); // lab-only pose override for tuning
     // --- actions

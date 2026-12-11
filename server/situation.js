@@ -51,6 +51,23 @@ export function cleanSenses(s) {
   return /^(she|her)\b/i.test(t) ? t : '';
 }
 
+// ---------- what he was doing on her screen ----------
+// His pastimes (the app sends only the name of one and how many seconds ago he stopped). Anything else is ignored.
+const DOING = {
+  read: 'reading your little storybook',
+  tea: 'having a cup of tea',
+  window: 'gazing out of the window',
+  doze: 'having a little doze',
+  hum: 'humming to yourself',
+  knit: 'knitting a few rows of your scarf',
+  polish: 'polishing your spectacles',
+};
+export function doingLine(d) {
+  const what = DOING[d?.kind];
+  if (!what || !(+d.ago >= 0) || +d.ago > 120) return '';
+  return `When she started talking you were ${what}, there on her screen (you stopped for her). It really happened and she may have seen it: mention it only when it fits, or if she asks what you've been up to.`;
+}
+
 // ---------- what is in his apps ----------
 // A skill may declare a summary ability (manifest "summary": "<tool>", or a tool called "summary") that returns
 // one short line; otherwise a cheap summary is made from its saved data: counts, streaks, the next date.
@@ -164,7 +181,7 @@ function lastTalk({ now = Date.now() } = {}) {
 }
 
 // The snapshot as lines. text: what she just said (typed chat), to pick the people that matter.
-export function situationLines({ now = Date.now(), senses = '', text = '' } = {}) {
+export function situationLines({ now = Date.now(), senses = '', text = '', doing = null } = {}) {
   const out = [timeLine(now)];
   const wx = weatherLine();
   if (wx) out.push(wx);
@@ -172,6 +189,8 @@ export function situationLines({ now = Date.now(), senses = '', text = '' } = {}
   if (day) out.push(day);
   const seen = cleanSenses(senses);
   if (seen) out.push(`How she seems right now (from the camera, a hint only; never mention the camera unless she does): ${seen}`);
+  const was = doingLine(doing);
+  if (was) out.push(was);
   if (appLines.length) out.push(`In your apps: ${appLines.join(' | ')}`);
   if (Date.now() - appAt > 5 * 60_000) refreshApps();
   const loops = openLoopLines({ now });

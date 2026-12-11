@@ -384,6 +384,18 @@ export class Bear {
     this.lookAt((clientX - fx) / (r.width * 0.9), (clientY - fy) / (r.height * 0.7));
   }
 
+  // The 3D bear's listening calls (bear3d.js). The drawn bear keeps it simple: he watches her type, and that is all.
+  herWords() {}
+  herVoice() {}
+  yieldTurn() {}
+  expect() {}
+  typing(clientX, clientY) {
+    this.lookAtPoint(clientX, clientY);
+  }
+  doing() {
+    return null;
+  }
+
   get talking() {
     return performance.now() - this.voiceAt < 260;
   }
