@@ -118,7 +118,9 @@ function profile(j) {
   const q = (p) => JSON.stringify(p);
   const nodeHome = path.resolve(path.dirname(fs.realpathSync(process.execPath)), '..');
   const modules = fs.realpathSync(path.join(REPO, 'node_modules'));
-  const reads = ['/usr', '/bin', '/sbin', '/System', '/Library', '/opt/homebrew', '/usr/local', '/private/etc', '/private/var/db/timezone', '/dev', nodeHome, modules, j.wt, j.dir].filter((p) => fs.existsSync(p));
+  // (Apple's git is a small launcher that finds the real one through xcode-select: those paths are readable too,
+  // so tests can make throwaway repos.)
+  const reads = ['/usr', '/bin', '/sbin', '/System', '/Library', '/opt/homebrew', '/usr/local', '/private/etc', '/private/var/db/timezone', '/private/var/db/xcode_select_link', '/private/var/select', '/Applications/Xcode.app', '/dev', nodeHome, modules, j.wt, j.dir].filter((p) => fs.existsSync(p));
   return `(version 1)
 (deny default)
 (allow process-exec process-fork)
@@ -335,6 +337,8 @@ async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1,
     }
     const taken = [];
     const n = Math.max(0, Math.min(LIMITS.shots, Math.round(+shots || 0)));
+    // Sheets and panels the script opened slide and fade in: the first picture waits for that to finish.
+    if (n && String(js).trim()) await sleep(500);
     for (let i = 0; i < n; i++) {
       if (i) await sleep(Math.max(50, Math.min(5000, +every_ms || 600)));
       // (Chrome hands back plain bytes, not a Buffer: their toString is a list of numbers, not base64.)
