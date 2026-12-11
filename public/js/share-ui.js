@@ -91,7 +91,11 @@ export async function renderShared(body, app) {
         row.dataset.confirm = '1';
         return toast('Tap again to remove it');
       }
-      await api(`/api/shared/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
+      try {
+        await api(`/api/shared/${row.dataset.id}`, undefined, 'DELETE');
+      } catch (e) {
+        return toast(e.message);
+      }
       row.remove();
     };
   }

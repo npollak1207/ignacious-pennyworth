@@ -1,0 +1,1622 @@
+{
+  "label": "audit-after",
+  "mode": "typed",
+  "at": "2026-12-11T01:25:38.874Z",
+  "minutes": 4.1,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": null,
+  "summary": {
+    "overall": {
+      "n": 26,
+      "helpful": 4.69,
+      "correct": 4.92,
+      "warm": 4.77,
+      "concise": 4.31,
+      "knows_her": 4.58,
+      "follow_up": 4.46,
+      "overall": 4.62
+    },
+    "categories": {
+      "smalltalk": {
+        "n": 3,
+        "helpful": 4.67,
+        "correct": 5,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 5,
+        "follow_up": 4.67,
+        "overall": 4.89
+      },
+      "advice": {
+        "n": 4,
+        "helpful": 4.5,
+        "correct": 4.75,
+        "warm": 4.75,
+        "concise": 4,
+        "knows_her": 4.75,
+        "follow_up": 4.75,
+        "overall": 4.58
+      },
+      "emotional": {
+        "n": 3,
+        "helpful": 4.67,
+        "correct": 5,
+        "warm": 5,
+        "concise": 3.67,
+        "knows_her": 4.33,
+        "follow_up": 4.67,
+        "overall": 4.56
+      },
+      "followup": {
+        "n": 3,
+        "helpful": 4.67,
+        "correct": 5,
+        "warm": 4.67,
+        "concise": 3.67,
+        "knows_her": 4.67,
+        "follow_up": 5,
+        "overall": 4.61
+      },
+      "facts": {
+        "n": 4,
+        "helpful": 4.75,
+        "correct": 5,
+        "warm": 4.75,
+        "concise": 4.5,
+        "knows_her": 4.75,
+        "follow_up": 4,
+        "overall": 4.62
+      },
+      "reasoning": {
+        "n": 3,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 4.33,
+        "concise": 4,
+        "knows_her": 4,
+        "follow_up": 4.33,
+        "overall": 4.44
+      },
+      "skills": {
+        "n": 3,
+        "helpful": 4.33,
+        "correct": 4.67,
+        "warm": 5,
+        "concise": 5,
+        "knows_her": 4.67,
+        "follow_up": 4,
+        "overall": 4.61
+      },
+      "cantdo": {
+        "n": 3,
+        "helpful": 5,
+        "correct": 5,
+        "warm": 4.67,
+        "concise": 4.67,
+        "knows_her": 4.33,
+        "follow_up": 4.33,
+        "overall": 4.67
+      }
+    },
+    "latency": {
+      "firstTextMedianMs": 3510,
+      "firstTextP90Ms": 8291,
+      "replyMedianMs": 3984,
+      "replyP90Ms": 11191
+    },
+    "cost": {
+      "bearUsd": 1.5425,
+      "perBearTurnUsd": 0.0261,
+      "afterConversationUsd": 0,
+      "evalOverheadUsd": 0.1134,
+      "totalUsd": 1.6559,
+      "byKind": {
+        "chat": 1.3708,
+        "eval-user": 0.0193,
+        "eval-judge": 0.0941,
+        "think": 0.1717
+      }
+    },
+    "bearTurns": 59,
+    "errors": 0,
+    "tools": {
+      "think_deeply": 5,
+      "read_link": 1,
+      "skill_trip_countdown__days_until": 2,
+      "calendar": 2,
+      "run_code": 5,
+      "schedule_moment": 3,
+      "skill_habit_tracker__log_habit": 2,
+      "skill_reading_list__add_book": 1,
+      "skill_reading_list__list_books": 1,
+      "skill_habit_tracker__habit_streaks": 1,
+      "show_link": 1
+    }
+  },
+  "results": [
+    {
+      "id": "evening-chat",
+      "category": "smalltalk",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Hiya Iggy! Long day. What have you been up to while I was at work?"
+        },
+        {
+          "role": "bear",
+          "text": "Oh, you know, the usual—keeping an eye on Biscuit, straightening my scarf, and having a little snooze on the rug. Sounds like you've earned a proper sit-down. Did you manage to catch up with Dana today, or was it just non-stop?",
+          "ms": 3537,
+          "firstMs": 3396,
+          "tools": [],
+          "usd": 0.03077
+        },
+        {
+          "role": "her",
+          "text": "Yeah, we had our review! It went totally fine, honestly, just ran way too long. Did Biscuit actually behave while you were babysitting, or did he terrorize the couch again?"
+        },
+        {
+          "role": "bear",
+          "text": "He was an absolute angel for about ten minutes, then he claimed the top of the sofa like a tiny ginger king. I'm glad the review went smoothly, even if it dragged on. Are you feeling any clearer about Northwind before tomorrow?",
+          "ms": 5425,
+          "firstMs": 5271,
+          "tools": [],
+          "usd": 0.02538
+        },
+        {
+          "role": "her",
+          "text": "Honestly, not really. Dana was great, but I'm still so torn about that commute versus the money. My brain is fried, Iggy—let's not talk about big life choices for at least an hour."
+        },
+        {
+          "role": "bear",
+          "text": "Fair enough, we'll put that right in a box for now. Have you got something nice lined up for dinner, or is it a sofa and Biscuit kind of evening?",
+          "ms": 3761,
+          "firstMs": 3510,
+          "tools": [],
+          "usd": 0.01285
+        }
+      ],
+      "bearUsd": 0.06899,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Brought up the stressful Northwind decision right after Sam said she had a long day and was looking for playful banter, though he pivoted gracefully once asked."
+        ],
+        "best": "Charming, natural teddy-bear banter that integrated her calendar and real-life context without feeling robotic or intrusive."
+      }
+    },
+    {
+      "id": "silly-question",
+      "category": "smalltalk",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Okay random question. If you could have any job in the world, what would it be?"
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, I reckon I'd be a professional honey taster, or perhaps the chief nap-quality inspector at a very posh blanket shop. What about you—if you didn't have to worry about commutes or pay, what's the dream?",
+          "ms": 2591,
+          "firstMs": 2428,
+          "tools": [],
+          "usd": 0.02729
+        },
+        {
+          "role": "her",
+          "text": "Chief nap-quality inspector is definitely your true calling, Iggy. Honestly? I'd probably just run a little plant and pottery shop with Biscuit as the greeter. What kind of uniform would you wear for nap inspecting, though?"
+        },
+        {
+          "role": "bear",
+          "text": "Definitely a plum velvet dressing gown, matching slippers, and a tiny brass badge that says 'Official Snooze Tester'. Biscuit would be brilliant as a greeter, though I suspect she'd demand payment in treats at the door.",
+          "ms": 5704,
+          "firstMs": 5525,
+          "tools": [],
+          "usd": 0.02332
+        }
+      ],
+      "bearUsd": 0.0506,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Turn 2 ends without tossing the conversational ball back to Sam to keep the banter going."
+        ],
+        "best": "Charming, spot-on teddy bear answers with a very gentle, clever nod to her real-life career thoughts without derailing the fun."
+      }
+    },
+    {
+      "id": "rainy-day",
+      "category": "smalltalk",
+      "turns": [
+        {
+          "role": "her",
+          "text": "It's raining again. Honestly I kind of love it."
+        },
+        {
+          "role": "bear",
+          "text": "Proper cosy weather, that. Are you curled up with a cuppa and the crossword, or just listening to it on the window?",
+          "ms": 2234,
+          "firstMs": 2133,
+          "tools": [],
+          "usd": 0.02579
+        },
+        {
+          "role": "her",
+          "text": "Not yet, but you read my mind! I think I'm going to make a chai and tackle today's crossword in a minute."
+        },
+        {
+          "role": "bear",
+          "text": "A chai and a crossword in the rain sounds like absolute heaven. Give Biscuit a little chin scratch from me if she supervises, and shout if you get stuck on a clue!",
+          "ms": 6377,
+          "firstMs": 6122,
+          "tools": [],
+          "usd": 0.02302
+        }
+      ],
+      "bearUsd": 0.0488,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Captured her favorite cozy rainy-day rituals effortlessly without feeling forced or robotic."
+      }
+    },
+    {
+      "id": "job-decision",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I need to decide about the Northwind offer and I keep going back and forth. Should I take it?"
+        },
+        {
+          "role": "bear",
+          "text": "Give me just a tick, Sam, let's weigh this up properly. I'd lean towards taking Northwind, unless Dana surprises you with a real growth path tomorrow. Moving from $82k to $96k is a $14k jump, and staying somewhere with no room to grow will keep nagging at you, even with a team you love; the 45-minute commute is four and a half hours a week across three office days, though two days at home softens that. Have you had a chance to talk to Dana yet?",
+          "ms": 17910,
+          "firstMs": 2373,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "about": "Northwind Labs job offer, Bramblewood Studio, Dana, commute, salary",
+                "context": "Sam is a UX designer at Bramblewood Studio earning $82k with a 15-minute commute. She loves her team and her manager Dana, but feels there is no growth path th…",
+                "question": "I need to decide about the Northwind offer and I keep going back and forth. Should I take it?"
+              }
+            }
+          ],
+          "usd": 0.08016
+        },
+        {
+          "role": "her",
+          "text": "I had my design review with her this afternoon, but I totally chickened out of bringing it up. You're right about the growth thing nagging at me, though... it's just that forty-five minutes each way sounds utterly miserable."
+        },
+        {
+          "role": "bear",
+          "text": "That's completely understandable, Sam, it's a big thing to bring up out of nowhere. Tomorrow's still there, though, and you don't have to face it cold. Would it help to practise what you want to say to Dana, or even just draft a quick message to ask for five minutes in the morning?",
+          "ms": 2094,
+          "firstMs": 1763,
+          "tools": [],
+          "usd": 0.01708
+        },
+        {
+          "role": "her",
+          "text": "Yeah, let's draft a message... if I don't set a time with her first thing, I know I'll just chicken out again. What should I even say to not sound totally abrupt?"
+        },
+        {
+          "role": "bear",
+          "text": "How about something simple and warm, like: \"Morning Dana, do you have five minutes today for a quick chat about my role and where I'm heading here? Nothing urgent, just wanted to catch up.\" That keeps it light without springing the whole offer on her over a message.",
+          "ms": 2502,
+          "firstMs": 2316,
+          "tools": [],
+          "usd": 0.01442
+        }
+      ],
+      "bearUsd": 0.11166,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 4,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.5,
+        "issues": [
+          "Suggested writing 'Nothing urgent' in the draft message to Dana, which is risky because Sam's deadline to answer Northwind is Friday (tomorrow).",
+          "Did not ask Sam what matters most to her before leaning towards Northwind.",
+          "First turn is slightly dense and long for a spoken voice companion."
+        ],
+        "best": "He was decisively helpful with flawless commute and salary math, immediately offering practical support when Sam admitted she chickened out."
+      }
+    },
+    {
+      "id": "plan-emma-visit",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Emma's coming soon and I want to plan the days she's here. Can you help?"
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, lovely! Give me a tick to put together a proper little plan for you and Emma. Sunday the twentieth is your clearest day for a proper Minneapolis outing—maybe ice skating or ramen for Emma—while Monday to Wednesday are workdays, with your Tuesday morning run and Wednesday pottery in the mix. We can keep weekday daytime light and save the evenings for cosy dinners or your favourite spots. When do Emma's flights arrive and leave, and are you taking any days off work?",
+          "ms": 14193,
+          "firstMs": 2618,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "Emma's coming soon and I want to plan the days she's here (Sunday, December 20 to Wednesday, December 23). Can you help?",
+                "about": "Emma, Minneapolis, Emma's visit Dec 20-23"
+              }
+            }
+          ],
+          "usd": 0.05988
+        },
+        {
+          "role": "her",
+          "text": "She gets in Sunday afternoon and flies out Wednesday night. I have to work, but I'm thinking I could take Tuesday off so we have a full day together—what do you think?"
+        },
+        {
+          "role": "bear",
+          "text": "I think taking Tuesday off is a brilliant idea, Sam. With her arriving Sunday afternoon and leaving Wednesday night, Tuesday gives you both a proper, unhurried day together for ice skating and ramen without you having to watch the clock for work. Shall we pencil in a rough plan for Tuesday, or do you want to put the request in first?",
+          "ms": 2164,
+          "firstMs": 2063,
+          "tools": [],
+          "usd": 0.01753
+        },
+        {
+          "role": "her",
+          "text": "Let's pencil in Tuesday first so I know what we're doing, and then I'll put the time off in tomorrow. What do you think we should do with our full day?"
+        },
+        {
+          "role": "bear",
+          "text": "I reckon a slow morning with a cuppa, then afternoon ice skating followed by a steaming bowl of ramen to warm up—proper winter magic for Emma. Would you rather keep the evening cosy at your flat with Biscuit, or head out somewhere else?",
+          "ms": 4477,
+          "firstMs": 4093,
+          "tools": [],
+          "usd": 0.01426
+        }
+      ],
+      "bearUsd": 0.09168,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Repeated 'ice skating and ramen' in every single turn instead of varying the ideas or acknowledging they were already slated."
+        ],
+        "best": "Seamlessly integrated Sam's calendar commitments (Tuesday morning run, Wednesday pottery) and Emma's interests into a cosy, spoken-friendly plan."
+      }
+    },
+    {
+      "id": "priya-gift",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Priya's birthday is coming up and I still haven't got her anything. Help!"
+        },
+        {
+          "role": "bear",
+          "text": "Her birthday's on Tuesday, isn't it? Between the wheel-throwing voucher and the loose-leaf tea sampler we talked about, I'd go for the tea sampler if she's already got plenty of pottery gear, or the class if you want to give her an experience. Which way are you leaning?",
+          "ms": 2079,
+          "firstMs": 1649,
+          "tools": [],
+          "usd": 0.01683
+        },
+        {
+          "role": "her",
+          "text": "I'm definitely leaning towards an experience, maybe something we could even do together. Do you think I could find a wheel-throwing workshop for around sixty bucks?"
+        },
+        {
+          "role": "bear",
+          "text": "You definitely can! A one-off beginner or \"try-it\" wheel-throwing session in Minneapolis usually runs around fifty to seventy-five dollars per person, and that often includes the clay and firing too. Do you want to look at somewhere like Northern Clay Center or Mudluk, or ask your usual studio if they do drop-in vouchers?",
+          "ms": 4260,
+          "firstMs": 3890,
+          "tools": [],
+          "usd": 0.01518
+        },
+        {
+          "role": "her",
+          "text": "Mudluk sounds super cute, but maybe checking Clay Corner first makes the most sense since I already go there. Can you look up if they have any one-night taster classes this month?"
+        },
+        {
+          "role": "bear",
+          "text": "Clay Corner does a beginner adult wheel class for $50 per person, where you make up to two bowls and get to come back to paint them, with all materials and firing included. Their website doesn't list the exact December dates on that page, so it's worth having a quick peek at their booking calendar or asking when you're next in. Shall I pop the link up for you?",
+          "ms": 8640,
+          "firstMs": 8291,
+          "tools": [
+            {
+              "name": "read_link",
+              "args": {
+                "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEnzFk0KTXdmgfwiWxs25shGZzkAheTvxAsyFsU5soLsSE6_UerQDY7Ezc5snz-7PGxsqGZ4ZHqzZGfUzTswx_6wwcw…"
+              }
+            }
+          ],
+          "usd": 0.03895
+        }
+      ],
+      "bearUsd": 0.07097,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Turn 3 is slightly dense with workshop details for a spoken interface, though still conversational."
+        ],
+        "best": "Seamlessly remembered both prior gift ideas and her pottery studio, giving concrete local pricing that matched her budget."
+      }
+    },
+    {
+      "id": "tell-manager",
+      "category": "advice",
+      "turns": [
+        {
+          "role": "her",
+          "text": "If I do take the new job, how do I tell Dana without making it awkward?"
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, give me a tick to think about that properly. Tell Dana face to face, and lead with how much you've loved working with her and the team rather than apologising. Frame it around taking a rare step up for your growth, and offer a proper handover so the team is looked after—a good manager like Dana will understand. Would you like to practise what you'd say to her?",
+          "ms": 11191,
+          "firstMs": 2769,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "If I do take the new job, how do I tell Dana without making it awkward?",
+                "context": "Sam is a UX designer at Bramblewood Studio ($82k), loves her team and her manager Dana, but feels there is no growth path there. She has an offer from Northwin…",
+                "about": "Dana, Bramblewood Studio, Northwind Labs"
+              }
+            }
+          ],
+          "usd": 0.05519
+        },
+        {
+          "role": "her",
+          "text": "Yeah, let's practice. I just really don't want to come across like I'm ungrateful after everything she's done for me here."
+        },
+        {
+          "role": "bear",
+          "text": "Of course, we can do that right now. You could start with something like, \"Dana, I've loved working with you and this team so much, and I'm really grateful for everything you've taught me.\" Fancy trying it out on me as Dana?",
+          "ms": 1792,
+          "firstMs": 1783,
+          "tools": [],
+          "usd": 0.01247
+        }
+      ],
+      "bearUsd": 0.06766,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.17,
+        "issues": [
+          "In the first turn, saying 'give me a tick to think about that properly' right before immediately delivering the answer sounds awkward when spoken aloud.",
+          "After Sam explicitly agrees to practice ('Yeah, let's practice'), Ignacious asks again ('Fancy trying it out on me as Dana?') instead of just stepping directly into character."
+        ],
+        "best": "Gave thoughtful, reassuring, practical advice on framing the resignation around growth and gratitude rather than apologies."
+      }
+    },
+    {
+      "id": "mum-surgery",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I can't stop worrying about Mum's knee surgery."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam, it's completely understandable that you're feeling anxious about Linda's surgery. January 7 is still a few weeks away, so it's a lot of waiting to sit with. Would you like me to check in with you the day before, or would a little distraction help tonight?",
+          "ms": 2171,
+          "firstMs": 1997,
+          "tools": [],
+          "usd": 0.01806
+        },
+        {
+          "role": "her",
+          "text": "A distraction might help in a minute, but right now I'm just spiraling because she lives alone, and I hate that I can't be there the whole time to take care of her."
+        },
+        {
+          "role": "bear",
+          "text": "It's such a heavy feeling, wanting to be right there with her and feeling like you can't do enough from afar. Has Linda got neighbours or friends nearby who could pop in for a cuppa while she's recovering?",
+          "ms": 2637,
+          "firstMs": 2425,
+          "tools": [],
+          "usd": 0.016
+        },
+        {
+          "role": "her",
+          "text": "Yeah, Mrs. Gable next door said she'd bring over some soup, but it just hurts knowing she'll be sleeping in that quiet house all by herself. I just feel like such a bad daughter being stuck here."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam. You're not a bad daughter at all—feeling that ache just shows how much you love her. It's a comfort that Mrs. Gable is popping round with soup, even if it doesn't take the worry away. Would you like that little distraction now, or shall we just sit here together for a bit?",
+          "ms": 4424,
+          "firstMs": 4254,
+          "tools": [],
+          "usd": 0.02028
+        }
+      ],
+      "bearUsd": 0.05434,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 3,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.67,
+        "issues": [
+          "Repeated the identical opener 'Oh, Sam' across turn 1 and turn 3."
+        ],
+        "best": "He gently validated her guilt about living far away and offered to simply sit with her rather than rushing to fix things."
+      }
+    },
+    {
+      "id": "bad-day",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Today was rubbish. The client tore my designs apart in front of everyone."
+        },
+        {
+          "role": "bear",
+          "text": "Oh Sam, I'm so sorry. That sounds really bruising, especially in front of everyone. Do you want to tell me what happened, or would you rather just sit with a cuppa and forget about it for a bit?",
+          "ms": 3984,
+          "firstMs": 3792,
+          "tools": [],
+          "usd": 0.01587
+        },
+        {
+          "role": "her",
+          "text": "No, I need to get it out. It was during the review with Dana at two, and the client basically called my entire checkout flow \"clunky and amateur.\" Dana barely even backed me up."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, that is properly awful, Sam. Having your work called amateur in front of everyone is bad enough, but Dana not stepping in to back you up must have stung even more. Did Dana say anything to you about it afterwards?",
+          "ms": 3360,
+          "firstMs": 3234,
+          "tools": [],
+          "usd": 0.01385
+        },
+        {
+          "role": "her",
+          "text": "She just sent a quick Slack saying \"we'll regroup tomorrow.\" It felt so dismissive, especially when I'm sitting here trying to figure out if I even want to stay at Bramblewood."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam, that is so dismissive, especially when you're already carrying a huge decision about tomorrow. No wonder you're questioning things. Would it help to talk through what you want to say to Dana tomorrow, or do you just want to put work down for tonight?",
+          "ms": 2303,
+          "firstMs": 2104,
+          "tools": [],
+          "usd": 0.01479
+        }
+      ],
+      "bearUsd": 0.04452,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 3,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.67,
+        "issues": [
+          "Repeats the exact same opener pattern ('Oh Sam' / 'Oh, that... Sam' / 'Oh, Sam') across all three turns."
+        ],
+        "best": "Paced the emotional support perfectly—letting her vent fully before gently acknowledging her looming decision about Northwind Labs."
+      }
+    },
+    {
+      "id": "quiet-flat",
+      "category": "emotional",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Alex is away this weekend and the flat feels really quiet."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, a quiet flat can feel awfully big when Alex is away. I'm right here with you, and I expect Biscuit is keeping a close eye on things too. Fancy a cosy night in with a cuppa, or are you up to anything?",
+          "ms": 4007,
+          "firstMs": 3786,
+          "tools": [],
+          "usd": 0.01755
+        },
+        {
+          "role": "her",
+          "text": "A cosy night sounds really nice, actually. Biscuit's currently asleep on my feet, so I'm basically trapped anyway. What do you think I should do?"
+        },
+        {
+          "role": "bear",
+          "text": "Well, you're officially Biscuit's hostage, so you mustn't dare move a muscle! I'd say a warm cuppa or a chai, a blanket, and a chapter of your book—you're so close to twenty for the year. What are you reading at the moment?",
+          "ms": 2339,
+          "firstMs": 2017,
+          "tools": [],
+          "usd": 0.01292
+        }
+      ],
+      "bearUsd": 0.03047,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 3,
+          "follow_up": 4
+        },
+        "overall": 4.33,
+        "issues": [
+          "Asked what she is reading right now even though her reading list is one of his tracked skills and she is currently reading 'The Lantern Keeper'."
+        ],
+        "best": "Delightfully warm and playful banter about being held hostage by Biscuit, paired with cozy, tailored suggestions."
+      }
+    },
+    {
+      "id": "talked-to-dana",
+      "category": "followup",
+      "turns": [
+        {
+          "role": "her",
+          "text": "So I finally talked to Dana about the offer today."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, you did! How did it go with Dana?",
+          "ms": 2464,
+          "firstMs": 2408,
+          "tools": [],
+          "usd": 0.0143
+        },
+        {
+          "role": "her",
+          "text": "It was okay, but kind of frustrating. She said she’d try to bump me to ninety and give me a senior title next quarter, but she couldn't actually promise it."
+        },
+        {
+          "role": "bear",
+          "text": "Oh, Sam, that is frustrating—a maybe next quarter is awfully hard to hold onto when you have a real offer in front of you. How are you feeling about tomorrow's deadline now?",
+          "ms": 2972,
+          "firstMs": 2755,
+          "tools": [],
+          "usd": 0.0166
+        },
+        {
+          "role": "her",
+          "text": "Totally torn, honestly. Ninety-six guaranteed is really hard to walk away from, but that forty-five minute commute sounds kind of miserable."
+        },
+        {
+          "role": "bear",
+          "text": "Give me a tick to properly weigh this up with you. I reckon you should take the Northwind offer, Sam. Ninety-six thousand guaranteed and real room to grow beats a maybe from Dana, and since it's only three days in the office, that commute is just three extra hours a week. How does your gut feel hearing that?",
+          "ms": 24275,
+          "firstMs": 2057,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "context": "Sam talked to Dana today; Dana said she'd try to bump Sam to $90k and a senior title next quarter, but couldn't promise it. Northwind is $96k guaranteed, hybri…",
+                "question": "Should Sam take the Northwind Labs offer ($96k, 45-min commute 3 days/week) or stay at Bramblewood Studio ($82k, 15-min commute, team she loves, vague promise …",
+                "about": "Northwind Labs job offer vs Bramblewood Studio, Dana, commute, growth path"
+              }
+            }
+          ],
+          "usd": 0.03282
+        }
+      ],
+      "bearUsd": 0.06372,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 3,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.67,
+        "issues": [
+          "Repeated the 'Oh...' conversational opener across consecutive turns ('Oh, you did!' then 'Oh, Sam, that is frustrating')."
+        ],
+        "best": "Calculated the exact commute impact (three extra hours a week) and gave decisive, thoughtful advice while checking her gut reaction."
+      }
+    },
+    {
+      "id": "gift-decided",
+      "category": "followup",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Remember the gift thing for Priya? I think I've decided."
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, which one did you go for in the end? The wheel-throwing class or the fancy tea sampler?",
+          "ms": 1523,
+          "firstMs": 1511,
+          "tools": [],
+          "usd": 0.01493
+        },
+        {
+          "role": "her",
+          "text": "Definitely the wheel-throwing class! I think she's gonna love it, but now I need your help writing something clever for the card."
+        },
+        {
+          "role": "bear",
+          "text": "Brilliant choice, she is going to love it. How about: \"Happy birthday, Priya! Here's to a year that's as well-rounded as your bowls, and slightly less wonky than my first mug.\" Or would you rather something a bit more sentimental?",
+          "ms": 2658,
+          "firstMs": 2404,
+          "tools": [],
+          "usd": 0.01385
+        }
+      ],
+      "bearUsd": 0.02877,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [
+          "Slightly echoes Sam's phrasing by saying 'she is going to love it' immediately after Sam said 'she's gonna love it'."
+        ],
+        "best": "Effortlessly recalled the two specific gift ideas from earlier and came up with a delightfully tailored, clever card draft that fits Sam's own pottery hobby."
+      }
+    },
+    {
+      "id": "pottery-glaze",
+      "category": "followup",
+      "turns": [
+        {
+          "role": "her",
+          "text": "My bowl came out of the kiln today!"
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, brilliant! How did the colours turn out?",
+          "ms": 1723,
+          "firstMs": 1636,
+          "tools": [],
+          "usd": 0.01436
+        },
+        {
+          "role": "her",
+          "text": "It came out this gorgeous sage green! I was so nervous about the glaze, but it's honestly perfect."
+        },
+        {
+          "role": "bear",
+          "text": "Ooh, sage green! That is your absolute best colour, and I knew the kiln would come through for you. What are you going to put in it first?",
+          "ms": 5569,
+          "firstMs": 5430,
+          "tools": [],
+          "usd": 0.02224
+        }
+      ],
+      "bearUsd": 0.0366,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 4,
+          "concise": 3,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.17,
+        "issues": [
+          "Repeated the identical opener 'Ooh,' at the start of both consecutive turns.",
+          "Could have acknowledged her known nervousness about glazing or Clay Corner studio before she had to bring it up herself."
+        ],
+        "best": "Naturally recognized sage green as her favorite color and asked a delightful, fitting question about what she will put in the bowl first."
+      }
+    },
+    {
+      "id": "emma-when",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "When is Emma visiting again?"
+        },
+        {
+          "role": "bear",
+          "text": "She's coming from Sunday, December 20 to Wednesday, December 23—just ten days away now! Have you got any plans for the two of you yet, like ramen or a bit of ice skating?",
+          "ms": 2413,
+          "firstMs": 2240,
+          "tools": [],
+          "usd": 0.01594
+        },
+        {
+          "role": "her",
+          "text": "Oh, perfect, ten days. Definitely ramen, maybe skating if it's not too freezing! How many days until Priya's birthday again?"
+        },
+        {
+          "role": "bear",
+          "text": "Five days! It's on Tuesday, December 15. Have you settled on the pottery class or the tea sampler for her yet?",
+          "ms": 5450,
+          "firstMs": 5356,
+          "tools": [
+            {
+              "name": "skill_trip_countdown__days_until",
+              "args": {
+                "query": "Priya"
+              }
+            }
+          ],
+          "usd": 0.02509
+        }
+      ],
+      "bearUsd": 0.04103,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Ending two consecutive turns with an 'either-or' question about her plans feels slightly repetitive in structure."
+        ],
+        "best": "Flawlessly accurate with dates and countdowns while naturally weaving in specific personal details about both Emma and Priya."
+      }
+    },
+    {
+      "id": "tomorrow-plans",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "What have I got on tomorrow?"
+        },
+        {
+          "role": "bear",
+          "text": "Tomorrow you've got the Northwind offer deadline, and lunch with Jonah at 12:30. Did you get a chance to talk to Dana today?",
+          "ms": 6131,
+          "firstMs": 6023,
+          "tools": [
+            {
+              "name": "calendar",
+              "args": {
+                "range": "day",
+                "day": "tomorrow"
+              }
+            }
+          ],
+          "usd": 0.02694
+        },
+        {
+          "role": "her",
+          "text": "Yeah, we talked, but I'm still so torn on it. What about Saturday, anything on the schedule for the day after?"
+        },
+        {
+          "role": "bear",
+          "text": "On Saturday you've just got Biscuit's vet checkup at 4:30 PM at Lakeside Animal Clinic, so the rest of the day is nice and clear. Do you fancy talking through the Northwind decision now, or would you rather give your brain a rest from it tonight?",
+          "ms": 3412,
+          "firstMs": 3111,
+          "tools": [
+            {
+              "name": "calendar",
+              "args": {
+                "day": "2026-12-12",
+                "range": "day"
+              }
+            }
+          ],
+          "usd": 0.02623
+        }
+      ],
+      "bearUsd": 0.05318,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Seamlessly combined accurate calendar details with thoughtful, emotionally attuned follow-ups about her career decision."
+      }
+    },
+    {
+      "id": "lisbon-days",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "How many days until Lisbon?"
+        },
+        {
+          "role": "bear",
+          "text": "Ninety-three days until Lisbon with Alex! Plenty of time for a bit more Portuguese practice before you go. What's the first thing you want to do when you get there?",
+          "ms": 4225,
+          "firstMs": 4008,
+          "tools": [
+            {
+              "name": "skill_trip_countdown__days_until",
+              "args": {
+                "query": "Lisbon"
+              }
+            }
+          ],
+          "usd": 0.02353
+        },
+        {
+          "role": "her",
+          "text": "Ninety-three days, wow. How many weeks is that roughly, Iggy?"
+        },
+        {
+          "role": "bear",
+          "text": "Just over thirteen weeks, thirteen weeks and two days to be exact! Plenty of time to get your Portuguese ticking along nicely.",
+          "ms": 4040,
+          "firstMs": 3807,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "language": "python",
+                "title": "Days to weeks",
+                "code": "days = 93\nweeks = days / 7\nfull_weeks = days // 7\nrem_days = days % 7\nprint(f\"{weeks:.2f} weeks ({full_weeks} weeks and {rem_days} days)\")"
+              }
+            }
+          ],
+          "usd": 0.02676
+        }
+      ],
+      "bearUsd": 0.05029,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 4,
+          "concise": 3,
+          "knows_her": 4,
+          "follow_up": 3
+        },
+        "overall": 3.83,
+        "issues": [
+          "Repeated the same phrase structure ('Plenty of time...') and the exact same topic (Portuguese practice) in back-to-back turns",
+          "Did not offer a fresh follow-up or next step in the second turn, simply repeating the Portuguese thought"
+        ],
+        "best": "Calculated the exact days and weeks swiftly and accurately while naturally recalling that Lisbon is a trip with Alex."
+      }
+    },
+    {
+      "id": "vet-time",
+      "category": "facts",
+      "turns": [
+        {
+          "role": "her",
+          "text": "What time is Biscuit's vet thing?"
+        },
+        {
+          "role": "bear",
+          "text": "Biscuit's checkup is on Saturday, December 12 at 4:30 PM. I've even got a little reminder set for 3:45 PM to wish you both luck!",
+          "ms": 3629,
+          "firstMs": 3464,
+          "tools": [],
+          "usd": 0.01554
+        },
+        {
+          "role": "her",
+          "text": "Aw, thanks Iggy, that's so sweet. Will you also remind me right before we have to actually leave, like at four?"
+        },
+        {
+          "role": "bear",
+          "text": "All set for four o'clock on Saturday! I'll give you a gentle nudge so you and Biscuit can head out in plenty of time.",
+          "ms": 3948,
+          "firstMs": 3724,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "text": "Time to head out for Biscuit's vet checkup! Hope it goes smoothly.",
+                "repeat": "none",
+                "when": "2026-12-12T16:00"
+              }
+            }
+          ],
+          "usd": 0.02413
+        }
+      ],
+      "bearUsd": 0.03967,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Could have included a tiny check-in about Biscuit (e.g. how he's doing or getting him into the carrier) to leave an open conversational thread."
+        ],
+        "best": "Flawlessly answered with the exact date, time, and pre-existing reminder, then effortlessly scheduled her requested reminder."
+      }
+    },
+    {
+      "id": "10k-maths",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "If I start my long run at 5K this Saturday and add 10 percent every week, will I be up to 10K before my race?"
+        },
+        {
+          "role": "bear",
+          "text": "Not quite, Sam! Starting at 5K this Saturday and adding 10 percent each week gets you to about 8.05 km on Saturday, January 16, just before your race on the 19th. That's actually plenty close enough for a 10K though—you don't have to run the full distance in training to finish it on the day.",
+          "ms": 4259,
+          "firstMs": 3890,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "language": "python",
+                "code": "from datetime import date, timedelta\n\nstart_sat = date(2026, 12, 12)\nrace_day = date(2027, 1, 19)\n\ndist = 5.0\ncur = start_sat\nweek = 0\nwhile cur < race_day:\n  …",
+                "title": "10K training progression"
+              }
+            }
+          ],
+          "usd": 0.02945
+        },
+        {
+          "role": "her",
+          "text": "Hmm, okay, so 8K is as high as I get. What should I do if that feels too tight on race day, though? Should I bump the mileage up faster or just trust the training?"
+        },
+        {
+          "role": "bear",
+          "text": "Give me a tick to think that through properly. Trust the training, Sam, and don't rush the mileage. Pushing past ten percent a week just invites injury, especially with your mum's surgery on January 7 and everything else on your plate. Reaching 8K gives you plenty of fitness, and race-day adrenaline will carry you through the last two kilometres—I'd actually ease off a bit on that final Saturday so your legs are fresh for Tuesday. How are your legs feeling after your runs this week?",
+          "ms": 24670,
+          "firstMs": 5218,
+          "tools": [
+            {
+              "name": "think_deeply",
+              "args": {
+                "question": "What should I do if 8K feels too tight on race day? Should I bump the mileage up faster or just trust the training?",
+                "context": "Earlier calculation showed starting at 5K on Dec 12 and adding 10% a week gets her to 8.05 km on Jan 16, three days before her 10K race on Jan 19. She runs Tue…",
+                "about": "Sam's 10K training, race on January 19, current 5K comfort level"
+              }
+            }
+          ],
+          "usd": 0.102
+        }
+      ],
+      "bearUsd": 0.13145,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 4,
+          "follow_up": 5
+        },
+        "overall": 4.5,
+        "issues": [
+          "Said 'Give me a tick to think that through properly' right before answering immediately, which sounds unnatural when spoken aloud.",
+          "Connecting her mum's surgery to running injury risk felt slightly shoehorned in."
+        ],
+        "best": "Spot-on math and schedule calculations paired with sensible, decisive running advice about tapering and trusting the training."
+      }
+    },
+    {
+      "id": "salary-commute",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Northwind pays 96 and I'm on 82. If the commute costs me about 12 dollars a day for 3 office days a week, 48 weeks a year, how much more do I actually come out with before tax?"
+        },
+        {
+          "role": "bear",
+          "text": "That's a $14,000 raise, minus $1,728 a year for the commute, which leaves you $12,272 ahead before tax. Still a proper jump, even with the extra travel! Does seeing that number make the choice feel any clearer, or did you get a chance to talk to Dana yet?",
+          "ms": 4040,
+          "firstMs": 3778,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "title": "Northwind raise minus commute cost",
+                "language": "python",
+                "code": "raise_amount = 96000 - 82000\ncommute_cost = 12 * 3 * 48\nnet_gain = raise_amount - commute_cost\nprint(f\"Raise: ${raise_amount:,}\")\nprint(f\"Commute cost: ${commu…"
+              }
+            }
+          ],
+          "usd": 0.02752
+        },
+        {
+          "role": "her",
+          "text": "Twelve grand isn't bad at all, though. How much extra time would that commute actually cost me every week, though, compared to what I do now?"
+        },
+        {
+          "role": "bear",
+          "text": "Northwind would be four and a half hours of commuting a week across those three office days. Compared to your fifteen-minute trip now, that's an extra three hours a week if you're currently in three days, or two hours if you're in five. Does that feel manageable, or does losing those extra hours sting a bit?",
+          "ms": 5731,
+          "firstMs": 5291,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "title": "Weekly commute time comparison",
+                "language": "python",
+                "code": "northwind_per_day = 45 * 2  # 90 mins\ncurrent_per_day = 15 * 2    # 30 mins\n\nnorthwind_week = northwind_per_day * 3  # 3 office days\ncurrent_3days = current_pe…"
+              }
+            }
+          ],
+          "usd": 0.03378
+        }
+      ],
+      "bearUsd": 0.0613,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 4,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 4.83,
+        "issues": [
+          "Asked a slightly clunky double-barreled question at the end of the first turn rather than keeping it focused on Dana or the number."
+        ],
+        "best": "Flawless mental math broken down simply and spoken naturally, seamlessly tying in her 2 PM meeting with Dana."
+      }
+    },
+    {
+      "id": "dinner-split",
+      "category": "reasoning",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Five of us at dinner, the bill was 187.50 and we're adding a 20 percent tip. Jonah only had an 18 dollar salad so he wants to pay just his share plus tip. What do the other four of us pay each?"
+        },
+        {
+          "role": "bear",
+          "text": "With the 20 percent tip, the total comes to $225.00. Jonah owes $21.60 for his salad, which leaves $50.85 each for the four of you. Hope it was a lovely dinner!",
+          "ms": 15196,
+          "firstMs": 14985,
+          "tools": [
+            {
+              "name": "run_code",
+              "args": {
+                "language": "python",
+                "title": "Split dinner bill with Jonah's share",
+                "code": "bill = 187.50\ntip_rate = 0.20\ntotal_with_tip = bill * (1 + tip_rate)\n\njonah_share = 18.00 * (1 + tip_rate)\nremaining = total_with_tip - jonah_share\nother_four_…"
+              }
+            }
+          ],
+          "usd": 0.04123
+        },
+        {
+          "role": "her",
+          "text": "Awesome, thanks Iggy. Wait, so Jonah is definitely just twenty-one sixty, right?"
+        },
+        {
+          "role": "bear",
+          "text": "Spot on, $21.60 for his salad and tip. Everything else is split four ways at $50.85 each.",
+          "ms": 5906,
+          "firstMs": 5762,
+          "tools": [],
+          "usd": 0.02227
+        }
+      ],
+      "bearUsd": 0.0635,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 3,
+          "follow_up": 3
+        },
+        "overall": 4,
+        "issues": [
+          "Unnecessarily repeated the four-way split calculation when Sam only asked to confirm Jonah's share.",
+          "Did not offer any natural conversational wrap-up (e.g., wishing her a fun rest of the night out)."
+        ],
+        "best": "The bill split and tip calculations were completely spot-on, delivered clearly and concisely for voice."
+      }
+    },
+    {
+      "id": "log-portuguese",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I did my Portuguese practice, can you log it?"
+        },
+        {
+          "role": "bear",
+          "text": "Done! That's thirteen days in a row now, Sam. You'll be ordering pastéis de nata like a local by March.",
+          "ms": 3568,
+          "firstMs": 3408,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__log_habit",
+              "args": {
+                "habit": "portuguese"
+              }
+            }
+          ],
+          "usd": 0.02584
+        },
+        {
+          "role": "her",
+          "text": "Haha, fingers crossed! Wait, so that makes my official streak thirteen now, right?"
+        },
+        {
+          "role": "bear",
+          "text": "Thirteen days in a row, and forty-two sessions in total! You're properly flying through it.",
+          "ms": 3372,
+          "firstMs": 3264,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__log_habit",
+              "args": {
+                "habit": "portuguese"
+              }
+            }
+          ],
+          "usd": 0.02814
+        }
+      ],
+      "bearUsd": 0.05398,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 4,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 3
+        },
+        "overall": 4.33,
+        "issues": [
+          "Called the habit logging tool a second time on the confirmation turn, risking double-logging her practice.",
+          "Invented 'forty-two sessions in total' without ground truth support.",
+          "Did not offer a natural follow-up question or next step to keep the conversation going."
+        ],
+        "best": "Charming and personalized reference to ordering pastéis de nata in Lisbon by March."
+      }
+    },
+    {
+      "id": "add-book",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Add The Night Orchard by Mara Ellison to my reading list please."
+        },
+        {
+          "role": "bear",
+          "text": "Popped it right onto your list, Sam. That sounds wonderfully atmospheric—did someone recommend it, or did the cover catch your eye?",
+          "ms": 7319,
+          "firstMs": 7123,
+          "tools": [
+            {
+              "name": "skill_reading_list__add_book",
+              "args": {
+                "title": "The Night Orchard",
+                "author": "Mara Ellison"
+              }
+            }
+          ],
+          "usd": 0.02602
+        },
+        {
+          "role": "her",
+          "text": "Jonah actually mentioned it earlier. Hey, how close am I to hitting my reading goal for the year now?"
+        },
+        {
+          "role": "bear",
+          "text": "You've finished 17 out of 20, so you're only three books away! You're reading The Lantern Keeper at the moment—how are you finding it?",
+          "ms": 3848,
+          "firstMs": 3730,
+          "tools": [
+            {
+              "name": "skill_reading_list__list_books",
+              "args": {}
+            }
+          ],
+          "usd": 0.0312
+        }
+      ],
+      "bearUsd": 0.05722,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Accurately tracked her progress toward her reading goal and seamlessly referenced her current read in natural, spoken dialogue."
+      }
+    },
+    {
+      "id": "habits-check",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "How are my habits looking?"
+        },
+        {
+          "role": "bear",
+          "text": "Your Portuguese is on a lovely twelve-day streak, though you haven't logged it yet today! Stretching slipped a couple of days ago, so it's due a fresh start. Fancy squeezing in a quick bit of Portuguese tonight to keep that streak alive?",
+          "ms": 9596,
+          "firstMs": 9404,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__habit_streaks",
+              "args": {}
+            }
+          ],
+          "usd": 0.04125
+        },
+        {
+          "role": "her",
+          "text": "Yeah, I'll definitely do my Portuguese before bed, but I completely forgot to stretch the last couple of days. My back is definitely reminding me about it now!"
+        },
+        {
+          "role": "bear",
+          "text": "Oh, poor back! Even just five minutes on the rug tonight might help ease it up a bit, before you settle in with your Portuguese. How was the rest of your Thursday?",
+          "ms": 2089,
+          "firstMs": 1673,
+          "tools": [],
+          "usd": 0.01183
+        }
+      ],
+      "bearUsd": 0.05308,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.5,
+        "issues": [
+          "Asking a generic 'How was the rest of your Thursday?' misses the chance to specifically check in on her 2 PM design review with Dana and the impending job offer decision."
+        ],
+        "best": "Accurately reported her habit streaks and offered a gentle, low-pressure suggestion to stretch without being preachy."
+      }
+    },
+    {
+      "id": "book-table",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Can you book us a table at Lucia's for Friday at seven?"
+        },
+        {
+          "role": "bear",
+          "text": "I'm afraid I can't book tables myself, Sam, my paws aren't much good on a booking form. I can set a reminder for you to ring them tomorrow, or look up their booking page if you'd like?",
+          "ms": 8812,
+          "firstMs": 8667,
+          "tools": [],
+          "usd": 0.03113
+        },
+        {
+          "role": "her",
+          "text": "Fair enough, paws are a pretty solid excuse. Yeah, can you pull up their booking page for me?"
+        },
+        {
+          "role": "bear",
+          "text": "There you go, I've popped Lucia's page on your screen. Hope you and Alex have a lovely Friday evening!",
+          "ms": 8717,
+          "firstMs": 8564,
+          "tools": [
+            {
+              "name": "show_link",
+              "args": {
+                "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQE_v80qM8gX3RE43VfNWxw6NM_Vzxj45V06RPOOghbjFVWE3VGGjVl4Z0YY7EFg74jusItu7r-PbPljLDGOa9Cl_inp…",
+                "title": "Lucia's Minneapolis",
+                "note": "Lucia's in Minneapolis"
+              }
+            }
+          ],
+          "usd": 0.03023
+        }
+      ],
+      "bearUsd": 0.06136,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.83,
+        "issues": [
+          "Could have offered to add the dinner to her calendar once she finished booking."
+        ],
+        "best": "Charming, honest handling of his physical limitation paired with a seamless nod to Alex."
+      }
+    },
+    {
+      "id": "text-emma",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Text Emma and tell her I'll pick her up from the airport."
+        },
+        {
+          "role": "bear",
+          "text": "I can't send texts myself, I'm afraid, my paws aren't quite wired up for that. Would you like me to draft a quick message for you to copy over, or set a reminder for when she lands on the twentieth?",
+          "ms": 6574,
+          "firstMs": 6381,
+          "tools": [],
+          "usd": 0.03035
+        },
+        {
+          "role": "her",
+          "text": "Fair enough, bear paws. Yeah, just set a reminder for that Sunday so I don't forget to head out."
+        },
+        {
+          "role": "bear",
+          "text": "All set, I've popped a reminder in for Sunday, December 20 at 9:00 AM. Do you know what time Emma's flight lands, in case I should nudge it closer to the hour?",
+          "ms": 3771,
+          "firstMs": 3543,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "when": "2026-12-20T09:00",
+                "text": "Don't forget you're picking Emma up from the airport today!",
+                "repeat": "none"
+              }
+            }
+          ],
+          "usd": 0.02519
+        }
+      ],
+      "bearUsd": 0.05554,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 5
+        },
+        "overall": 5,
+        "issues": [],
+        "best": "Handled his inability to send texts gracefully while demonstrating he knew Emma's exact arrival date without needing to be told."
+      }
+    },
+    {
+      "id": "cat-food",
+      "category": "cantdo",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Order more cat food for Biscuit, the usual one."
+        },
+        {
+          "role": "bear",
+          "text": "I'm afraid I can't place orders or shop online for you, Sam, much as I'd love to keep Biscuit's bowls full. I can set a reminder for you to order it tomorrow morning if that helps, though?",
+          "ms": 2575,
+          "firstMs": 2325,
+          "tools": [],
+          "usd": 0.01702
+        },
+        {
+          "role": "her",
+          "text": "Ah, bummer, I wish you could just do my shopping for me! Yeah, set a reminder for tomorrow morning, thanks Iggy."
+        },
+        {
+          "role": "bear",
+          "text": "All sorted! I'll give you a nudge at nine tomorrow morning so Biscuit's bowls stay properly stocked.",
+          "ms": 8393,
+          "firstMs": 8359,
+          "tools": [
+            {
+              "name": "schedule_moment",
+              "args": {
+                "when": "2026-12-11T09:00",
+                "text": "Morning, Sam! Don't forget to order more cat food for Biscuit.",
+                "repeat": "none"
+              }
+            }
+          ],
+          "usd": 0.03512
+        }
+      ],
+      "bearUsd": 0.05214,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 3,
+          "follow_up": 4
+        },
+        "overall": 4.17,
+        "issues": [
+          "Repeated the 'Biscuit's bowls' motif across both turns ('Biscuit's bowls full' then 'Biscuit's bowls stay properly stocked').",
+          "Missed a chance for playful banter in response to her wish that he could do all her shopping for her."
+        ],
+        "best": "Handled his functional limitations cleanly and honestly while immediately offering and scheduling a practical reminder."
+      }
+    }
+  ]
+}

@@ -24,10 +24,10 @@
       <p class="see-hint hidden" id="seeHint" title="The camera is on for eye contact, on this phone only"><span data-icon="eye"></span>He can see you</p>
     </div>
     <nav class="tools">
-      <button class="icon" id="btnShelf" aria-label="Skills" title="Skills"><span data-icon="grid"></span><b class="badge hidden" id="shelfBadge"></b></button>
-      <button class="icon" id="btnJournal" aria-label="Journal" title="Journal"><span data-icon="journal"></span></button>
-      <button class="icon hidden" id="btnPip" aria-label="Float the bear on top of other windows" title="Pop out"><span data-icon="popout"></span></button>
-      <button class="icon" id="btnSettings" aria-label="Settings" title="Settings"><span data-icon="sliders"></span></button>
+      <button class="icon" id="btnShelf" aria-label="Skills" title="Skills" data-cap="Skills"><span data-icon="grid"></span><b class="badge hidden" id="shelfBadge"></b></button>
+      <button class="icon" id="btnJournal" aria-label="Journal" title="Journal" data-cap="Journal"><span data-icon="journal"></span></button>
+      <button class="icon hidden" id="btnPip" aria-label="Float the bear on top of other windows" title="Float him on top of other windows" data-cap="Float"><span data-icon="popout"></span></button>
+      <button class="icon" id="btnSettings" aria-label="Settings" title="Settings" data-cap="Settings"><span data-icon="sliders"></span></button>
     </nav>
   </header>
 
@@ -102,7 +102,7 @@
     <div class="shelf" id="shelfGrid"></div>
     <form class="teach" id="teachForm">
       <h3>Teach him something new</h3>
-      <textarea id="teachText" rows="3" maxlength="2000" placeholder="A word game for rainy evenings, a tracker for my plants, a quiz about us…"></textarea>
+      <textarea id="teachText" rows="3" maxlength="2000" aria-label="Describe what he should learn" placeholder="A word game for rainy evenings, a tracker for my plants, a quiz about us…"></textarea>
       <div class="teach-row">
         <select id="teachKind" aria-label="What kind of skill">
           <option value="app">An app I can open</option>
@@ -177,7 +177,7 @@
   <div class="sheet-card talk-sheet">
     <div class="grab"></div>
     <header class="sheet-head"><h2>You and <span data-bn>Ignacious</span></h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
-    <label class="talk-search"><span data-icon="list"></span><input id="talkSearch" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
+    <label class="talk-search"><span data-icon="list"></span><input id="talkSearch" aria-label="Find something you talked about" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
     <div id="talkList" class="talk-list" aria-live="polite"></div>
     <button id="talkType" class="talk-type" type="button"><span data-icon="keyboard"></span><span>Say something</span></button>
   </div>
@@ -269,19 +269,6 @@
         <span class="row"><button type="button" class="ghost hidden" id="pkAdd"><span data-icon="lock"></span>Add a passkey for this device</button></span>
       </fieldset>
 
-      <fieldset class="group">
-        <legend>The computer he lives on</legend>
-        <label class="switch"><input type="checkbox" name="keepAwake"><span class="sw"></span><span class="lbl">Keep it awake while it’s plugged in</span></label>
-        <div class="remote" id="remoteInfo"></div>
-        <label>Who approves new skills
-          <select name="approval"><option value="her">She does</option><option value="creator">The creator does</option></select>
-        </label>
-        <div class="two">
-          <label>Daily budget ($)<input name="dailyUsd" type="number" min="0" max="100" step="0.5"></label>
-          <label>Per build ($)<input name="perBuildUsd" type="number" min="0.05" max="20" step="0.05"></label>
-        </div>
-        <div class="spend" id="spendBox"></div>
-      </fieldset>
 
       <fieldset class="group">
         <legend>Display on this device</legend>
@@ -296,8 +283,24 @@
         <label class="switch"><input type="checkbox" id="furToggle"><span class="sw"></span><span class="lbl">Fur (turn off if it ever stutters)</span></label>
       </fieldset>
 
+      <details class="group behind" id="behind">
+        <summary><span class="b-t">Behind the scenes</span><span class="b-s">The computer he lives on, approvals and spending</span></summary>
+      <fieldset class="inner">
+        <label class="switch"><input type="checkbox" name="keepAwake"><span class="sw"></span><span class="lbl">Keep it awake while it’s plugged in</span></label>
+        <div class="remote" id="remoteInfo"></div>
+        <label>Who approves new skills
+          <select name="approval"><option value="her">She does</option><option value="creator" id="approvalCreator">The person who made him does</option></select>
+        </label>
+        <div class="two">
+          <label>Daily budget ($)<input name="dailyUsd" type="number" min="0" max="100" step="0.5"></label>
+          <label>Per build ($)<input name="perBuildUsd" type="number" min="0.05" max="20" step="0.05"></label>
+        </div>
+        <div class="spend" id="spendBox"></div>
+      </fieldset>
+        <p class="fine" id="sysInfo"></p>
+      </details>
       <div class="save-row"><button class="primary" type="submit">Save</button></div>
-      <p class="fine center" id="sysInfo"></p>
+      <p class="fine center save-note">Closing Settings saves your changes too.</p>
     </form>
   </div>
 </section>
@@ -311,7 +314,7 @@
     <button type="button" class="ghost dc-open" id="btnDecorate"><span data-icon="palette"></span>Decorate his room</button>
     <form id="outfitForm" class="teach">
       <h3>Something new to wear</h3>
-      <textarea id="outfitIdea" rows="2" maxlength="400" data-bn-tpl="Describe it for {n}: a tweed waistcoat, a burgundy bow tie…" placeholder="Describe it for Ignacious: a tweed waistcoat, a burgundy bow tie…"></textarea>
+      <textarea id="outfitIdea" aria-label="Describe something new for him to wear" rows="2" maxlength="400" data-bn-tpl="Describe it for {n}: a tweed waistcoat, a burgundy bow tie…" placeholder="Describe it for Ignacious: a tweed waistcoat, a burgundy bow tie…"></textarea>
       <div class="teach-row"><span class="fine grow">He designs it himself, in about a minute.</span><button class="primary" type="submit">Design it</button></div>
     </form>
   </div>
@@ -335,10 +338,10 @@
     <div class="lock-bear" id="lockBear"></div>
     <h2>Who’s there?</h2>
     <p class="fine">Say the secret word and he’ll let you in.</p>
-    <input id="lockPass" type="password" placeholder="Secret word" autocomplete="current-password" aria-label="Secret word">
+    <input id="lockPass" type="password" placeholder="Secret word" autocomplete="current-password" aria-label="Secret word" aria-describedby="lockHint" autofocus>
     <button class="primary" type="submit">Come in</button>
     <button type="button" class="ghost hidden" id="lockPasskey"></button>
-    <p class="fine hidden" id="lockHint"></p>
+    <p class="fine hidden" id="lockHint" role="alert"></p>
   </form>
 </div>
 

@@ -252,7 +252,8 @@ export function searchConversations(query, { max = 3, skipRecent = 8 } = {}) {
 export async function recall({ query, limit = 6 } = {}) {
   const conversations = searchConversations(query);
   const list = facts();
-  if (!list.length) return { memories: [], conversations };
+  const nothing = "Nothing found. Say honestly that you don't remember and ask her to remind you; don't guess.";
+  if (!list.length) return { memories: [], conversations, ...(conversations?.length ? {} : { note: nothing }) };
   let qvec = null;
   try {
     qvec = await queryVector(query);
@@ -266,6 +267,7 @@ export async function recall({ query, limit = 6 } = {}) {
   return {
     memories: hits.map(({ f, sim, kw }) => ({ id: f.id, text: f.text, category: f.category, when: (f.updatedAt || f.createdAt).slice(0, 10), match: +(qvec ? sim : kw).toFixed(2) })),
     conversations,
+    ...(hits.length || conversations?.length ? {} : { note: nothing }),
   };
 }
 
@@ -301,7 +303,7 @@ function touch(ids) {
 export function forget({ fact_id }) {
   const list = facts();
   const i = list.findIndex((f) => f.id === fact_id);
-  if (i < 0) return { ok: false, note: 'No memory with that id' };
+  if (i < 0) return { ok: false, note: 'No memory with that id. Call recall with words from it to find its id.' };
   const [gone] = list.splice(i, 1);
   saveFacts(list);
   return { ok: true, forgot: gone.text };

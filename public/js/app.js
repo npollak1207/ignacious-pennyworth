@@ -2,7 +2,7 @@
 // workshop/skills/journal screens.
 import { Bear } from './bear.js';
 import { Audio } from './audio.js';
-import { $, $$, esc, api, streamPost, toast, wireSheets, openSheet, sleep, firstName } from './ui.js';
+import { $, $$, esc, api, streamPost, toast, wireSheets, openSheet, sleep, firstName, lockSays } from './ui.js';
 import { Skills } from './skills-ui.js';
 import { Workshop } from './workshop.js';
 import { Panels } from './panels.js';
@@ -236,8 +236,9 @@ app.say = (text, mood) => {
 };
 
 // Tell the live conversation what just happened on screen.
-app.note = (text) => {
-  if (app.ws?.readyState === 1) app.ws.send(JSON.stringify({ type: 'note', text }));
+// A quiet note only tells him; it does not ask for an answer.
+app.note = (text, { quiet = false } = {}) => {
+  if (app.ws?.readyState === 1) app.ws.send(JSON.stringify({ type: 'note', text, ...(quiet ? { quiet: true } : {}) }));
 };
 
 // ---------- live voice ----------
@@ -962,6 +963,7 @@ async function boot() {
 function showLock() {
   hydrateIcons();
   $('#lock').hidden = false;
+  $('#app').inert = true;
   new Bear($('#lockBear')).setMood('curious', 0);
   setupLock();
   $('#lockForm').onsubmit = async (e) => {
@@ -970,7 +972,8 @@ function showLock() {
       await api('/api/login', { passphrase: $('#lockPass').value });
       location.reload();
     } catch (err) {
-      toast(err.status === 429 ? err.message : 'That is not the passphrase');
+      lockSays(err.status === 429 ? err.message : err.status ? 'That’s not the secret word. Try again?' : 'He can’t be reached right now. Is the computer he lives on awake?');
+      $('#lockPass').select();
     }
   };
 }

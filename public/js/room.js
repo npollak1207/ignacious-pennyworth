@@ -2,7 +2,7 @@
 // for his wardrobe, a floating shelf that fills up as he learns (each skill sits there as an object he drew
 // himself in server/designer.js), small seasonal touches on the windowsill, and keepsakes that arrive as
 // the two of them reach milestones.
-import { $, esc, api, openSheet, closeSheet, toast } from './ui.js';
+import { $, esc, api, openSheet, closeSheet, toast, onlyOnce } from './ui.js';
 import { sanitizeSvg } from './svgsafe.js';
 import { icon, guessIcon } from './icons.js';
 import { DecorUI } from './decor-ui.js';
@@ -341,6 +341,10 @@ export class Room {
   async designOutfit() {
     const idea = $('#outfitIdea').value.trim();
     if (!idea) return $('#outfitIdea').focus();
+    return onlyOnce('outfit', () => this.designNow(idea), [$('#outfitForm button.primary, #sheetWardrobe form .primary')]);
+  }
+
+  async designNow(idea) {
     try {
       await api('/api/wardrobe/design', { idea });
       $('#outfitIdea').value = '';

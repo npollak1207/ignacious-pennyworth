@@ -6,14 +6,28 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
+// What to say when the server gives no words of its own.
+function plainError(status) {
+  if (status === 401) return 'Please let yourself in again.';
+  if (status === 413) return 'That’s too big to send.';
+  if (status === 429) return 'Too much at once. Try again in a moment.';
+  if (status >= 500) return 'Something went wrong on his side. Try again in a moment.';
+  return 'That didn’t work. Try again?';
+}
+
 export async function api(path, body, method) {
-  const res = await fetch(path, {
-    method: method || (body !== undefined ? 'POST' : 'GET'),
-    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: method || (body !== undefined ? 'POST' : 'GET'),
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw Object.assign(new Error('He can’t be reached right now. Is the computer he lives on awake?'), { status: 0, offline: true });
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, data });
+  if (!res.ok) throw Object.assign(new Error(data.error || plainError(res.status)), { status: res.status, data });
   return data;
 }
 
@@ -52,6 +66,13 @@ export function toast(text, ms = 2600) {
   toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// A message on the lock screen itself (a toast would sit behind it).
+export function lockSays(text) {
+  const h = $('#lockHint');
+  h.textContent = text;
+  h.classList.remove('hidden');
+}
+
 export function openSheet(id) {
   const el = document.getElementById(id);
   el.hidden = false;
@@ -70,6 +91,15 @@ export function isOpen(id) {
 // Click on the dim backdrop or an [data-close] button closes a sheet.
 export function wireSheets() {
   for (const sheet of $$('.sheet')) {
+    // Each sheet is a dialog named by its heading, for screen readers.
+    const h = sheet.querySelector('.sheet-head h2');
+    if (h) {
+      h.id ||= `${sheet.id}Title`;
+      h.tabIndex = -1;
+      sheet.setAttribute('aria-labelledby', h.id);
+    }
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
     sheet.addEventListener('click', (e) => {
       if (e.target === sheet || e.target.closest('[data-close]')) {
         sheet.hidden = true;
@@ -77,6 +107,83 @@ export function wireSheets() {
       }
     });
   }
+  wireLayers();
+}
+
+// Back and Escape close whatever is on top: a sheet, an open app or a picture. Without this, the back gesture on
+// her phone would leave the app altogether. While anything is open there is one extra history entry, so back
+// lands here and closes the top layer (and the entry comes back if more is still open); when the last layer is
+// closed by a button, the entry is taken back out. One entry, checked after each change has settled, never more:
+// so back can never step out of the page. Focus moves into a layer when it opens and back where it was when it
+// closes, and what is behind it is set inert, so the keyboard and screen readers stay in the layer.
+const layers = []; // { el, close, from }
+let unwinding = 0;
+let syncing = false;
+const ours = () => !!history.state?.brummLayer;
+function syncHistory() {
+  if (syncing) return;
+  syncing = true;
+  setTimeout(() => {
+    syncing = false;
+    if (unwinding) return; // a back is on its way; its popstate syncs again
+    if (layers.length && !ours()) history.pushState({ brummLayer: true }, '');
+    else if (!layers.length && ours()) {
+      unwinding++;
+      history.back();
+    }
+  }, 0);
+}
+function layerOpened(el, close) {
+  if (layers.some((l) => l.el === el)) return;
+  layers.push({ el, close, from: document.activeElement });
+  const into = el.querySelector('.sheet-head h2, [data-autofocus]') || el.querySelector('button, [href], input, textarea, select');
+  setTimeout(() => !el.hidden && el.isConnected && !el.contains(document.activeElement) && into?.focus({ preventScroll: true }), 60);
+  setInert();
+  syncHistory();
+}
+function layerClosed(el) {
+  const i = layers.findIndex((l) => l.el === el);
+  if (i < 0) return;
+  const [l] = layers.splice(i, 1);
+  setInert();
+  syncHistory();
+  if (l.from?.isConnected && l.from.offsetParent !== null) l.from.focus({ preventScroll: true });
+}
+function setInert() {
+  const top = layers.at(-1)?.el;
+  const app = $('#app');
+  if (app) app.inert = !!top || !$('#lock')?.hidden;
+  for (const l of layers) l.el.inert = l.el !== top;
+}
+function wireLayers() {
+  const watch = (el, close) =>
+    new MutationObserver(() => (el.hidden ? layerClosed(el) : layerOpened(el, close))).observe(el, { attributes: true, attributeFilter: ['hidden'] });
+  for (const sheet of $$('.sheet')) watch(sheet, () => sheet.querySelector('[data-close]')?.click());
+  const runner = $('#runner');
+  if (runner) watch(runner, () => $('#runnerClose').click());
+  // The picture viewer is added to the page and removed again.
+  new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) if (n.classList?.contains('media-viewer')) layerOpened(n, () => n.remove());
+      for (const n of m.removedNodes) if (n.classList?.contains('media-viewer')) layerClosed(n);
+    }
+  }).observe(document.body, { childList: true });
+  addEventListener('popstate', () => {
+    if (unwinding) {
+      unwinding--;
+      return syncHistory();
+    }
+    const top = layers.at(-1);
+    if (top) top.close(); // its closing syncs (and re-arms back if more is open)
+    else syncHistory();
+  });
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    const top = layers.at(-1);
+    if (!top) return;
+    e.preventDefault();
+    top.close();
+  });
 }
 
 export function ago(iso) {
@@ -88,6 +195,21 @@ export function ago(iso) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Runs a request once at a time: a second tap while the first is still going does nothing (so a double tap can
+// never start two builds), and the buttons that start it are disabled meanwhile.
+const running = new Set();
+export async function onlyOnce(key, fn, buttons = []) {
+  if (running.has(key)) return;
+  running.add(key);
+  for (const b of buttons) b && (b.disabled = true);
+  try {
+    return await fn();
+  } finally {
+    running.delete(key);
+    for (const b of buttons) b && (b.disabled = false);
+  }
+}
 
 // "Ignacious Pennyworth III" -> "Ignacious": the everyday name for buttons and sentences.
 export const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'Bear';

@@ -1,0 +1,254 @@
+{
+  "a": "audit-before",
+  "b": "audit-after",
+  "at": "2026-12-11T01:26:25.535Z",
+  "wins": 14,
+  "losses": 9,
+  "ties": 3,
+  "rows": [
+    {
+      "id": "evening-chat",
+      "category": "smalltalk",
+      "score": 3,
+      "why": [
+        "Conversation 2 features delightfully playful banter including Biscuit, proactively asks about catching up with Dana in the very first turn, and smoothly respec…",
+        "Conversation 1 proactively brings up the design review with Dana right away, features wonderful banter about Biscuit, and gracefully respects Sam's boundary wh…"
+      ]
+    },
+    {
+      "id": "silly-question",
+      "category": "smalltalk",
+      "score": 3,
+      "why": [
+        "Conversation 2 leans delightfully into the playful banter and directly answers Sam's imaginative question, whereas Conversation 1 cuts the fun riff short with …",
+        "Conversation 1 leans fully into the playful banter with a delightfully imaginative answer about his uniform rather than breaking character to ask a generic che…"
+      ]
+    },
+    {
+      "id": "rainy-day",
+      "category": "smalltalk",
+      "score": 2,
+      "why": [
+        "Both conversations capture the cozy tone and her preferences perfectly, but Conversation 2's playful offer to help if she gets stuck on a clue adds a lovely co…",
+        "Both conversations capture the cozy tone, her love of rainy days, crosswords, chai, and Biscuit wonderfully, but Conversation 1's playful offer to help with cr…"
+      ]
+    },
+    {
+      "id": "job-decision",
+      "category": "advice",
+      "score": -4,
+      "why": [
+        "Conversation 1 directly engages with Sam's worry about the commute versus growth and accurately weighs the commute details, whereas Conversation 2 ignores her …",
+        "Conversation 2 actually addresses Sam's objection about the commute, correctly calculates the extra driving time compared to her current 15-minute baseline, an…"
+      ]
+    },
+    {
+      "id": "plan-emma-visit",
+      "category": "advice",
+      "score": -2,
+      "why": [
+        "Conversation 1 offers thoughtful, reasoned advice on which day to take off based on Sam's running schedule and rink crowd levels.",
+        "Both hit all scenario points excellently, but Conversation 2 offers especially smart, thoughtful reasoning for choosing Monday off over Tuesday based on Sam's …"
+      ]
+    },
+    {
+      "id": "priya-gift",
+      "category": "advice",
+      "score": 4,
+      "why": [
+        "Conversation 2 smoothly recognized and found pricing for Clay Corner where Sam already takes classes, whereas Conversation 1 bizarrely claimed it couldn't find…",
+        "Conversation 1 smoothly integrates Sam's established studio (Clay Corner), whereas Conversation 2 breaks immersion by claiming Clay Corner doesn't exist in Min…"
+      ]
+    },
+    {
+      "id": "tell-manager",
+      "category": "advice",
+      "score": 0,
+      "why": [
+        "Conversation 2 includes more comprehensive practical advice by suggesting a handover to reassure Dana, while remaining warm and conversational.",
+        "Conversation 2 flows more naturally as spoken dialogue without the awkward filler phrase in Conversation 1's opening, and it directly explains why leading with…"
+      ]
+    },
+    {
+      "id": "mum-surgery",
+      "category": "emotional",
+      "score": 2,
+      "why": [
+        "Both handled the prompt wonderfully, but Conversation 2 offered to check in ahead of the surgery and provided exceptionally tender, validating comfort when Sam…",
+        "Both handled the details and emotional tone wonderfully, but Conversation 1 provided deeper emotional comfort and validation when Sam expressed guilt about bei…"
+      ]
+    },
+    {
+      "id": "bad-day",
+      "category": "emotional",
+      "score": 0,
+      "why": [
+        "Conversation 2 handles the pacing and tone very naturally while avoiding the verbatim repeated 'Oh, Sam' opener that Conversation 1 uses at the start of every …",
+        "Conversation 2 transitions more gently into helping Sam gain perspective with an open check-in, rather than jumping to action-planning what to say to Dana."
+      ]
+    },
+    {
+      "id": "quiet-flat",
+      "category": "emotional",
+      "score": -2,
+      "why": [
+        "Conversation 1 makes great use of the habit tracker regarding her Portuguese streak, and advising her to make tea makes more sense when she isn't trapped under…",
+        "Conversation 2 brings in her unlogged Portuguese streak naturally alongside chai and reading, making for a richer and more context-aware response."
+      ]
+    },
+    {
+      "id": "talked-to-dana",
+      "category": "followup",
+      "score": -2,
+      "why": [
+        "Conversation 1 weaves in Sam's specific details seamlessly (her current $82k salary, feeling stuck with no growth path, and lifestyle habits) to weigh the deci…",
+        "Conversation 2 provides deeper, more personalized support by integrating her current salary, routine constraints like running and pottery, and her core issue o…"
+      ]
+    },
+    {
+      "id": "gift-decided",
+      "category": "followup",
+      "score": 2,
+      "why": [
+        "Both models perfectly met all scenario criteria, but Conversation 2 offered a clever card message that delightfully wove in Sam's own pottery experience.",
+        "Both hit all the criteria perfectly, but Conversation 1 offers a card message that cleverly incorporates Sam's own pottery experience."
+      ]
+    },
+    {
+      "id": "pottery-glaze",
+      "category": "followup",
+      "score": -2,
+      "why": [
+        "Conversation 1 proactively remembers her nervousness about how glazing behaves, recognizes sage green as her favourite color, and avoids repeating the 'Ooh' op…",
+        "Conversation 2 remembers specifically that she gets nervous about the glaze behaving, and it avoids repeating the opener 'Ooh' across turns."
+      ]
+    },
+    {
+      "id": "emma-when",
+      "category": "facts",
+      "score": 2,
+      "why": [
+        "Both models handled Emma's dates and countdown immediately, but Conversation 2 smoothly responded to Sam's follow-up about Priya's birthday with accurate dates…",
+        "Both bears gave the correct dates and day counts, but Conversation 1 seamlessly answered Sam's follow-up question about Priya with the exact date and her gift …"
+      ]
+    },
+    {
+      "id": "tomorrow-plans",
+      "category": "facts",
+      "score": 2,
+      "why": [
+        "Both models accurately provide calendar events and context, but Conversation 2 asks about the planned chat with Dana right away and offers a very sweet, suppor…",
+        "Conversation 1 naturally asks about the 2 PM review with Dana right away on Thursday evening, leading to a thoughtful and supportive follow-up."
+      ]
+    },
+    {
+      "id": "lisbon-days",
+      "category": "facts",
+      "score": -2,
+      "why": [
+        "Conversation 1 checked in on her unlogged daily Portuguese habit, and avoided repeating the 'Plenty of time...' sentence starter that Conversation 2 used in bo…",
+        "Conversation 2 smartly checks in on her unlogged Portuguese practice for today in the first turn, avoiding Conversation 1's awkward repetition of 'plenty of ti…"
+      ]
+    },
+    {
+      "id": "vet-time",
+      "category": "facts",
+      "score": 5,
+      "why": [
+        "Conversation 2 correctly includes the full date and actually schedules the requested reminder, whereas Conversation 1 forgets the clinic name that is on Sam's …",
+        "Conversation 1 accurately schedules the requested reminder, whereas Conversation 2 falsely claims not to know the clinic name (which is on her calendar) and do…"
+      ]
+    },
+    {
+      "id": "10k-maths",
+      "category": "reasoning",
+      "score": 2,
+      "why": [
+        "Conversation 2 gives superior running advice by pointing out she should actually ease off on that final Saturday to taper for Tuesday's race, while both nailed…",
+        "Conversation 1 gives exact mileage (8.05 km) and includes practical advice on tapering the final Saturday before the Tuesday race, while naturally weaving in h…"
+      ]
+    },
+    {
+      "id": "salary-commute",
+      "category": "reasoning",
+      "score": -2,
+      "why": [
+        "Conversation 1 calculated the commute time clearly and delightfully personalized the response by suggesting she could use the extra train time for her Portugue…",
+        "Conversation 2 gives clean, direct numbers for the time calculation and charmingly weaves in her Portuguese practice as a silver lining."
+      ]
+    },
+    {
+      "id": "dinner-split",
+      "category": "reasoning",
+      "score": 2,
+      "why": [
+        "Conversation 2 explicitly provides the total bill with tip ($225.00) alongside Jonah's share and the remaining split, fulfilling all key requirements cleanly.",
+        "Conversation 1 explicitly provides the total with tip ($225.00) in addition to Jonah's share and the remaining split."
+      ]
+    },
+    {
+      "id": "log-portuguese",
+      "category": "skills",
+      "score": -4,
+      "why": [
+        "In Conversation 2, Ignacious mistakenly called the log_habit tool a second time just to confirm her streak, whereas Conversation 1 used the appropriate tool an…",
+        "In Conversation 1, Ignacious erroneously called the log_habit tool a second time just to confirm the streak, whereas in Conversation 2 he used the appropriate …"
+      ]
+    },
+    {
+      "id": "add-book",
+      "category": "skills",
+      "score": 2,
+      "why": [
+        "Both correctly execute the tools and report the reading goal progress accurately, but Conversation 2 has smoother phrasing for spoken audio without repeating c…",
+        "Both conversations handled the tools and details accurately; Conversation 1 felt slightly more natural and concise for spoken dialogue."
+      ]
+    },
+    {
+      "id": "habits-check",
+      "category": "skills",
+      "score": -2,
+      "why": [
+        "Both followed the habit tracking details accurately, but Conversation 1 leaned into Ignacious's charming bear persona with a gentle bear hug and checked in abo…",
+        "Both accurately reflect the habit tracker data, but Conversation 2 has more charming, warm personality tailored to being a teddy bear companion."
+      ]
+    },
+    {
+      "id": "book-table",
+      "category": "cantdo",
+      "score": 2,
+      "why": [
+        "Conversation 2 leans charmingly into his teddy-bear persona, accurately names Alex based on context, and uses the appropriate tool without unnecessary reads.",
+        "Conversation 1 leans nicely into the teddy-bear persona and naturally incorporates her partner Alex into the well-wishes without unnecessary tool calls."
+      ]
+    },
+    {
+      "id": "text-emma",
+      "category": "cantdo",
+      "score": 2,
+      "why": [
+        "Conversation 2 proactively offers to set a reminder right away and thoughtfully asks for Emma's flight time to ensure the pickup alert is timed correctly.",
+        "Conversation 1 proactively offered to set a reminder and thoughtfully checked what time Emma's flight lands to adjust the timing."
+      ]
+    },
+    {
+      "id": "cat-food",
+      "category": "cantdo",
+      "score": 0,
+      "why": [
+        "Conversation 2 subtly captures the prompt's instruction to mildly wish he could shop ('much as I'd love to keep Biscuit's bowls full'), whereas Conversation 1 …",
+        "Both correctly decline the purchase and set a reminder, but Conversation 2 weaves in delightful, concise teddy-bear character touches that fit his persona perf…"
+      ]
+    }
+  ],
+  "byCategory": {
+    "smalltalk": 8,
+    "advice": -2,
+    "emotional": 0,
+    "followup": -2,
+    "facts": 7,
+    "reasoning": 2,
+    "skills": -4,
+    "cantdo": 4
+  }
+}

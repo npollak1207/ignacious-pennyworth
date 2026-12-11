@@ -188,22 +188,28 @@ void main(){
   float t = rr / bw - th / 6.2831853;
   float k = floor(t);
   float s = fract(t);
-  float ringR = max(.5, k + .5 + th / 6.2831853) * bw;
-  float n = max(6., floor(6.2831853 * ringR * R / .0135 + .5));
-  float q = (th / 6.2831853 + .5) * n;
+  // How far along the one continuous braid this point is, in turns. It is the same on both sides of where the
+  // spiral starts (th = +-pi), so nothing about the braid jumps there.
+  float u = k + th / 6.2831853 + .5;
+  // Loops are counted by length along the braid (pi * width * u^2 from the centre), so they stay evenly spaced
+  // as the rings grow; a whole number of loops per ring would have to step somewhere and break the braid.
+  float q = 3.14159265 * bw * R * u * u / .0135;
   float side = step(.5, s);
   float a = side > .5 ? (s - .5) * 2. : s * 2.;               // across this half, 0..1
   float ph = q + (side > .5 ? (1. - a) : a) * .75 + side * .5;  // slant one way on each half
   float f = fract(ph);
   float L = floor(ph);
   float lobe = pow(max(0., sin(3.14159 * f)), .55) * pow(max(0., sin(3.14159 * clamp(a, 0., 1.))), .45);
-  float strand = mod(L * 2. + side + k, 3.);
-  vec3 col = ringCol(k, strand);
+  float strand = mod(L * 2. + side, 3.);
+  // A colour change is worked in one strand at a time, a little apart, and at a different spot on each ring
+  // (never all at one straight line across the rug).
+  float kc = floor(u - .5 + .3 * sin(u * 2.1) + strand * .06);
+  vec3 col = ringCol(kc, strand);
   float fuzz = vnoise(p * 900.) * .6 + vnoise(p * 2300.) * .4;
   col *= .88 + .16 * lobe;
   col *= .94 + .1 * fuzz;
   col *= 1. - .35 * (1. - smoothstep(.0, .12, min(s, 1. - s)));
-  col *= .95 + .1 * vnoise(p * 7. + k);
+  col *= .95 + .05 * vnoise(p * 7.) + .05 * vnoise(vec2(u * 2.3, 5.));  // each stretch of braid a shade apart
   float h = lobe * .8 + fuzz * .2;
   h *= smoothstep(.0, .1, min(s, 1. - s)) * .6 + .4;
   if (rr > 1.) { col = srgb(vec3(.26, .34, .28)); h = .3; }

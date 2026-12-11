@@ -1,7 +1,7 @@
 // Things the bear says on his own (good mornings, reminders, ideas, "I fixed your app"), shown as a card
 // above the dock. He reads each one aloud when the app is open and sound is allowed; anything unseen
 // waits for her in his inbox. Also: this device's push notifications.
-import { $, esc, api, toast } from './ui.js';
+import { $, esc, api, toast, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
 const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon' };
@@ -61,6 +61,12 @@ export class Notices {
   }
 
   async act(k) {
+    // "Yes, make it" starts a build: one tap, one build.
+    if (k === 'yes') return onlyOnce('notice-yes', () => this.actNow(k), [...document.querySelectorAll('#noticeBtns button')]);
+    return this.actNow(k);
+  }
+
+  async actNow(k) {
     const it = this.cur;
     if (!it) return;
     const a = it.action || {};

@@ -12,10 +12,20 @@ export class Panels {
   constructor(app) {
     this.app = app;
     this.tab = 'mem';
+    // Settings keep what she changed however the sheet is closed (Save, the cross, a tap outside, back, or
+    // going on to decorate his room). Only fields that are saved for her count; the device switches apply at once.
+    this.dirty = false;
+    const form = $('#settingsForm');
+    const mark = (e) => e.target.name && (this.dirty = true);
+    form.addEventListener('input', mark);
+    form.addEventListener('change', mark);
+    new MutationObserver(() => $('#sheetSettings').hidden && this.dirty && this.save({ closing: true })).observe($('#sheetSettings'), { attributes: true, attributeFilter: ['hidden'] });
     for (const b of $$('#sheetJournal .seg button')) {
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(b.classList.contains('on')));
       b.onclick = () => {
         this.tab = b.dataset.tab;
-        for (const x of $$('#sheetJournal .seg button')) x.classList.toggle('on', x === b);
+        for (const x of $$('#sheetJournal .seg button')) (x.classList.toggle('on', x === b), x.setAttribute('aria-selected', String(x === b)));
         this.renderJournal();
       };
     }
@@ -56,8 +66,9 @@ export class Panels {
       this.renderSee();
     };
     $('#graphicsSel').value = localStorage.getItem('ig-graphics') || 'auto';
-    $('#graphicsSel').onchange = (e) => {
+    $('#graphicsSel').onchange = async (e) => {
       localStorage.setItem('ig-graphics', e.target.value);
+      if (this.dirty) await this.save({ closing: true });
       toast('Changing the graphics…');
       setTimeout(() => location.reload(), 600);
     };
@@ -104,8 +115,13 @@ export class Panels {
         const id = row.dataset.id;
         row.querySelector('.pin').onclick = async () => {
           const f = m.facts.find((x) => x.id === id);
-          f.pinned = !f.pinned;
-          await api(`/api/memory/${id}/pin`, { pinned: f.pinned }).catch(() => {});
+          try {
+            await api(`/api/memory/${id}/pin`, { pinned: !f.pinned });
+            f.pinned = !f.pinned;
+            toast(f.pinned ? 'He’ll always remember that' : 'Unpinned');
+          } catch (e) {
+            return toast(e.message);
+          }
           this.renderJournal();
         };
         row.querySelector('.del').onclick = async () => {
@@ -113,7 +129,11 @@ export class Panels {
             row.dataset.confirm = '1';
             return toast('Tap again to forget it');
           }
-          await api(`/api/memory/${id}`, undefined, 'DELETE').catch(() => {});
+          try {
+            await api(`/api/memory/${id}`, undefined, 'DELETE');
+          } catch (e) {
+            return toast(e.message);
+          }
           m.facts = m.facts.filter((x) => x.id !== id);
           this.renderJournal();
           this.app.bear.setMood('thinking', 1500);
@@ -133,7 +153,11 @@ export class Panels {
             row.dataset.confirm = '1';
             return toast('Tap again to forget it');
           }
-          await api(`/api/taste/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
+          try {
+            await api(`/api/taste/${row.dataset.id}`, undefined, 'DELETE');
+          } catch (e) {
+            return toast(e.message);
+          }
           m.taste = notes.filter((x) => x.id !== row.dataset.id);
           this.renderJournal();
         };
@@ -167,7 +191,11 @@ export class Panels {
             row.dataset.confirm = '1';
             return toast('Tap again to cancel it');
           }
-          await api(`/api/moments/${row.dataset.id}`, undefined, 'DELETE').catch(() => {});
+          try {
+            await api(`/api/moments/${row.dataset.id}`, undefined, 'DELETE');
+          } catch (e) {
+            return toast(e.message);
+          }
           m.upcoming = up.filter((x) => x.id !== row.dataset.id);
           this.renderJournal();
         };
@@ -187,7 +215,7 @@ export class Panels {
         `<button class="btn ghost talk-open" type="button">Open the whole conversation, with search</button>` +
         (h.length
           ? h.map((t) => `<div class="chat-line ${t.role === 'user' ? 'user' : 'bear'}" title="${esc(ago(t.at))}">${esc(t.text)}</div>`).join('')
-          : `<p class="muted">No chats yet. Tap the paw and say hi, ${her}!</p>`);
+          : `<p class="muted">No chats yet. Tap the microphone and say hi, ${her}!</p>`);
       body.querySelector('.talk-open').onclick = () => {
         closeSheet('sheetJournal');
         this.app.talk?.open();
@@ -232,13 +260,16 @@ export class Panels {
     this.renderPush();
     renderCalendar(this.app);
     renderPasskeys(this.app);
+    const creator = st.creatorName || '';
+    $('#approvalCreator').textContent = creator ? `${creator} does` : 'The person who made him does';
+    this.dirty = false;
     openSheet('sheetSettings');
     try {
       const u = await api('/api/usage');
       this.renderSpend(u);
     } catch {}
     const bk = st.backups?.last ? `last ${ago(st.backups.last)}` : 'none yet';
-    $('#sysInfo').textContent = `Skills ${this.app.skills.visible().length} · Memories ${st.memories} · Test browser ${st.chrome ? 'ready' : 'missing'} · Backups ${bk}`;
+    $('#sysInfo').textContent = `Skills ${this.app.skills.visible().length} · Memories ${st.memories} · App tester ${st.chrome ? 'ready' : 'not installed'} · Backups ${bk}`;
   }
 
   renderRemote() {
@@ -361,11 +392,23 @@ export class Panels {
   }
 
   async preview() {
+    const b = $('#voicePreview');
+    if (b.disabled) return;
+    b.disabled = true;
+    b.lastChild.textContent = 'Playing…';
+    try {
+      await this.playSample();
+    } finally {
+      b.disabled = false;
+      b.lastChild.textContent = 'Hear it';
+    }
+  }
+
+  async playSample() {
     const voice = $('#voiceSelect').value;
     try {
-      // The voice test line (her name comes from Settings, so it is never written into the code).
-      const her = ($('#settingsForm [name="herName"]')?.value || this.app.state.herName || '').trim() || 'She';
-      const a = await api('/api/tts', { text: `${her} is a total simp and can't even figure out what this is for.`, voice });
+      // The voice test line.
+      const a = await api('/api/tts', { text: 'Have fun being a simp bitch.', voice });
       this.app.bear.act('wave');
       await this.app.audio.playEncoded(a.data);
     } catch {
@@ -373,7 +416,14 @@ export class Panels {
     }
   }
 
-  async save() {
+  async save({ closing = false } = {}) {
+    if (this.saving) return this.saving;
+    this.dirty = false;
+    this.saving = this.saveNow({ closing }).finally(() => (this.saving = null));
+    return this.saving;
+  }
+
+  async saveNow({ closing }) {
     const f = $('#settingsForm');
     const patch = {
       bearName: f.bearName.value,
@@ -400,11 +450,12 @@ export class Panels {
       Object.assign(this.app.state, st);
       this.app.applyName(st.bearName);
       closeSheet('sheetSettings');
-      toast(voiceChanged && this.app.session.on ? 'Saved. The new voice starts next time you tap the paw.' : 'Saved');
+      toast(voiceChanged && this.app.session.on ? 'Saved. The new voice starts next time you tap the microphone.' : closing ? 'Settings saved' : 'Saved');
       this.app.bear.act('nod');
       if (st.spend && !st.spend.sleepy && this.app.sleepy) location.reload();
     } catch (e) {
-      toast(e.message);
+      this.dirty = true;
+      toast(closing ? `Your settings weren’t saved: ${e.message}` : e.message);
     }
   }
 }

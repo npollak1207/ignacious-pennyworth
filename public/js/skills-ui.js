@@ -1,6 +1,6 @@
 // Skills screens: the shelf, the details sheet (versions, rollback, change requests), and the runner that
 // opens a skill in its sandboxed frame and answers its `window.bear` bridge calls.
-import { $, esc, api, toast, openSheet, closeSheet, ago } from './ui.js';
+import { $, esc, api, toast, openSheet, closeSheet, ago, onlyOnce } from './ui.js';
 import { icon, guessIcon } from './icons.js';
 
 const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
@@ -55,6 +55,7 @@ export class Skills {
     const badge = $('#shelfBadge');
     badge.textContent = pending;
     badge.classList.toggle('hidden', !pending);
+    $('#btnShelf').setAttribute('aria-label', pending ? `Skills, ${pending} new to try` : 'Skills');
     const grid = $('#shelfGrid');
     if (!list.length) {
       grid.innerHTML = `<p class="empty-shelf">No skills yet. Ask ${esc(this.app.nick)} to make you something, or describe it below.</p>`;
@@ -111,7 +112,11 @@ export class Skills {
 
   async teach() {
     const text = $('#teachText').value.trim();
-    if (text.length < 4) return toast('Tell me a little more about it');
+    if (text.length < 4) return toast('Tell him a little more about it');
+    return onlyOnce('build', () => this.teachNow(text), [$('#teachForm button[type=submit], #teachForm .primary')]);
+  }
+
+  async teachNow(text) {
     try {
       const r = await api('/api/build', { request: text, kind: $('#teachKind').value });
       $('#teachText').value = '';
@@ -187,7 +192,11 @@ export class Skills {
         body.dataset.confirm = s.id;
         return toast('Tap Remove again to remove it');
       }
-      await api(`/api/skills/${s.id}/remove`, {});
+      try {
+        await api(`/api/skills/${s.id}/remove`, {});
+      } catch (e) {
+        return toast(e.message);
+      }
       closeSheet('sheetSkillInfo');
       toast(`${s.name} is packed away`);
     });
@@ -224,6 +233,10 @@ export class Skills {
   }
 
   async change(s, text) {
+    return onlyOnce(`change-${s.id}`, () => this.changeNow(s, text));
+  }
+
+  async changeNow(s, text) {
     try {
       const r = await api(`/api/skills/${s.id}/revise`, { request: text });
       closeSheet('sheetSkillInfo');
@@ -251,7 +264,7 @@ export class Skills {
     this.showReview(version !== s.live ? `Trying ${s.name}${s.live ? ` v${version}` : ''}. Keep it?` : null);
     api(`/api/skills/${s.id}/used`, {}).catch(() => {});
     api(`/api/skills/${s.id}/opened`, { version }).catch(() => {});
-    if (!fromBear) this.app.note(`App note: she opened ${s.name}${version !== s.live ? ' (trying the new version)' : ''}. Stay quiet unless she talks to you. For a small change she asks for while it is open, use tweak_skill.`);
+    if (!fromBear) this.app.note(`App note: she opened ${s.name}${version !== s.live ? ' (trying the new version)' : ''}. For a small change she asks for while it is open, use tweak_skill.`, { quiet: true });
   }
 
   setFrame(url) {
@@ -281,8 +294,38 @@ export class Skills {
     if (rej) rej.hidden = undo;
   }
 
+  // "Change…" on the bar under an app she is trying: a box for what should change, in place of the buttons.
+  // Sending it rebuilds the app with that change (a new version to try); Cancel brings the buttons back.
+  askChange() {
+    if (!this.current) return;
+    const bar = $('#reviewBar');
+    if (bar.querySelector('form')) return bar.querySelector('form input').focus();
+    const { skill } = this.current;
+    const btns = bar.querySelector('.rb-btns');
+    const form = document.createElement('form');
+    form.className = 'change-form';
+    form.innerHTML = `<input aria-label="What should change in ${esc(skill.name)}?" placeholder="What to change?" maxlength="1500" enterkeyhint="send"><button class="ghost" type="button" data-cancel>Cancel</button><button class="primary">Send</button>`;
+    btns.hidden = true;
+    bar.append(form);
+    const done = () => {
+      form.remove();
+      btns.hidden = false;
+    };
+    form.querySelector('[data-cancel]').onclick = done;
+    form.querySelector('input').focus();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const text = form.querySelector('input').value.trim();
+      if (!text) return form.querySelector('input').focus();
+      done();
+      this.change(skill, text);
+    };
+  }
+
   close({ fromBear, quiet } = {}) {
     if (!this.current) return;
+    $('#reviewBar form.change-form')?.remove();
+    $('#reviewBar .rb-btns').hidden = false;
     const s = this.current.skill;
     const ms = Date.now() - (this.current.at || Date.now());
     if (ms > 3000) api(`/api/skills/${s.id}/usage`, { ms }).catch(() => {});
@@ -296,7 +339,7 @@ export class Skills {
     $('#runner').hidden = true;
     $('#runnerFrame').src = 'about:blank';
     document.body.classList.remove('app-open', 'reviewing');
-    if (!fromBear && !quiet) this.app.note(`App note: she closed ${s.name}.`);
+    if (!fromBear && !quiet) this.app.note(`App note: she closed ${s.name}.`, { quiet: true });
   }
 
   keep() {

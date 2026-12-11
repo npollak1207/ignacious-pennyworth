@@ -96,7 +96,7 @@ export function publicWardrobe() {
 
 export function wear(outfitId, { manual = true } = {}) {
   const w = wardrobe();
-  if (outfitId && outfitId !== 'none' && !w.items.some((x) => x.id === outfitId)) return { ok: false, error: 'No outfit with that id' };
+  if (outfitId && outfitId !== 'none' && !w.items.some((x) => x.id === outfitId)) return { ok: false, error: 'No outfit with that id. Use an id from Your wardrobe, or none.' };
   w.current = outfitId && outfitId !== 'none' ? outfitId : null;
   // If she changes it by hand, the season doesn't overrule her until the next occasion.
   if (manual) w.manual = occasionFor(new Date()).key;

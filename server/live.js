@@ -607,7 +607,7 @@ export class LiveSession {
         }
         break;
       case 'note':
-        this.note(String(msg.text || '').slice(0, 1500));
+        this.note(String(msg.text || '').slice(0, 1500), { quiet: !!msg.quiet });
         break;
       case 'ping':
         this.send({ type: 'pong' });
@@ -615,9 +615,11 @@ export class LiveSession {
     }
   }
 
-  note(text) {
+  // A note from the app. A quiet one (she opened or closed an app) only adds to what he knows: the turn is left
+  // open, so he does not answer it; it comes along with whatever she says next.
+  note(text, { quiet = false } = {}) {
     if (!text) return;
-    this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: `[${text}]` }] }], turnComplete: true }));
+    this.whenReady(() => this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: `[${text}]` }] }], turnComplete: !quiet }));
   }
 
   greeting() {

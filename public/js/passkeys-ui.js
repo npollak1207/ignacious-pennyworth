@@ -2,7 +2,7 @@
 // Settings > "Add a passkey for this device"; the lock screen shows "Unlock with fingerprint" when this
 // address has one. Each address the bear is opened at (.local at home, .ts.net through Tailscale,
 // localhost on the Mac) needs its own passkey; numeric addresses can't have one.
-import { $, esc, api, toast, ago } from './ui.js';
+import { $, esc, api, toast, ago, lockSays } from './ui.js';
 import { icon } from './icons.js';
 
 const toBuf = (s) => {
@@ -49,8 +49,7 @@ function deviceLabel() {
 export async function setupLock() {
   const q = new URLSearchParams(location.search).get('shared');
   if (q === 'locked') {
-    $('#lockHint').textContent = 'Let yourself in first, then share it again.';
-    $('#lockHint').classList.remove('hidden');
+    lockSays('Let yourself in first, then share it again.');
   }
   if (!passkeysSupported()) return;
   let st;
@@ -75,8 +74,8 @@ async function unlock() {
     await api('/api/passkeys/login/verify', { response: credentialJSON(cred) });
     location.replace(location.pathname);
   } catch (e) {
-    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') toast('Not this time. Try again, or use the secret word.');
-    else toast(e?.status === 429 ? e.message : e?.data?.error || 'That passkey did not work. Use the secret word.');
+    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') lockSays('Not this time. Try again, or use the secret word.');
+    else lockSays(e?.status === 429 ? e.message : e?.data?.error || 'Your fingerprint didn’t work this time. Use the secret word.');
   } finally {
     b.disabled = false;
   }

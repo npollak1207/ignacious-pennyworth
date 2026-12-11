@@ -98,7 +98,7 @@ export async function workshopTool(name, args = {}, fx = () => {}) {
   }
   if (name === 'allow_skill_access') {
     const s = getSkill(args.skill_id);
-    if (!s) return { ok: false, error: 'No skill with that id' };
+    if (!s) return { ok: false, error: 'No skill with that id. The ids are in Your skills; if unsure, ask her which one.' };
     const m = manifestOf(s.id, s.live || s.pending) || {};
     const miss = grants.missing(s.id, m);
     if (!grants.anyMissing(miss)) return { ok: true, note: `${s.name} already has everything it needs.` };

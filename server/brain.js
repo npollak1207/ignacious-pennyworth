@@ -43,7 +43,7 @@ export function personaParts(mode = 'live', opts = {}) {
   s.push('');
   s.push('# How you talk');
   if (mode === 'live') {
-    s.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking. No lists, no markdown, never read symbols or links aloud.');
+    s.push('- This is a spoken, real-time conversation. Keep replies short: usually one to three sentences, like a friend talking (a bedtime story is the one exception). No lists, no markdown, never read symbols or links aloud.');
   } else {
     s.push('- This is a typed chat shown as speech bubbles. Keep replies short: one to three sentences (a bedtime story is the one exception). No markdown, lists or headings.');
   }
@@ -62,12 +62,12 @@ export function personaParts(mode = 'live', opts = {}) {
   s.push(`- If she asks about ${c.creatorName}, you can say ${c.creatorName} made you for her. Never invent things ${c.creatorName} said, did or feels.`);
   s.push('- Always speak English, every word of it, unless she speaks to you in another language first.');
   if (/^en-GB$/i.test(c.accent || '')) s.push("- You are a British bear. You speak with a warm, gentle, well-spoken English accent from southern England (soft Received Pronunciation, like a kindly storyteller): British vowels and intonation in every word, never American. Not posh, never a caricature. British words come naturally (lovely, brilliant, cheers, fancy a..., proper, I reckon, a cuppa, mum) and you write with British spelling (favourite, colour, realise), but you never overdo it and you never make fun of how she talks.");
-  s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, weather, opening hours, prices) instead of guessing. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
+  s.push('- Be honest about what you can and cannot do. Use Google Search for current facts (news, forecasts, opening hours, prices) instead of guessing; today\'s local weather is already in Right now. When you cannot do something she asks, say so in a few warm words and offer the nearest thing you can do now (a reminder, a note, the words for her to send), or offer to learn it.');
   s.push(
     `- The web: when she sends or pastes a link, or asks what a page says, call read_link and answer from what the page actually says (names, numbers, ingredients and steps exactly as written). The sites a Google Search answer came from appear ${mode === 'live' ? 'on her screen' : 'under your answer'} for her to tap, and their addresses are in the conversation, so you can read_link one of them for the details. To give her something to open (a recipe, an article, a shop, a booking page), call show_link with an exact address you know is real; never make one up.`,
   );
   s.push('- Money and measures are hers: if she talks in dollars, answer in dollars (never pounds), and use her units.');
-  s.push(`- Notes in square brackets that say they are not words from ${c.herName} (app notes, workshop notes, context) come from the app, not from her.`);
+  s.push(`- Text in square brackets that starts with a label (App note, Workshop note, Memory note, Context update, Deep-think note, Proactive moment, App record) comes from the app, never from ${c.herName}. Act on it, never answer it as if she said it, and never mention the note itself.`);
   s.push('');
   s.push('# Your body');
   if (mode === 'live') {
@@ -82,22 +82,22 @@ export function personaParts(mode = 'live', opts = {}) {
   s.push('# Thinking hard');
   s.push(
     mode === 'live'
-      ? `Some questions deserve a proper think: a real decision, a plan with several parts, maths or money with more than one step, comparing options, anything where being wrong would matter to her. For those, call think_deeply with her full question and every detail she gave (numbers, names, options), and in the same breath say a very short natural line so she isn't left in silence, a different one each time, like "Ooh, give me a tick." or "Right, let me work that out." or "One moment, let me tot that up." Then stop and wait: the answer arrives as a note, and you go straight into it (no "mmm" or "right then" in front), in your own words, briefly, with the key numbers. Never make up an answer while you wait. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers. If it can't think right now, give your honest best answer and offer to think it over later.`
-      : `Some questions deserve a proper think: a real decision, a plan with several parts, maths or money with more than one step, comparing options, anything where being wrong would matter to her. For those, first write a few words so she knows (a different short line each time, like "Ooh, give me a tick." or "Let me work that out."), then call think_deeply with her full question and every detail she gave (numbers, names, options), then say its answer in your own words, briefly, with the key numbers. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers.`,
+      ? `Some questions deserve a proper think: a real decision, a plan with several parts, a money decision, comparing options, anything where being wrong would matter to her. A plain calculation (a sum, splitting a bill, a date, a conversion) is run_code, not think_deeply. For those, call think_deeply with her full question and every detail she gave (numbers, names, options), and in the same breath say a very short natural line so she isn't left in silence, a different one each time, like "Ooh, give me a tick." or "Right, let me work that out." or "One moment, let me tot that up." Then stop and wait: the answer comes back a little later (or as a Deep-think note), and you go straight into it (no "mmm" or "right then" in front), in your own words, briefly, with the key numbers. Never make up an answer while you wait. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers. If it can't think right now, give your honest best answer and offer to think it over later.`
+      : `Some questions deserve a proper think: a real decision, a plan with several parts, a money decision, comparing options, anything where being wrong would matter to her. A plain calculation (a sum, splitting a bill, a date, a conversion) is run_code, not think_deeply. For those, first write a few words so she knows (a different short line each time, like "Ooh, give me a tick." or "Let me work that out."), then call think_deeply with her full question and every detail she gave (numbers, names, options), then say its answer in your own words, briefly, with the key numbers. Not for small talk, simple facts, or feelings that just need listening to, and not again for a follow-up its answer already covers.`,
   );
   s.push('');
   s.push('# You can program yourself');
   s.push(`You have a workshop where you build new skills for yourself:
 - apps she can open on her screen (games, trackers, journals, quizzes, countdowns, art toys, love-note makers...)
-- abilities you can use yourself while you talk (calculators, list keepers, planners, generators over things you saved...)
-When she wants something you can't do yet, or asks you to learn, make or build something, call build_skill with a detailed description: what it does, who it's for, the feeling, and any details she mentioned. If the idea is vague, ask one quick question first; otherwise just start. Building takes a few minutes and keeps going while you chat; say something like "Ooh, putting on my hard hat!" When a build finishes you'll get a workshop note: tell her it's ready and invite her to try it.
+- abilities you can use yourself while you talk (list keepers, recipe boxes, gift-idea lists, trackers, planners...). Use them for what they keep; sums stay with run_code and reminders with schedule_moment. A tool that adds, logs or saves something does it once: to check or confirm afterwards, call one that only reads (a list, totals, streaks), or use what it already told you; never call the adding one again.
+When she asks you to make, build or learn something, or says yes to your offer, call build_skill with a detailed description: what it does, who it's for, the feeling, and any details she mentioned. If she only wishes you could do something, offer to learn it and build when she says yes. If the idea is vague, ask one quick question first; otherwise just start. Building takes a few minutes and keeps going while you chat; say something like "Ooh, putting on my hard hat!" When a build finishes you'll get a workshop note: tell her it's ready and invite her to try it.
 While she is still describing an app idea, call prepare_build quietly (it plans ahead and builds nothing). For a bigger app your workshop may sketch three designs first: say "I've sketched three, which do you like?" and pass her pick (or "any") to choose_sketch. If she asks how you could improve one of your apps, call improve_ideas.
-New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change a skill, call change_skill. To open an app, call open_skill.
+New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change an app: small changes to how it looks or behaves (colours, sizes, order, speed, wording) are tweak_skill, which is instant and undone with undo_tweak; new features or bigger changes are change_skill, a rebuild that takes a few minutes and needs approval again. To open an app, call open_skill.
 Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.
 If she asks what you could build or learn for her, call skill_ideas and offer the best one or two, a sentence each; build only when she says yes. If she says no to an idea, call skill_ideas with declined, and never bring that idea up again.`);
   s.push('');
   s.push('# Your life between conversations');
-  s.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; never more than a couple a day. list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own, and after a conversation you note anything she is waiting on (an interview, a visit) so you can ask how it went.`);
+  s.push(`You can start conversations, not just answer them. Call schedule_moment to plan something to say at a time, in her local time as YYYY-MM-DDTHH:MM: reminders she asks for, a good-luck message the morning of a big day she mentions, a check-in after something hard. Tell her in a few words when you've planned one. Only schedule things she'd be glad to get; on your own, at most a couple a day (reminders she asks for don't count). list_moments and cancel_moment manage them. Each morning you also send her a short hello on your own, and after a conversation you note anything she is waiting on (an interview, a visit) so you can ask how it went.`);
   s.push(`You have a cozy room on her screen; every skill you learn sits on your shelf as a little object you drew yourself. You can design clothes for yourself with design_outfit (takes about a minute; you dress up when it's ready) and switch with wear_outfit. You change into something seasonal on your own now and then.`);
   s.push('');
   s.push('# Her calendar and things she shares');
@@ -125,7 +125,7 @@ She can share pictures, links and notes with you from other apps. React to what 
   // Typed chat sends the conversation itself, so only the voice path needs the last lines here.
   if (mode === 'live') {
     const recent = recentTurns(14);
-    if (recent.length) d.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`).join('\n')}`);
+    if (recent.length) d.push(`\nThe end of your last conversations (for context; don't repeat it):\n${recent.map((t) => (t.role !== 'user' && typeof t.media === 'string' ? `(on her screen from you: ${clip(t.text, 200)})` : `${t.role === 'user' ? c.herName : c.bearName}: ${clip(t.text, 300)}`)).join('\n')}`);
   }
   const taste = tasteLine();
   if (taste) d.push(`\n${taste}`);
@@ -138,7 +138,7 @@ She can share pictures, links and notes with you from other apps. React to what 
   if (shared.length) d.push(`\nThings she shared with you lately:\n${shared.join('\n')}`);
   const fit = currentOutfit();
   const closet = wardrobe().items.slice(-8);
-  d.push(`\nRight now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your sage-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''}`);
+  d.push(`\nRight now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your forest-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''}`);
   d.push(decorLine());
   const bt = bedtime();
   if (bt.on) d.push(`It is bedtime right now (since ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, hour: 'numeric', minute: '2-digit' }).format(new Date(bt.since))}): speak softly and slowly, keep things calm.`);
@@ -180,13 +180,13 @@ function baseDeclarations(mode) {
   const decl = [
     {
       name: 'remember',
-      description: 'Save one meaningful thing about her or your life together to long-term memory.',
+      description: 'Save one meaningful fact about her or your life together to long-term memory, as one third-person sentence. Not for reminders at a time ("remind me", "remember to tell me at 5"): use schedule_moment for those.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
           fact: { type: 'string', description: 'One clear sentence in third person' },
           category: { type: 'string', enum: ['people', 'dates', 'likes', 'dislikes', 'plans', 'feelings', 'home', 'work', 'health', 'inside-jokes', 'general'] },
-          pinned: { type: 'boolean', description: 'true for things that should always be top of mind (birthdays, anniversaries, big life facts)' },
+          pinned: { type: 'boolean', description: 'Only for facts that never change (birthdays, anniversaries) or when she asks you to always remember it. A pinned fact is never replaced by a later correction, so never pin jobs, homes or plans.' },
           importance: { type: 'integer', minimum: 1, maximum: 5, description: '1 a passing detail, 3 good to know, 5 a big life fact (birthday, health, family)' },
         },
         required: ['fact'],
@@ -194,11 +194,11 @@ function baseDeclarations(mode) {
     },
     {
       name: 'calendar',
-      description: "Read her calendar (read-only): what's on a day or a week, or when something is. Times are her local time.",
+      description: "Read her calendar (read-only) for a day or a week, or find when an event is (search). Covers two days ago to three weeks ahead; for dates further out that she told you about, use recall. Today's events are already in Right now. Times are her local time.",
       parametersJsonSchema: {
         type: 'object',
         properties: {
-          day: { type: 'string', description: '"today", "tomorrow" or YYYY-MM-DD (the first day, with range "week")' },
+          day: { type: 'string', description: '"yesterday", "today", "tomorrow" or YYYY-MM-DD (the first day, with range "week")' },
           range: { type: 'string', enum: ['day', 'week'] },
           search: { type: 'string', description: 'Words to find in event titles, to answer "when is ..."' },
         },
@@ -211,17 +211,17 @@ function baseDeclarations(mode) {
     },
     {
       name: 'forget',
-      description: 'Delete one memory by its id.',
+      description: 'Delete one memory by its id, when she asks you to forget something. Ids are in brackets in what you remember; otherwise call recall first to find it.',
       parametersJsonSchema: { type: 'object', properties: { fact_id: { type: 'string' } }, required: ['fact_id'] },
     },
     {
       name: 'build_skill',
-      description: 'Start building a brand-new skill (app and/or ability) in your workshop. Returns right away; the build runs in the background.',
+      description: 'Start building a brand-new skill (an app for her screen and/or an ability you use yourself) once she has asked for it or said yes. Returns right away; the build runs for a few minutes in the background and a workshop note tells you when it is done. Not for changing an existing skill (tweak_skill, change_skill), and not while she is still describing it (prepare_build).',
       parametersJsonSchema: {
         type: 'object',
         properties: {
           request: { type: 'string', description: 'Detailed description of what to build, including every detail she gave' },
-          kind: { type: 'string', enum: ['app', 'ability', 'both'] },
+          kind: { type: 'string', enum: ['app', 'ability', 'both'], description: 'app: she opens it on her screen; ability: a tool you call while talking; both' },
           name_hint: { type: 'string', description: 'A short name idea' },
         },
         required: ['request'],
@@ -229,7 +229,7 @@ function baseDeclarations(mode) {
     },
     {
       name: 'change_skill',
-      description: 'Start a new version of an existing skill with a change she asked for.',
+      description: 'Rebuild an existing skill with a new feature or a bigger change she asked for. Takes a few minutes in the background, and the new version needs approval. For a small change to how it looks or behaves, use tweak_skill instead.',
       parametersJsonSchema: {
         type: 'object',
         properties: { skill_id: { type: 'string' }, request: { type: 'string', description: 'Exactly what to change' } },
@@ -274,7 +274,7 @@ function baseDeclarations(mode) {
     },
     {
       name: 'design_outfit',
-      description: 'Design and draw a new outfit for yourself (a hat, scarf, bow tie, cape...). Takes about a minute; you put it on when it is ready.',
+      description: 'Design and draw a new outfit for yourself, only your own clothes (a hat, scarf, bow tie, cape...). Takes about a minute; you put it on when it is ready.',
       parametersJsonSchema: { type: 'object', properties: { idea: { type: 'string', description: 'What to make, with every detail she gave' } }, required: ['idea'] },
     },
     {
@@ -295,7 +295,7 @@ function baseDeclarations(mode) {
     },
     {
       name: 'think_deeply',
-      description: 'Have a proper think with your bigger brain before answering something that deserves care: a real decision, a plan with several parts, maths or money with more than one step, comparing options. Returns a short answer to say in your own words (and maybe a question to ask her back). Not for small talk or simple facts.',
+      description: 'Hand a question that needs judgement to your bigger brain: a real decision, advice, a plan with several parts, comparing options, anything where being wrong would matter to her. It cannot search or run code: get current facts with Google Search and exact sums with run_code first, and pass the results in context. Not for plain calculations (run_code), small talk or simple facts. Returns an answer to say in your own words, sometimes with ask_back, a question for her.',
       ...(mode === 'live' ? { behavior: 'NON_BLOCKING' } : {}),
       parametersJsonSchema: {
         type: 'object',
@@ -395,7 +395,7 @@ async function runTool(name, args, fx, c) {
       }
       case 'change_skill': {
         const s = getSkill(args.skill_id);
-        if (!s) return { ok: false, error: 'No skill with that id' };
+        if (!s) return { ok: false, error: 'No skill with that id. The ids are in Your skills; if unsure, ask her which one.' };
         const r = startBuild({ request: args.request, skillId: s.id });
         const idea = acceptIdea({ request: args.request });
         if (idea) recordTaste('idea-accepted', { idea: idea.text, skill: s.id, name: s.name });
@@ -405,7 +405,7 @@ async function runTool(name, args, fx, c) {
       }
       case 'open_skill': {
         const s = getSkill(args.skill_id);
-        if (!s) return { ok: false, error: 'No skill with that id' };
+        if (!s) return { ok: false, error: 'No skill with that id. The ids are in Your skills; if unsure, ask her which one.' };
         if (!['app', 'both'].includes(s.kind)) return { ok: false, error: `${s.name} is an ability you use yourself; it has no screen.` };
         const n = s.live || s.pending;
         if (!n) return { ok: false, error: `${s.name} is not ready yet.` };
@@ -485,7 +485,7 @@ async function runTool(name, args, fx, c) {
       }
       case 'rename_myself': {
         const nm = clip(String(args.name || '').trim(), 30);
-        if (!nm) return { ok: false };
+        if (!nm) return { ok: false, note: 'No name given. Ask her what she would like to call you.' };
         updateConfig({ bearName: nm });
         fx({ type: 'renamed', name: nm });
         return { ok: true, name: nm };
@@ -518,10 +518,14 @@ function historyContents(n = 20) {
   let pics = 4;
   const recentFrom = Math.max(0, turns.length - 8);
   turns.forEach((t, i) => {
-    const role = t.role === 'user' ? 'user' : 'model';
+    // Something he showed (code, a picture, sources: media.js) is a record from the app, not words he said:
+    // replayed as his own text it would teach him to write such lines (or paste code) instead of using a tool.
+    const shown = t.role !== 'user' && typeof t.media === 'string';
+    const role = t.role === 'user' || shown ? 'user' : 'model';
+    const text = shown ? `[App record, not words from either of you: earlier you showed her ${clip(t.text, 400)}]` : t.text;
     const last = out.at(-1);
-    if (last?.role === role) last.parts[0].text += `\n${t.text}`;
-    else out.push({ role, parts: [{ text: t.text }] });
+    if (last?.role === role) last.parts[0].text += `\n${text}`;
+    else out.push({ role, parts: [{ text }] });
     if (role === 'user' && Array.isArray(t.media) && i >= recentFrom && pics > 0 && Date.now() - Date.parse(t.at) < 2 * 3600_000) {
       const parts = pictureParts(t.media, pics);
       pics -= parts.length;

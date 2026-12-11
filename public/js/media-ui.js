@@ -96,12 +96,10 @@ function viewer(url, alt) {
     }
     if (!e.target.closest('a')) close();
   });
-  document.addEventListener('keydown', function esc_(e) {
-    if (e.key === 'Escape') {
-      close();
-      document.removeEventListener('keydown', esc_);
-    }
-  });
+  // Escape and the back gesture close it too (ui.js, layers).
+  v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-modal', 'true');
+  v.setAttribute('aria-label', alt || 'A picture');
   document.body.append(v);
 }
 
@@ -134,6 +132,9 @@ function frame(item) {
     v.className = 'media-viewer frame';
     v.innerHTML = `<iframe title="${esc(item.title || 'Graphic')}" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${esc(item.frame)}"></iframe><div class="mv-bar"><button class="mv-btn" type="button">Close</button></div>`;
     v.querySelector('.mv-btn').onclick = () => v.remove();
+    v.setAttribute('role', 'dialog');
+    v.setAttribute('aria-modal', 'true');
+    v.setAttribute('aria-label', item.title || 'Graphic');
     document.body.append(v);
   };
   return box;

@@ -279,7 +279,7 @@ function undoVersion(sid, n, { restore } = {}) {
 export function undoTweak({ skillId } = {}) {
   const sid = skillId || getOpenApp()?.skill;
   const s = sid && getSkill(sid);
-  if (!s) return { ok: false, error: 'Which app?' };
+  if (!s) return { ok: false, error: 'No app is open. Ask her which app, then pass its skill_id.' };
   const v = [...s.versions].reverse().find((x) => x.origin === 'tweak' && (x.status === 'review' || x.n === s.live));
   if (!v) return { ok: false, error: `There is no quick change to undo in ${s.name}.` };
   const restore = s.versions.find((x) => x.n === v.from && x.status === 'superseded')?.n;

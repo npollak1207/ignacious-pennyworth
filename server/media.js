@@ -230,7 +230,7 @@ export function mediaDeclarations(mode) {
   return [
     {
       name: 'run_code',
-      description: `Write a program and run it on the Mac, in a locked sandbox (no internet, no files of hers; up to 20 seconds). Use it whenever code would get the answer right: maths, dates, money, statistics, unit conversions, puzzles, simulations, text and data processing, checking an idea; and whenever she asks you to write or test code. A program can make a chart or picture by writing a .svg, .png or .html file in its folder; it is shown with the code. She sees the code and its output on her screen${live ? ', so never read code out: say what it found in plain words' : ''}. Installed: ${langs.join(', ')}. If it fails, read the error, fix the code and run it again.`,
+      description: `Write a program and run it on the Mac, in a locked sandbox (no internet, no files of hers; up to 20 seconds). Use it whenever code would get the answer right: maths, dates, money, statistics, unit conversions, puzzles, simulations, text and data processing, checking an idea; and whenever she asks you to write or test code. A program can make a chart or picture by writing a .svg, .png or .html file in its folder; it is shown with the code. She sees the code and its output on her screen${live ? ', so never read code out: say what it found in plain words' : ''}. Installed: ${langs.join(', ')}. If the numbers feed a decision, run the sums here and pass the results to think_deeply. If it fails, read the error, fix the code and run it once more; if it fails twice, tell her plainly.`,
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -253,7 +253,7 @@ export function mediaDeclarations(mode) {
     },
     {
       name: 'draw_picture',
-      description: 'Draw a picture for her with the image model and show it on her screen: an illustration, a scene, a card, a portrait of something, a logo idea. With change=true it changes the last picture you drew instead ("make the sky pinker"). About 4 cents each, a few dozen a day.',
+      description: `Paint a picture for her with the image model and show it on her screen: an illustration, a scene, a card, a portrait of something, a logo idea. With change=true it changes the last picture you drew instead ("make the sky pinker"). Not for diagrams, charts or exact text and numbers (show_graphic), your own clothes (design_outfit) or your room (decorate_room). About ${picturesPerDay()} a day.`,
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -265,7 +265,7 @@ export function mediaDeclarations(mode) {
     },
     {
       name: 'show_graphic',
-      description: 'Show a graphic you write yourself: a diagram, chart, timeline, map, plan or explainer as one <svg>; or something interactive or animated (a chart she can tap, a small demo, a visual explanation) as a self-contained HTML page with inline <style> and <script> and no internet. Use it when a picture explains better than words.',
+      description: 'Show a graphic you write yourself: a diagram, chart, timeline, map, plan or explainer as one <svg>; or something interactive or animated (a chart she can tap, a small demo, a visual explanation) as a self-contained HTML page with inline <style> and <script> and no internet. Use it when a picture explains better than words and exact shapes, labels or numbers matter; give svg or html, not both. For a painted picture use draw_picture; for a chart computed from data, run_code can draw it.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -324,10 +324,13 @@ export async function runMediaTool(name, args, fx) {
   else if (name === 'show_graphic') r = showGraphic(args);
   else if (name === 'draw_picture') {
     fx({ type: 'express', action: 'think' });
-    r = await drawPicture(args);
+    r = await drawPicture(args).catch((e) => {
+      log('draw_picture failed', e.message);
+      return { answer: { ok: false, error: "The drawing didn't come out this time. Tell her briefly and offer to try again, maybe described differently." } };
+    });
   } else return { ok: false, error: 'unknown' };
   if (r.item) fx({ type: 'media', item: publicItem(r.item), text: historyText(r.item) });
-  return r.answer || { ok: false, error: r.error || 'failed' };
+  return r.answer || { ok: false, error: r.error || "It didn't work this time. Tell her briefly and offer to try again." };
 }
 
 export const _test = { save, okId, historyText };

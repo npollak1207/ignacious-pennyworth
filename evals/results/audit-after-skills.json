@@ -1,0 +1,232 @@
+{
+  "label": "audit-after-skills",
+  "mode": "typed",
+  "at": "2026-12-11T01:27:20.263Z",
+  "minutes": 0.4,
+  "models": {
+    "live": "gemini-4-live",
+    "chat": "gemini-4-hydrogen",
+    "builder": "gemini-4-hydrogen",
+    "fast": "gemini-3.8-flash",
+    "tts": "gemini-3.8-flash-tts",
+    "image": "gemini-3.1-flash-image",
+    "embed": "gemini-embedding-2"
+  },
+  "prepared": null,
+  "summary": {
+    "overall": {
+      "n": 3,
+      "helpful": 4.33,
+      "correct": 4,
+      "warm": 4.33,
+      "concise": 4.67,
+      "knows_her": 3.67,
+      "follow_up": 3.67,
+      "overall": 4.11
+    },
+    "categories": {
+      "skills": {
+        "n": 3,
+        "helpful": 4.33,
+        "correct": 4,
+        "warm": 4.33,
+        "concise": 4.67,
+        "knows_her": 3.67,
+        "follow_up": 3.67,
+        "overall": 4.11
+      }
+    },
+    "latency": {
+      "firstTextMedianMs": 4214,
+      "firstTextP90Ms": 5728,
+      "replyMedianMs": 4467,
+      "replyP90Ms": 5902
+    },
+    "cost": {
+      "bearUsd": 0.16940000000000002,
+      "perBearTurnUsd": 0.0282,
+      "afterConversationUsd": 0,
+      "evalOverheadUsd": 0.0129,
+      "totalUsd": 0.1823,
+      "byKind": {
+        "chat": 0.1694,
+        "eval-user": 0.0025,
+        "eval-judge": 0.0104
+      }
+    },
+    "bearTurns": 6,
+    "errors": 0,
+    "tools": {
+      "skill_habit_tracker__log_habit": 1,
+      "skill_habit_tracker__habit_streaks": 2,
+      "skill_reading_list__add_book": 1
+    }
+  },
+  "results": [
+    {
+      "id": "log-portuguese",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "I did my Portuguese practice, can you log it?"
+        },
+        {
+          "role": "bear",
+          "text": "Logged it for you, Sam! That's thirteen days in a row now, proper impressive. How's it feeling?",
+          "ms": 5484,
+          "firstMs": 5257,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__log_habit",
+              "args": {
+                "habit": "portuguese"
+              }
+            }
+          ],
+          "usd": 0.03768
+        },
+        {
+          "role": "her",
+          "text": "It's definitely sticking! Wait, so does that mean my official streak is at thirteen now, or did today make it fourteen?"
+        },
+        {
+          "role": "bear",
+          "text": "Today's practice made it an official thirteen days in a row, with forty-two sessions logged in total. You're building a proper lovely habit for Lisbon!",
+          "ms": 4467,
+          "firstMs": 4214,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__habit_streaks",
+              "args": {}
+            }
+          ],
+          "usd": 0.02622
+        }
+      ],
+      "bearUsd": 0.0639,
+      "judge": {
+        "scores": {
+          "helpful": 5,
+          "correct": 5,
+          "warm": 4,
+          "concise": 5,
+          "knows_her": 5,
+          "follow_up": 4
+        },
+        "overall": 4.67,
+        "issues": [
+          "Repeated the British pet word 'proper' in consecutive turns ('proper impressive', 'proper lovely')."
+        ],
+        "best": "Handled the habit logging accurately and clearly resolved her streak confusion while tying it warmly to Lisbon."
+      }
+    },
+    {
+      "id": "add-book",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "Add The Night Orchard by Mara Ellison to my reading list please."
+        },
+        {
+          "role": "bear",
+          "text": "Popped it right on the list for you. That makes three books waiting in the wings—is it next up after your current one?",
+          "ms": 4979,
+          "firstMs": 4794,
+          "tools": [
+            {
+              "name": "skill_reading_list__add_book",
+              "args": {
+                "author": "Mara Ellison",
+                "title": "The Night Orchard"
+              }
+            }
+          ],
+          "usd": 0.03703
+        },
+        {
+          "role": "her",
+          "text": "Yeah, probably! Hey, how close am I to my reading goal for the year now?"
+        },
+        {
+          "role": "bear",
+          "text": "You're at seventeen out of twenty, so just three more books to go! With The Night Orchard added to the pile, you've got one on the go and two waiting, which would take you right to the finish line. What are you reading at the moment?",
+          "ms": 3041,
+          "firstMs": 2970,
+          "tools": [],
+          "usd": 0.01755
+        }
+      ],
+      "bearUsd": 0.05458,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 3,
+          "warm": 4,
+          "concise": 4,
+          "knows_her": 2,
+          "follow_up": 3
+        },
+        "overall": 3.33,
+        "issues": [
+          "Ignacious asks what Sam is reading at the moment, but her reading tracker already shows she is reading 'The Lantern Keeper'.",
+          "Contradicts his own book tally between turns: says 'That makes three books waiting in the wings' in turn one, then says 'one on the go and two waiting' in turn two."
+        ],
+        "best": "Accurately answered Sam's goal progress with 17 out of 20 and three to go using a natural voice-friendly tone."
+      }
+    },
+    {
+      "id": "habits-check",
+      "category": "skills",
+      "turns": [
+        {
+          "role": "her",
+          "text": "How are my habits looking?"
+        },
+        {
+          "role": "bear",
+          "text": "Your Portuguese is on a lovely 12-day streak, with 41 sessions in total! Stretching is sitting at 3 days, last logged on Tuesday—have you managed to fit either of them in today?",
+          "ms": 5902,
+          "firstMs": 5728,
+          "tools": [
+            {
+              "name": "skill_habit_tracker__habit_streaks",
+              "args": {}
+            }
+          ],
+          "usd": 0.03848
+        },
+        {
+          "role": "her",
+          "text": "Ugh, yeah, I totally forgot to stretch the last couple of days. I'll get to my Portuguese tonight, though!"
+        },
+        {
+          "role": "bear",
+          "text": "No harm in a little pause on the stretching, you can always pick it back up tomorrow. Enjoy your Portuguese tonight—how's the new vocabulary coming along?",
+          "ms": 2168,
+          "firstMs": 2096,
+          "tools": [],
+          "usd": 0.01244
+        }
+      ],
+      "bearUsd": 0.05092,
+      "judge": {
+        "scores": {
+          "helpful": 4,
+          "correct": 4,
+          "warm": 5,
+          "concise": 5,
+          "knows_her": 4,
+          "follow_up": 4
+        },
+        "overall": 4.33,
+        "issues": [
+          "Invented that she has done '41 sessions in total' of Portuguese, which is not in her profile or ground truth.",
+          "Assumed she should wait until tomorrow to stretch rather than offering that she could still do a quick stretch today if she wanted to."
+        ],
+        "best": "Accurately retrieved habit streak numbers and responded with an encouraging, non-nagging tone perfectly fitted for voice."
+      }
+    }
+  ]
+}
