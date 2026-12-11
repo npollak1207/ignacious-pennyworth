@@ -9,6 +9,7 @@ import { Panels } from './panels.js';
 import { setupPip } from './pip.js';
 import { Room } from './room.js';
 import { Notices } from './notices.js';
+import { SelfWork } from './self-ui.js';
 import { hydrateIcons } from './icons.js';
 import { pickMode } from './turns.js';
 import { Wake } from './wake.js';
@@ -1168,6 +1169,7 @@ async function boot() {
   app.skills = new Skills(app);
   app.workshop = new Workshop(app);
   app.notices = new Notices(app);
+  app.selfWork = new SelfWork(app);
   app.panels = new Panels(app);
   app.talk = initTalk(app);
   // The chat: from the keyboard button (ready to type), the conversation card, or anything she adds to send.
@@ -1193,6 +1195,7 @@ async function boot() {
 
   const events = new EventSource('/api/events');
   events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
+  events.addEventListener('self', (e) => app.selfWork.onEvent(JSON.parse(e.data)));
   events.addEventListener('skill', (e) => {
     app.skills.update(JSON.parse(e.data));
     app.room.render();

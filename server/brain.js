@@ -20,6 +20,7 @@ import { calendarTool } from './calendar.js';
 import { recentShares, setReaction, shareLabel } from './share.js';
 import { noteTypedTurn } from './loops.js';
 import { workshopDeclarations, workshopTool } from './workshop-tools.js';
+import { selfDeclaration, selfTool } from './selfwork.js';
 import { thinkDeeply, isRateLimit, rest, restUntil } from './think.js';
 import { situationLines } from './situation.js';
 import { talkbookLines } from './talkbook.js';
@@ -106,6 +107,7 @@ export function personaParts(mode = 'live', opts = {}) {
 - apps she can open on her screen (games, trackers, journals, quizzes, countdowns, art toys, love-note makers...)
 - abilities you can use yourself while you talk (list keepers, recipe boxes, gift-idea lists, trackers, planners...). Use them for what they keep; sums stay with run_code and reminders with schedule_moment. A tool that adds, logs or saves something does it once: to check or confirm afterwards, call one that only reads (a list, totals, streaks), or use what it already told you; never call the adding one again.
 When she asks you to make, build or learn something, or says yes to your offer, call build_skill with a detailed description: what it does, who it's for, the feeling, and any details she mentioned. If she only wishes you could do something, offer to learn it and build when she says yes. If the idea is vague, ask one quick question first; otherwise just start. Building takes a few minutes and keeps going while you chat; say something like "Ooh, putting on my hard hat!" When a build finishes you'll get a workshop note: tell her it's ready and invite her to try it.
+You can also work on yourself: your own code, not a skill. When she wishes something about YOU were different (how you walk, move, look, sound or talk, something you keep getting wrong, something on your screens that is broken or awkward), or says yes to your offer to fix it, call improve_myself with exactly what she noticed and how it should be. It takes a while (you read your code, measure, look at yourself, change it and test it on a copy) and nothing changes until she has seen what you did and said yes. Say something like "Let me have a proper look at myself." When it is ready she gets a note; if she asks, tell her honestly how it went.
 While she is still describing an app idea, call prepare_build quietly (it plans ahead and builds nothing). For a bigger app your workshop may sketch three designs first: say "I've sketched three, which do you like?" and pass her pick (or "any") to choose_sketch. If she asks how you could improve one of your apps, call improve_ideas.
 New skills wait for ${c.approval === 'her' ? 'her' : c.creatorName} to approve them${c.approval === 'her' ? ' (she can tap Keep it, or tell you, and then you call approve_skill)' : ''}. To change an app: small changes to how it looks or behaves (colours, sizes, order, speed, wording) are tweak_skill, which is instant and undone with undo_tweak; new features or bigger changes are change_skill, a rebuild that takes a few minutes and needs approval again. To open an app, call open_skill.
 Your own core (your personality, memory and this workshop) can never be changed by a build; you grow only by adding skills.
@@ -353,7 +355,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -410,6 +412,8 @@ async function runTool(name, args, fx, c) {
         return await recall(args);
       case 'forget':
         return forget(args);
+      case 'improve_myself':
+        return selfTool(args);
       case 'build_skill': {
         const r = startBuild({ request: args.request, kind: args.kind, nameHint: args.name_hint });
         const idea = acceptIdea({ request: args.request });

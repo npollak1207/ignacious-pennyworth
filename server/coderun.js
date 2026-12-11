@@ -86,7 +86,8 @@ const which = (bin) => {
 let detected = null;
 let detecting = null;
 const execFileP = promisify(execFile);
-const usable = () => (process.platform === 'darwin' && fs.existsSync(SANDBOX) ? Object.entries(LANGS).filter(([id, L]) => which(L.bin)) : []);
+// (Not from inside the sandbox where he checks changes to himself: macOS cannot start a sandbox inside another.)
+const usable = () => (process.platform === 'darwin' && fs.existsSync(SANDBOX) && !process.env.BEAR_IN_SANDBOX ? Object.entries(LANGS).filter(([id, L]) => which(L.bin)) : []);
 const row = (id, L, version = '') => ({ id, names: L.names, file: L.file, version: clip(String(version).replace(/^info:\s*/, '').replace(/\s+/g, ' '), 80), compiled: !!L.build });
 
 // The languages this computer can run now. The version check runs in the background (a JVM or R takes a few

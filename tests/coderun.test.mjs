@@ -80,7 +80,7 @@ test('a compile error comes back with the compiler output', { skip: !mac || !has
   assert.match(r.stderr, /main\.c:1:\d+: error/);
 });
 
-test('a language that is not installed is refused with the list of ones that are', async () => {
+test('a language that is not installed is refused with the list of ones that are', { skip: !mac || !has('python') }, async () => {
   const r = await runCode({ language: 'cobol', code: 'DISPLAY "HI".' });
   assert.equal(r.ok, false);
   assert.match(r.error, /not installed/);

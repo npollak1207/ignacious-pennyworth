@@ -47,6 +47,7 @@ export class Notices {
     if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
     if (it.kind === 'bedtime') btns.push(['talk', 'Yes, tell me one', 'primary']);
     if (a.type === 'open_media') btns.push(['media', 'Read it', 'primary']);
+    if (a.type === 'open_self') btns.push(['self', 'Show me', 'primary']);
     // With other choices on the card, "hear it" shrinks to a speaker icon so everything fits on one row.
     btns.push(['hear', btns.length ? '' : 'Hear it', 'ghost n-hear']);
     $('#noticeBtns').innerHTML = btns.map(([k, label, cls]) => `<button type="button" class="${cls}" data-k="${k}" ${k === 'hear' ? 'aria-label="Hear it"' : ''}>${k === 'hear' ? icon('speaker') : ''}${esc(label)}</button>`).join('') + (this.queue.length ? `<span class="n-more">+${this.queue.length} more</span>` : '');
@@ -85,6 +86,8 @@ export class Notices {
       if (k === 'no' && a.type === 'suggest') api(`/api/inbox/${it.id}/decline`, {}).catch(() => {});
       // Something he made for her (a research report): the conversation opens at it.
       if (k === 'media') this.app.talk?.open();
+      // Something he did to himself: what he changed, and whether it goes in.
+      if (k === 'self') this.app.selfWork?.open(a.jobId);
       if (k === 'talk') {
         this.done();
         return this.app.startVoice?.();

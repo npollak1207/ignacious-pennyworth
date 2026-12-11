@@ -37,6 +37,7 @@ import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js
 import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
+import { selfRoutes, initSelf, onSelfEvent } from './selfwork.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
@@ -172,6 +173,7 @@ function broadcast(event, data) {
   for (const s of appStreams) s.send(event, data);
 }
 onBuildEvent((ev) => broadcast('build', ev));
+onSelfEvent((ev) => broadcast('self', ev));
 skills.onSkillsChanged((s) => broadcast('skill', skills.publicSkill(s)));
 onUsage((s) => broadcast('spend', s));
 moments.initMoments({ apps: () => appStreams.size, live: liveSessions, broadcast, note: noteToSessions });
@@ -179,6 +181,7 @@ initTimers();
 initDoctor();
 initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
 initSkillApi();
+initSelf();
 initWeather({ broadcast });
 initMilestones({ broadcast });
 initDecor({ broadcast });
@@ -262,6 +265,8 @@ async function route(req, res) {
   const m = req.method;
   // The workshop's own routes (live preview, skill SDK, quick tweaks, lessons): see skill-api.js.
   if (await extraRoutes(req, res, url, { isAuthed })) return;
+  // Working on himself (selfwork.js).
+  if (await selfRoutes(req, res, url, { isAuthed })) return;
 
   // Skill frames, screenshots and pictures carry their own signed token, because the sandboxed frame
   // has an opaque origin and the harness has no cookie.

@@ -27,7 +27,10 @@ const CHROME_CANDIDATES = [
 
 let browserPromise = null;
 
+// (None inside the sandbox where he checks changes to himself: Chrome cannot start there, and his own looks at
+// a test copy of himself happen outside it.)
 export function chromePath() {
+  if (process.env.BEAR_IN_SANDBOX) return null;
   return CHROME_CANDIDATES.find((p) => fs.existsSync(p)) || null;
 }
 
