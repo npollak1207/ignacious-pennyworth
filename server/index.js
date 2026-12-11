@@ -106,11 +106,23 @@ function serveStatic(req, res, pathname) {
   if (!file.startsWith(PUBLIC + path.sep)) return false;
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
   const ext = path.extname(file);
+  const st = fs.statSync(file);
+  // The app's own code (pages, scripts, styles) is checked with the server on every load, so a change shows
+  // the next time she opens the app; unchanged files cost only a short "not modified". Pictures, sounds and the
+  // big vendored libraries may be reused for a few minutes.
+  const code = /^\.(html|js|mjs|css|webmanifest)$/.test(ext) && !rel.startsWith('/vendor/');
+  const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
   const headers = {
     'content-type': MIME[ext] || 'application/octet-stream',
-    'cache-control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=300',
+    'cache-control': code ? 'no-cache' : 'public, max-age=300',
+    etag,
     'x-content-type-options': 'nosniff',
   };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { 'cache-control': headers['cache-control'], etag });
+    res.end();
+    return true;
+  }
   if (ext === '.html') {
     headers['content-security-policy'] = APP_CSP;
     headers['permissions-policy'] = 'microphone=(self), camera=(self), geolocation=()';

@@ -167,7 +167,7 @@ app.hush = () => {
   sayGen++;
   app.audio.stopPlayback();
 };
-function speechStream(text) {
+function speechStream(text, voice) {
   const q = [];
   let done = false;
   let wake = null;
@@ -178,7 +178,7 @@ function speechStream(text) {
   const ctl = new AbortController();
   (async () => {
     try {
-      const res = await fetch('/api/tts/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), signal: ctl.signal });
+      const res = await fetch('/api/tts/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(voice ? { voice } : {}) }), signal: ctl.signal });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const rate = +res.headers.get('x-audio-rate') || 24000;
       const reader = res.body.getReader();
@@ -205,11 +205,12 @@ function speechStream(text) {
     },
   };
 }
-app.speak = (text, mood) => {
+// voice: another voice than the saved one (the Hear it button in Settings).
+app.speak = (text, mood, { voice } = {}) => {
   if (!text) return Promise.resolve();
   if (mood) app.bear.setMood(mood);
   const gen = sayGen;
-  const sound = speechStream(text);
+  const sound = speechStream(text, voice);
   const hold = () => {
     if (app.session.on) app.muteUntil = Date.now() + app.audio.remaining * 1000 + 400;
   };
@@ -220,13 +221,14 @@ app.speak = (text, mood) => {
       if (gen !== sayGen) return sound.stop();
       if (c.fallback) {
         // Streaming did not work: the whole sentence instead.
-        const audio = await api('/api/tts', { text }).catch(() => null);
+        const audio = await api('/api/tts', { text, voice }).catch(() => null);
         if (audio?.data && gen === sayGen) await app.audio.playEncoded(audio.data).catch(() => 0);
       } else app.audio.playPCM(c.pcm, c.rate);
       hold();
     }
-    // The next sentence is queued to start straight after this one ends.
-    await sleep(app.audio.remaining * 1000 * 0.85);
+    // The next sentence is queued to start straight after this one ends; hushing him ends the wait at once.
+    const until = Date.now() + app.audio.remaining * 1000 * 0.85;
+    while (gen === sayGen && Date.now() < until) await sleep(Math.min(200, until - Date.now()));
   });
   return sayChain;
 };

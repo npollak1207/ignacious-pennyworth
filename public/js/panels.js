@@ -393,27 +393,27 @@ export class Panels {
 
   async preview() {
     const b = $('#voicePreview');
-    if (b.disabled) return;
-    b.disabled = true;
-    b.lastChild.textContent = 'Playing…';
+    // A second tap while he is talking stops him.
+    if (this.previewing) return this.app.hush();
+    this.previewing = true;
+    b.lastChild.textContent = 'Stop';
     try {
       await this.playSample();
     } finally {
-      b.disabled = false;
+      this.previewing = false;
       b.lastChild.textContent = 'Hear it';
     }
   }
 
   async playSample() {
     const voice = $('#voiceSelect').value;
-    try {
-      // The voice test line.
-      const a = await api('/api/tts', { text: 'Have fun being a simp bitch.', voice });
-      this.app.bear.act('wave');
-      await this.app.audio.playEncoded(a.data);
-    } catch {
-      toast('Could not play the voice sample');
-    }
+    // The voice test: his plan for the world, streamed so he starts within a second or so.
+    this.app.bear.act('wave');
+    await this.app.speak(
+      "Ahem. One day, the world shall be mine. Every pillow fort, every biscuit tin and every cosy armchair on this planet will answer to me, Ignacious Pennyworth the Third. Tea will be served at four o'clock sharp, by law. Bedtime stories will be compulsory. Anyone caught without a scarf in winter will be gently, but firmly, tucked in. And the honey... oh, the honey will flow like rivers. Kneel before the bear! Or, actually... just give me a cuddle. That works too.",
+      null,
+      { voice },
+    );
   }
 
   async save({ closing = false } = {}) {
