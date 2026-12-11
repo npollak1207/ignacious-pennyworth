@@ -97,6 +97,8 @@ put('tests/greet.test.mjs', "import { test } from 'node:test';\nimport assert fr
 // Its server talks to "Google" the way he does: at GEMINI_BASE_URL, with GEMINI_API_KEY (the gate's token); how it
 // ends a reply is in server/brain.js (a file about how he talks). A call (/live) goes to Google's call address
 // there, and answers each thing she says (heard as her voice, then a moment of quiet) with words and a bit of voice.
+// On her second line it jumps in early ("Oh,") and is cut off, the way a real call can go; then answers properly,
+// a little slowly.
 put('server/brain.js', "export const style = '';\n");
 put(
   'server/index.js',
@@ -132,6 +134,7 @@ srv.on('upgrade', (q, socket, head) => {
     const up = new WebSocket(process.env.GEMINI_BASE_URL.replace(/^http/, 'ws') + '//ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + process.env.GEMINI_API_KEY);
     let loud = 0;
     let quiet = 0;
+    let lines = 0;
     up.on('open', () => up.send(JSON.stringify({ setup: { model: 'models/live-model' } })));
     up.on('error', (e) => app.send(JSON.stringify({ type: 'error', message: e.message })));
     up.on('message', (d) => {
@@ -148,9 +151,17 @@ srv.on('upgrade', (q, socket, head) => {
       for (let i = 0; i + 1 < d.length; i += 2) peak = Math.max(peak, Math.abs(d.readInt16LE(i)));
       if (peak > 1000) (loud++, (quiet = 0));
       else if (loud) quiet++;
+      if (lines === 1 && loud === 3 && !quiet) {
+        app.send(JSON.stringify({ type: 'outTx', text: 'Oh, ' }));
+        app.send(voice.subarray(0, 24000 * 0.1 * 2));
+        app.send(JSON.stringify({ type: 'interrupted' }));
+        app.send(JSON.stringify({ type: 'turnComplete' }));
+      }
       if (loud > 5 && quiet >= 10) {
         loud = quiet = 0;
-        up.send(JSON.stringify({ clientContent: { turnComplete: true } }));
+        // (after being cut off it takes a real call's second and a bit to answer)
+        const wait = lines++ === 1 ? 1400 : 0;
+        setTimeout(() => up.send(JSON.stringify({ clientContent: { turnComplete: true } })), wait);
       }
     });
     app.on('close', () => up.close());
@@ -494,12 +505,18 @@ test('a clip of himself moving, a test call, conversation checks; then changed t
   assert.deepEqual(call.errors, []);
   assert.equal(call.turns.length, 2);
   for (const t of call.turns) {
-    assert.equal(t.he_said, 'Hello Sam, lovely to hear you.');
     assert.equal(t.he_heard, 'hello bear');
-    assert.equal(t.started_while_she_talked, false);
     assert.ok(t.answer_after_ms > 0 && t.answer_after_ms < 3000, String(t.answer_after_ms));
-    assert.equal(t.his_seconds, 0.3);
   }
+  const [line1, line2] = call.turns;
+  assert.equal(line1.he_said, 'Hello Sam, lovely to hear you.');
+  assert.equal(line1.started_while_she_talked, false);
+  assert.equal(line1.his_seconds, 0.3);
+  // He jumped in on her second line and was cut off: the call still waited for his real answer once she stopped.
+  assert.equal(line2.he_said, 'Oh, Hello Sam, lovely to hear you.');
+  assert.equal(line2.started_while_she_talked, true);
+  assert.equal(line2.interrupted, 1);
+  assert.equal(line2.his_seconds, 0.4);
   assert.ok(call.measured.seconds > 1.5, String(call.measured.seconds));
   assert.match(call.listener, /sounds natural/);
   assert.ok(seen[1].parts.some((p) => p.inlineData?.mimeType === 'audio/wav'), 'he hears the call');

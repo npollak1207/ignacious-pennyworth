@@ -945,7 +945,8 @@ async function herLine(j, text) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': gate.token },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: `Say this the way a young woman talks to a friend on the phone, naturally: ${text}` }] }],
+        // (the same shape as his own speech prompt: a bare direction in front of the words gets read out loud)
+        contents: [{ role: 'user', parts: [{ text: `# AUDIO PROFILE: a young woman, on the phone to a friend\n## DIRECTOR'S NOTES\nDelivery: natural and conversational, an everyday phone call, never reading aloud. Say exactly the words of the transcript and nothing else.\n## TRANSCRIPT\n${text}` }] }],
         generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
       }),
       signal: AbortSignal.timeout(60_000),
@@ -982,7 +983,7 @@ async function testCall(j, { lines = [], label = '', question = '' } = {}) {
   const turns = said.map((t) => ({ she_said: t, he_heard: '', he_said: '', answer_after_ms: null, started_while_she_talked: false, interrupted: 0, his_seconds: 0 }));
   const herTrack = [];
   const hisTrack = [];
-  const ev = { ready: false, done: 0, errors: [] };
+  const ev = { ready: false, answeredAt: 0, doneAt: 0, errors: [] };
   let rate = 24000;
   let cur = -1;
   let herEnd = 0;
@@ -991,19 +992,21 @@ async function testCall(j, { lines = [], label = '', question = '' } = {}) {
   gate.callOpen = true;
   const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/live`);
   ws.on('message', (data, isBinary) => {
-    const now = Date.now();
+    const at = Date.now();
     if (isBinary) {
       const pcm = Buffer.from(data);
       const dur = pcm.length / 2 / rate;
       // played as her phone plays it: in order, in real time, starting when it arrives
-      const start = Math.max(now, playEnd);
+      const start = Math.max(at, playEnd);
       playEnd = start + dur * 1000;
       hisTrack.push({ at: start - t0, pcm, rate });
       const tr = turns[cur];
       if (tr) {
-        if (tr.answer_after_ms === null) {
-          tr.answer_after_ms = herEnd ? now - herEnd : null;
-          if (!herEnd) tr.started_while_she_talked = true;
+        // (his answer is counted from when she stopped, even if he had started, and been cut off, while she talked)
+        if (!herEnd) tr.started_while_she_talked = true;
+        else if (tr.answer_after_ms === null) {
+          tr.answer_after_ms = at - herEnd;
+          ev.answeredAt = at;
         }
         tr.his_seconds = +(tr.his_seconds + dur).toFixed(2);
       }
@@ -1020,7 +1023,7 @@ async function testCall(j, { lines = [], label = '', question = '' } = {}) {
     else if (m.type === 'inTx' && turns[cur]) turns[cur].he_heard += m.text || '';
     else if (m.type === 'outTx' && turns[cur]) turns[cur].he_said += m.text || '';
     else if (m.type === 'interrupted' && turns[cur]) turns[cur].interrupted++;
-    else if (m.type === 'turnComplete') ev.done++;
+    else if (m.type === 'turnComplete') ev.doneAt = at;
     else if (m.type === 'error') ev.errors.push(clip(`${m.message || ''} ${m.detail || ''}`.trim(), 240));
   });
   const until = async (ok, ms) => {
@@ -1051,13 +1054,14 @@ async function testCall(j, { lines = [], label = '', question = '' } = {}) {
     for (let i = 0; i < her.length && Date.now() - t0 < LIMITS.callSeconds * 1000; i++) {
       cur = i;
       herEnd = 0;
-      const before = ev.done;
+      ev.answeredAt = 0;
       const pcm = her[i];
       herTrack.push({ at: Date.now() - t0, pcm });
       await paced(Math.ceil(pcm.length / CH), (k) => Buffer.from(pcm.buffer, pcm.byteOffset + k * CH * 2, Math.min(CH, pcm.length - k * CH) * 2));
       herEnd = Date.now();
-      // quiet until he has answered and finished saying it (and a breath more), or 25 s
-      await paced(1250, () => quiet, () => ev.done > before && Date.now() > playEnd + 700);
+      // quiet until he has answered her (after she stopped, not a start she talked over) and finished saying
+      // it, and a breath more; or 25 s
+      await paced(1250, () => quiet, () => ev.answeredAt && ev.doneAt > ev.answeredAt && Date.now() > playEnd + 700);
     }
   } catch (e) {
     ev.errors.push(clip(e.message, 240));
@@ -1077,8 +1081,12 @@ async function testCall(j, { lines = [], label = '', question = '' } = {}) {
     const o = Math.max(0, Math.round((p.at / 1000) * RATE));
     for (let i = 0; i < p.s.length && o + i < total; i++) mix[o + i] += p.s[i] * p.gain;
   }
+  // (where both talk at once the sum can go past full scale: the whole call is turned down to fit, not clipped)
+  let peak = 1;
+  for (let i = 0; i < total; i++) peak = Math.max(peak, Math.abs(mix[i]));
+  const fit = Math.min(1, 31000 / peak);
   const out = Buffer.alloc(total * 2);
-  for (let i = 0; i < total; i++) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(mix[i]))), i * 2);
+  for (let i = 0; i < total; i++) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(mix[i] * fit))), i * 2);
   const wav = pcmToWav(out, RATE);
   const k = (j.soundCount = (j.soundCount || 0) + 1);
   fs.writeFileSync(path.join(j.dir, 'shots', `v${k}.wav`), wav);
@@ -1549,9 +1557,9 @@ async function tool(j, name, a = {}) {
     case 'give_up':
       keepLessons(j, a.lessons);
       j.status = 'failed';
-      j.summary = clip(a.reason, 1200);
+      j.summary = clip(a.reason || 'no reason given', 1200);
       j.done = true;
-      feed(j, 'note', `stopped: ${a.reason}`);
+      feed(j, 'note', `stopped: ${a.reason || 'no reason given'}`);
       return { ok: true };
     default:
       return { error: `There is no tool called ${name}.` };
