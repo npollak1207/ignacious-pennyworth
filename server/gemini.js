@@ -106,6 +106,7 @@ export async function quickText({ prompt, system, model, maxOutputTokens = 800, 
 const ttsCache = new Map();
 const TTS_BACKUPS = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
 const ttsResting = new Map();
+export const speechRestingUntil = (m) => ttsResting.get(m) || 0;
 const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation from southern England, never American' };
 // A plain "say this in a British accent:" prefix gets read out loud, and the language code alone is not
 // enough (slangy lines come out American). Director's notes above a TRANSCRIPT heading are followed and never
@@ -131,7 +132,7 @@ const TONES = {
   focused: 'calm and clear',
 };
 const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
-function speechPrompt(text, cfg, { tone, her } = {}) {
+export function speechPrompt(text, cfg, { tone, her } = {}) {
   const note = ACCENT_NOTES[cfg.accent];
   const feel = TONES[tone];
   const said = cleanHer(her);
@@ -154,13 +155,16 @@ function keepSpeech(key, out) {
   ttsCache.set(key, out);
   if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value);
 }
-// A quota (429) or a model that is gone (404) rests that speech model until Google says it resets.
-function restSpeech(m, e) {
+// A quota (429) or a model that is gone (404) rests that speech model until Google says it resets. Without a
+// time from Google: a per-minute limit (10 a minute on Tier 1) rests it a minute, a daily one an hour, a missing
+// model a day. (Resting the quick models longer than needed sends him to the slow backup: 6 s before a word.)
+export function restSpeech(m, e) {
   const msg = String(e?.message || e);
   if (!/429|quota|RESOURCE_EXHAUSTED|404|not found/i.test(msg)) return false;
-  const wait = +(/retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1] || 600);
+  const told = /retryDelay"?:\s*"?(\d+)s/.exec(msg)?.[1];
+  const wait = told ? +told + 2 : /404|not found/i.test(msg) ? 86400 : /per ?day|PerDay|daily/i.test(msg) ? 3600 : 65;
   ttsResting.set(m, Date.now() + Math.min(wait, 86400) * 1000);
-  log('speech model resting', m, `${Math.round(wait / 60)} min`);
+  log('speech model resting', m, wait < 120 ? `${wait} s` : `${Math.round(wait / 60)} min`);
   return true;
 }
 

@@ -32,8 +32,8 @@ export async function api(path, body, method) {
 }
 
 // Reads a POST that answers with Server-Sent Events.
-export async function streamPost(path, body, onEvent) {
-  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+export async function streamPost(path, body, onEvent, { signal } = {}) {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -152,7 +152,8 @@ function layerClosed(el) {
 function setInert() {
   const top = layers.at(-1)?.el;
   const app = $('#app');
-  if (app) app.inert = !!top || !$('#lock')?.hidden;
+  // The chat (data-keeps-app) sits beside him rather than over him: he and the room stay usable while it is open.
+  if (app) app.inert = layers.some((l) => !('keepsApp' in l.el.dataset)) || !$('#lock')?.hidden;
   for (const l of layers) l.el.inert = l.el !== top;
 }
 function wireLayers() {

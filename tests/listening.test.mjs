@@ -81,3 +81,23 @@ test('nothing is cued while he is the one talking', () => {
   const { started } = run([[0.3, 'Ignacious hahaha ']], { levels: [[0, 3]], until: 5, listening: false });
   assert.equal(started.length, 0);
 });
+
+test('his eyes stay put at any frame rate (they flew off and vanished at the 20 fps of a background window)', async () => {
+  const { Spring } = await import('../public/js/world/bear/util.js');
+  for (const dt of [1 / 120, 1 / 60, 1 / 24, 1 / 20, 1 / 12]) {
+    const eye = new Spring(0, 1500, 0.95);
+    eye.t = 0.4;
+    let worst = 0;
+    for (let i = 0; i < 600; i++) worst = Math.max(worst, Math.abs(eye.step(dt)));
+    assert.ok(Math.abs(eye.x - 0.4) < 1e-3, `dt 1/${Math.round(1 / dt)} settles (x ${eye.x})`);
+    assert.ok(worst < 0.5, `dt 1/${Math.round(1 / dt)} does not overshoot wildly (${worst})`);
+  }
+  // a bad number never sticks
+  const s = new Spring(0, 260, 0.95);
+  s.t = NaN;
+  s.step(1 / 60);
+  assert.ok(Number.isFinite(s.x));
+  s.t = 0.2;
+  for (let i = 0; i < 120; i++) s.step(1 / 60);
+  assert.ok(Math.abs(s.x - 0.2) < 1e-3);
+});

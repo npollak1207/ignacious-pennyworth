@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map</title>
+<!-- The map on a places card: Google's map with a numbered pin for each place he found (js/map-frame.js).
+     Its own page, so Google's script never runs in the app itself (see MAP_CSP in server/index.js). -->
+<style>
+  html, body { margin: 0; height: 100%; background: #e9e4da; font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #241d18; }
+  #map { position: absolute; inset: 0; }
+  .pin { position: absolute; transform: translate(-50%, -100%); cursor: pointer; border: 0; padding: 0; background: none; }
+  .pin b { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: #3a2c22; box-shadow: 0 2px 6px rgba(0,0,0,.35); border: 2px solid #fffaf1; transition: transform .2s, background .2s; }
+  .pin b i { transform: rotate(45deg); font: 700 13px/1 system-ui, sans-serif; font-style: normal; color: #fffaf1; }
+  .pin.on { z-index: 5; }
+  .pin.on b { background: #a2462e; transform: rotate(-45deg) scale(1.22); }
+  .pin:focus-visible b { outline: 3px solid #c9a25e; outline-offset: 2px; }
+  .info { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 10px; align-items: center; padding: 9px 10px 9px 12px; border-radius: 14px; background: #fffaf1; box-shadow: 0 4px 16px rgba(0,0,0,.22); }
+  .info[hidden] { display: none; }
+  .info .t { flex: 1; min-width: 0; }
+  .info .n { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .info .m { font-size: 12.5px; color: #5d5047; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .info .open { color: #2f6b45; font-weight: 700; }
+  .info .closed { color: #a2462e; font-weight: 700; }
+  .info a { flex: none; padding: 8px 12px; border-radius: 999px; background: #3a2c22; color: #fffaf1; text-decoration: none; font-weight: 600; font-size: 13px; }
+  .info button { flex: none; width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(36,29,24,.07); color: #5d5047; font-size: 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Map of the places"></div>
+<div class="info" id="info" hidden></div>
+<script type="module" src="/js/map-frame.js"></script>
+</body>
+</html>

@@ -224,10 +224,8 @@ export function setupExtras(app, { startVoice, startCamera, addPicture }) {
     else if (q.get('talk')) prompt(`Talk to ${app.nick}`, () => startVoice());
     else if (q.get('camera')) prompt(`Show ${app.nick} something`, () => (startVoice(), setTimeout(startCamera, 600)));
     else if (q.get('doc')) app.attachDoc(q.get('doc'));
-    else if (q.get('type')) {
-      $('#typeBar').classList.remove('hidden');
-      setTimeout(() => $('#typeInput').focus(), 100);
-    } else return;
+    else if (q.get('type')) app.openChat({ type: true });
+    else return;
     history.replaceState(history.state, '', location.pathname);
   };
   // A notification tapped while the app was already open (the service worker passes it on).

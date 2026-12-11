@@ -45,13 +45,19 @@ export class Spring {
     this.z = z;
   }
   step(dt) {
-    // Semi-implicit Euler in two half steps keeps stiff springs stable at 1/20 s frames.
-    const h = dt * 0.5;
-    for (let i = 0; i < 2; i++) {
-      const a = this.k * (this.t - this.x) - 2 * this.z * Math.sqrt(this.k) * this.v;
+    // Semi-implicit Euler in small enough steps to stay stable: a step longer than about 1/w (w = sqrt(k))
+    // makes a stiff spring grow instead of settle. (Two half steps were not enough for the eyes, k 1500, at
+    // the 1/20 s frames of a background window: they flew off to infinity and vanished.)
+    const w = Math.sqrt(this.k);
+    const n = Math.max(2, Math.ceil((dt * w) / 0.5));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      const a = this.k * (this.t - this.x) - 2 * this.z * w * this.v;
       this.v += a * h;
       this.x += this.v * h;
     }
+    // A bad number (NaN, infinity) must not stick for good: settle at the target instead.
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.v)) this.set(Number.isFinite(this.t) ? this.t : 0);
     return this.x;
   }
   set(v) {

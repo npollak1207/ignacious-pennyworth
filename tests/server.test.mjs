@@ -205,3 +205,17 @@ test(
     }
   },
 );
+
+test('the map on a places card runs in its own page: only it may load Google, and its key needs a login', async () => {
+  const app = await get('/');
+  assert.doesNotMatch(app.headers['content-security-policy'], /googleapis/, 'the app itself never loads Google scripts');
+  const map = await get('/map.html');
+  assert.equal(map.status, 200);
+  assert.match(map.headers['content-security-policy'], /script-src 'self' https:\/\/maps\.googleapis\.com https:\/\/maps\.gstatic\.com/);
+  assert.match(map.headers['content-security-policy'], /frame-ancestors 'self'/);
+  assert.equal(map.headers['referrer-policy'], 'origin');
+  assert.equal((await get('/api/maps/key')).status, 401);
+  // no key on this computer: the app is told there is no map, and the card keeps its plain list
+  assert.equal((await authed('/api/maps/key')).status, 404);
+  assert.equal((await authed('/api/state')).json.maps, false);
+});

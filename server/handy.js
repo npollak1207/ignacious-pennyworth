@@ -73,7 +73,7 @@ export function addToCalendar({ title = '', start = '', end = '', minutes, place
 
 // ---------- real places (Google Places) ----------
 export const placesReady = () => !!process.env.GOOGLE_PLACES_KEY;
-const FIELDS = ['id', 'displayName', 'formattedAddress', 'rating', 'userRatingCount', 'currentOpeningHours.openNow', 'currentOpeningHours.weekdayDescriptions', 'nationalPhoneNumber', 'websiteUri', 'googleMapsUri', 'priceLevel', 'primaryTypeDisplayName'].map((f) => `places.${f}`).join(',');
+const FIELDS = ['id', 'displayName', 'formattedAddress', 'rating', 'userRatingCount', 'currentOpeningHours.openNow', 'currentOpeningHours.weekdayDescriptions', 'nationalPhoneNumber', 'websiteUri', 'googleMapsUri', 'priceLevel', 'primaryTypeDisplayName', 'location'].map((f) => `places.${f}`).join(',');
 // In words, so it reads right in any country.
 const PRICE = { PRICE_LEVEL_FREE: 'Free', PRICE_LEVEL_INEXPENSIVE: 'Inexpensive', PRICE_LEVEL_MODERATE: 'Moderate', PRICE_LEVEL_EXPENSIVE: 'Expensive', PRICE_LEVEL_VERY_EXPENSIVE: 'Very expensive' };
 
@@ -113,6 +113,8 @@ export async function findPlaces({ query = '', open_now = false } = {}, { fetchI
       phone: s(p.nationalPhoneNumber, 40),
       website: /^https:\/\//.test(p.websiteUri || '') ? p.websiteUri : '',
       maps: /^https:\/\//.test(p.googleMapsUri || '') ? p.googleMapsUri : '',
+      // where it is, for the map on her card
+      ...(Number.isFinite(p.location?.latitude) && Number.isFinite(p.location?.longitude) ? { lat: +p.location.latitude.toFixed(6), lng: +p.location.longitude.toFixed(6) } : {}),
       directions: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.displayName?.text || ''} ${p.formattedAddress || ''}`.trim())}&destination_place_id=${encodeURIComponent(p.id || '')}`,
     };
   });

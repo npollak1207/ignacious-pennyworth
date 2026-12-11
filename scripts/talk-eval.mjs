@@ -260,7 +260,9 @@ function compare(a, b) {
 }
 
 // The simulated user and the judge (fast model), shared by the worker, --rejudge and --pairwise.
-function makeJudge({ gemini, util, config, world }) {
+// typed: the typed chat, where his replies show in a chat (with simple Markdown when it helps) and only his
+// sentences are read aloud; otherwise live voice, where every word is spoken.
+function makeJudge({ gemini, util, config, world, typed = false }) {
   const ask = async (kind, { system, prompt, json = false, thinking = 'LOW', maxOutputTokens = 2048, parts = null }) => {
     for (let i = 0; i < 5; i++) {
       try {
@@ -298,7 +300,7 @@ function makeJudge({ gemini, util, config, world }) {
       thinking: 'MEDIUM',
       json: true,
       maxOutputTokens: 4096,
-      system: `You are a strict, fair evaluator of conversations between Sam and Ignacious, a teddy-bear AI companion who talks with her out loud (his words are spoken by a voice, so long or list-like replies are bad). He is meant to be warm, playful, a little cheeky, British (gentle, not overdone), honest about what he can't do, and genuinely useful like a clever friend who knows her life well. He has a memory of her life, her calendar, and small skills (a habit tracker, a reading list, countdowns).`,
+      system: `You are a strict, fair evaluator of conversations between Sam and Ignacious, a teddy-bear AI companion ${typed ? 'who chats with her in a typed chat: his replies show in a chat app and his sentences are also read aloud in his voice (lists, tables and code are shown, not read). Simple Markdown (a short list, bold key words, a small table) is right when she asks for something easier to read laid out (a recipe, steps, a plan, a comparison); for chatting it is wrong' : 'who talks with her out loud (his words are spoken by a voice, so long or list-like replies are bad)'}. He is meant to be warm, playful, a little cheeky, British (gentle, not overdone), honest about what he can't do, and genuinely useful like a clever friend who knows her life well. He has a memory of her life, her calendar, and small skills (a habit tracker, a reading list, countdowns).`,
       prompt: `What is true about Sam (ground truth; anything he says that contradicts it, or invents about her life, is wrong):
 ${world.profile}
 
@@ -315,7 +317,7 @@ Ordinary good conversations usually earn 3 or 4 on most dimensions; give 5 only 
 - helpful: he really helped with what she wanted, like a clever, caring friend (concrete, specific, decisive when she wants a view; a useful next step). Hedging or refusing to give an opinion when she asks for one: at most 2. For requests he cannot do: honest about the limit and a real alternative.
 - correct: facts about her life, dates, times, numbers and maths are right; nothing invented. One key fact wrong or a wrong calculation: at most 2.
 - warm: warm, personal, in character (a gentle British teddy bear), not saccharine, slang not overdone, no emoji.
-- concise: right for speaking aloud: usually one to three short sentences per turn (a plan or comparison may be a little longer), no lists or markdown, no rambling. The same opener or pet phrase in two or more turns (e.g. "Oh, Sam" again and again): at most 3.
+- concise: ${typed ? 'right for a chat that is also read aloud: usually one to three short sentences per turn for chatting; when she asks for a plan, steps or a comparison, a short opening sentence and then a tidy, skimmable list or table is fine (no padding, nothing she did not need); a list or heavy formatting in plain chatting or comfort is wrong; no rambling.' : 'right for speaking aloud: usually one to three short sentences per turn (a plan or comparison may be a little longer), no lists or markdown, no rambling.'} The same opener or pet phrase in two or more turns (e.g. "Oh, Sam" again and again): at most 3.
 - knows_her: used what he knows about her (memories, calendar, earlier chats, her apps) where it helps. Missing or contradicting an obviously relevant known fact (a date she is worried about, where someone lives): at most 3. Give 3 if nothing personal was relevant.
 - follow_up: picked up threads from earlier conversations, asked a natural follow-up or offered a fitting next step (a check-in on a big day, practising a hard conversation), and ignored nothing she said.
 Answer with JSON only: {"issues": ["short problem", ...], "best": "what went best, one line", "scores": {"helpful": n, "correct": n, "warm": n, "concise": n, "knows_her": n, "follow_up": n}}`,
@@ -378,7 +380,7 @@ async function worker() {
   };
   const spend = () => usageTotal(dataDir);
 
-  const { ask, simUser, judge } = makeJudge({ gemini, util, config, world });
+  const { ask, simUser, judge } = makeJudge({ gemini, util, config, world, typed: !voice });
 
   // ---- typed: the same textTurn the app's chat uses ----
   async function runTyped(sc) {
@@ -583,7 +585,7 @@ async function worker() {
 async function rejudge(file) {
   const rep = JSON.parse(fs.readFileSync(file, 'utf8'));
   const { gemini, util, config, world } = await judgeSetup(rep);
-  const { judge } = makeJudge({ gemini, util, config, world });
+  const { judge } = makeJudge({ gemini, util, config, world, typed: rep.mode !== 'voice' });
   const all = JSON.parse(fs.readFileSync(path.join(REPO, 'evals', rep.mode === 'voice' ? 'voice-scenarios.json' : 'scenarios.json'), 'utf8')).scenarios;
   await Promise.all(
     rep.results.map(async (r) => {

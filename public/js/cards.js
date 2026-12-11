@@ -19,6 +19,8 @@ async function copy(text, btn) {
   } catch {}
 }
 const phone = () => matchMedia('(pointer: coarse)').matches;
+// Set by the app from /api/state: maps is on when the computer has a map key.
+export const cardOptions = { maps: false };
 
 // ---------- a little Markdown (reports; the same small part the server's documents use) ----------
 function inline(s, cite) {
@@ -37,8 +39,23 @@ export function mdHtml(md, cite) {
     if (table) out.push(`<table>${table.map((r, i) => `<tr>${r.map((c) => `<${i ? 'td' : 'th'}>${inline(c, cite)}</${i ? 'td' : 'th'}>`).join('')}</tr>`).join('')}</table>`);
     list = table = null;
   };
+  let code = null; // lines of a ``` block
   for (const l of String(md || '').split('\n')) {
     let m;
+    if (/^\s*```/.test(l)) {
+      if (code) {
+        out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+        code = null;
+      } else {
+        close();
+        code = [];
+      }
+      continue;
+    }
+    if (code) {
+      code.push(l);
+      continue;
+    }
     if (/^\s*\|.*\|\s*$/.test(l)) {
       const cells = l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
       if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
@@ -64,6 +81,7 @@ export function mdHtml(md, cite) {
     else out.push(`<p>${inline(l, cite)}</p>`);
   }
   close();
+  if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); // still being written
   return out.join('');
 }
 
@@ -132,15 +150,20 @@ function eventCard(el, item) {
     </div>`;
 }
 
+// A map of them (map.html, Google's map in its own frame) above the list, with the same numbers on its pins as on
+// the list. It loads only when the card scrolls into view. Tapping a pin marks the place in the list; tapping a
+// place's name shows it on the map.
 function placesCard(el, item) {
   const c = item.card || {};
   const stars = (r) => (r ? `<span class="cp-rating">${r.toFixed(1)}<span class="cp-star" aria-hidden="true">★</span></span>` : '');
+  const mapped = cardOptions.maps && item.id && (c.places || []).some((p) => Number.isFinite(p.lat));
   el.innerHTML = `
     <div class="cd-head"><span class="cd-kicker">${esc(c.query)}</span></div>
-    <ol class="cp-list">${(c.places || [])
+    ${mapped ? `<div class="cp-map" data-map="${esc(item.id)}"><iframe src="/map.html#${encodeURIComponent(item.id)}" loading="lazy" title="Map of the places" referrerpolicy="origin"></iframe></div>` : ''}
+    <ol class="cp-list${mapped ? ' numbered' : ''}">${(c.places || [])
       .map(
-        (p) => `<li class="cp-place">
-          <div class="cp-name">${esc(p.name)}</div>
+        (p, n) => `<li class="cp-place" data-n="${n}">
+          <div class="cp-name">${mapped ? `<button type="button" class="cp-num" aria-label="Show ${esc(p.name)} on the map">${n + 1}</button>` : ''}<span>${esc(p.name)}</span></div>
           <div class="cp-meta">${[p.type && esc(p.type), p.rating && `${stars(p.rating)}${p.ratings ? ` <span class="cp-n">(${p.ratings.toLocaleString()})</span>` : ''}`, p.price && esc(p.price)].filter(Boolean).join(' · ')}</div>
           ${p.open != null || p.today ? `<div class="cp-hours"><span class="${p.open ? 'cp-open' : 'cp-closed'}">${p.open === true ? 'Open now' : p.open === false ? 'Closed now' : ''}</span>${p.today ? ` ${esc(p.today)}` : ''}</div>` : ''}
           <div class="cp-addr">${esc(p.address)}</div>
@@ -218,6 +241,36 @@ function herDocCard(el, item) {
   el.innerHTML = `<a class="cdoc her" ${f ? `href="${esc(f.url)}" target="_blank" rel="noopener"` : ''}>
       <div class="cdoc-icon cdoc-${kind}" aria-hidden="true"><span>${FORMAT[kind]}</span></div>
       <div class="cdoc-info"><div class="cdoc-title">${esc(item.name || item.title)}</div><div class="cdoc-meta">You shared this</div></div></a>`;
+}
+
+// The map frames talk back: a pin she tapped marks that place in the card's list; a map that could not load goes.
+// (Only in a page: the tests load this file in Node for mdHtml.)
+if (typeof document !== 'undefined') wireMaps();
+function wireMaps() {
+  addEventListener('message', (e) => {
+    if (e.origin !== location.origin || typeof e.data?.type !== 'string' || !e.data.type.startsWith('brumm-map-')) return;
+    for (const box of document.querySelectorAll(`.cp-map[data-map="${CSS.escape(String(e.data.id || ''))}"]`)) {
+      if (box.querySelector('iframe')?.contentWindow !== e.source) continue;
+      const card = box.closest('.card-item') || box.parentElement;
+      if (e.data.type === 'brumm-map-failed') {
+        box.remove();
+        card.querySelector('.cp-list')?.classList.remove('numbered');
+        for (const b of card.querySelectorAll('.cp-num')) b.remove();
+      } else if (e.data.type === 'brumm-map-pick') {
+        for (const li of card.querySelectorAll('.cp-place')) li.classList.toggle('picked', +li.dataset.n === +e.data.n);
+      }
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const num = e.target.closest?.('.cp-num, .cp-list.numbered .cp-name');
+    if (!num) return;
+    const li = num.closest('.cp-place');
+    const card = li.closest('.card-item') || li.parentElement.parentElement;
+    const frame = card.querySelector('.cp-map iframe');
+    if (!frame?.contentWindow) return;
+    for (const x of card.querySelectorAll('.cp-place')) x.classList.toggle('picked', x === li);
+    frame.contentWindow.postMessage({ type: 'brumm-map-focus', n: +li.dataset.n }, location.origin);
+  });
 }
 
 export const CARDS = { message: messageCard, event: eventCard, places: placesCard, report: reportCard, document: documentCard, doc: herDocCard };

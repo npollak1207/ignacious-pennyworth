@@ -18,6 +18,8 @@ import { openShared } from './share-ui.js';
 import { setupWarmVoice } from './voice-warm.js';
 import { initTalk } from './talk-ui.js';
 import { renderMedia, remember as rememberMedia, openViewer } from './media-ui.js';
+import { cardOptions } from './cards.js';
+import { plainText, spokenText } from './speech-text.js';
 import { setupExtras } from './extras.js';
 
 const app = {
@@ -82,7 +84,8 @@ chatCard()?.addEventListener(
   { passive: true },
 );
 const cardEmpty = () => !$('#herLine').textContent.trim() && !$('#bearLine').textContent.trim() && !$('#chatMedia').childElementCount && !$('#herPics').childElementCount;
-app.caption = (who, text, { append = false } = {}) => {
+// chat: false when the chat gets the words another way (his typed replies, with their formatting).
+app.caption = (who, text, { append = false, chat = true } = {}) => {
   const el = who === 'her' ? $('#herLine') : $('#bearLine');
   el.textContent = append ? (el.textContent + text).replace(/\s+/g, ' ').trimStart() : text;
   // Her new words start a new exchange: what he showed for the last one leaves the card (it stays in the history).
@@ -91,7 +94,7 @@ app.caption = (who, text, { append = false } = {}) => {
     $('#herPics').replaceChildren();
   }
   $('#bubble').classList.toggle('empty', cardEmpty());
-  app.talk?.live(who, el.textContent, { append });
+  if (chat) app.talk?.live(who, el.textContent, { append });
   if (who === 'her' && !append) cardPinned = true;
   requestAnimationFrame(() => {
     const c = chatCard();
@@ -216,10 +219,17 @@ function speechStream(text, how = {}) {
 }
 // how: { voice } another voice than the saved one (the Hear it button in Settings), { tone } one of his moods
 // (how it should sound), { her } what she just said (so the delivery fits it).
-app.speak = (text, mood, how = {}) => {
+// hooks.onVoice: called once, when the first of his voice for this line plays (typed replies show their words then).
+app.speak = (text, mood, how = {}, hooks = {}) => {
   if (!text) return Promise.resolve();
   if (mood) app.bear.setMood(mood);
   const gen = sayGen;
+  let voiced = false;
+  const voice = () => {
+    if (voiced) return;
+    voiced = true;
+    hooks.onVoice?.();
+  };
   const opts = Object.fromEntries(Object.entries({ tone: mood, ...how }).filter(([, v]) => v));
   const sound = speechStream(text, opts);
   const hold = () => {
@@ -233,8 +243,14 @@ app.speak = (text, mood, how = {}) => {
       if (c.fallback) {
         // Streaming did not work: the whole sentence instead.
         const audio = await api('/api/tts', { text, ...opts }).catch(() => null);
-        if (audio?.data && gen === sayGen) await app.audio.playEncoded(audio.data).catch(() => 0);
-      } else app.audio.playPCM(c.pcm, c.rate);
+        if (audio?.data && gen === sayGen) {
+          voice();
+          await app.audio.playEncoded(audio.data).catch(() => 0);
+        }
+      } else {
+        app.audio.playPCM(c.pcm, c.rate);
+        voice();
+      }
       hold();
     }
     // The next sentence is queued to start straight after this one ends; hushing him ends the wait at once.
@@ -263,6 +279,7 @@ function micUi() {
   b.classList.toggle('connecting', app.session.connecting);
   b.setAttribute('aria-label', app.session.on ? 'Stop talking' : `Talk to ${app.nick}`);
   $('#btnCam').classList.toggle('on', !!app.cam);
+  composerUi();
 }
 
 // opts.call: she is answering a call he planned (moments.js), so his hello is about why he rang.
@@ -460,6 +477,92 @@ function watchTyping() {
 // ---------- typed chat ----------
 // His moods that also say how a line should sound (the server has a phrase for each).
 const SPOKEN_TONES = new Set(['happy', 'excited', 'love', 'sad', 'curious', 'thinking', 'shy', 'surprised', 'sleepy', 'drowsy', 'proud', 'silly', 'focused']);
+// His typed reply is spoken, so its words appear when his voice starts, not a second before it.
+// - The caption over the room is paced like subtitles: about his speaking pace, a little ahead, whole words.
+// - The chat shows the whole reply so far at once (it is for reading) and then streams the rest.
+// If his voice is slow to start or does not come, the words show anyway after REVEAL_WAIT_MS. With his voice off
+// (the chat's speaker button) they show straight away. A tap on him (hush) shows the rest at once.
+const REVEAL_CPS = 16;
+const REVEAL_WAIT_MS = 1800;
+function revealer(onStart, { quiet = false } = {}) {
+  let full = ''; // his reply as written (with any Markdown), for the chat
+  let plain = ''; // the same as plain words, for the caption
+  let upTo = 0; // characters of the caption shown
+  let mode = quiet ? 'all' : 'waiting'; // waiting -> pacing (his voice started) -> all
+  let t0 = 0;
+  let from = 0;
+  let timer = null;
+  let wait = null;
+  let started = false;
+  const hushAt = sayGen;
+  const draw = () => {
+    // Whole words only.
+    let end = Math.min(plain.length, Math.floor(upTo));
+    if (end < plain.length) {
+      const sp = plain.slice(end).search(/\s/);
+      end = sp < 0 ? plain.length : end + sp;
+    }
+    app.caption('bear', plain.slice(0, end).replace(/\s+/g, ' ').trim(), { chat: false });
+  };
+  const chat = () => full && app.talk?.live('bear', full);
+  const begin = () => {
+    clearTimeout(wait);
+    if (!started) {
+      started = true;
+      onStart?.();
+    }
+  };
+  const step = () => {
+    if (sayGen !== hushAt) return r.all();
+    upTo = from + ((performance.now() - t0) / 1000) * REVEAL_CPS;
+    draw();
+    if (upTo >= plain.length) {
+      timer = null;
+      return;
+    }
+    timer = setTimeout(step, 90);
+  };
+  const r = {
+    get waiting() {
+      return mode === 'waiting' && !!full;
+    },
+    set(text) {
+      full = text;
+      plain = plainText(text);
+      if (mode === 'all') {
+        begin();
+        upTo = plain.length;
+        draw();
+        return chat();
+      }
+      if (mode === 'pacing') {
+        chat();
+        if (!timer) step();
+      }
+      if (mode === 'waiting' && !wait) wait = setTimeout(() => r.all(), REVEAL_WAIT_MS);
+    },
+    voice() {
+      if (mode !== 'waiting') return;
+      begin();
+      mode = 'pacing';
+      t0 = performance.now();
+      from = upTo;
+      chat();
+      step();
+    },
+    all() {
+      begin();
+      mode = 'all';
+      clearTimeout(timer);
+      timer = null;
+      upTo = plain.length;
+      draw();
+      chat();
+    },
+  };
+  return r;
+}
+
 app.send = async (text) => {
   text = (text || '').trim();
   const photos = app.photos.slice();
@@ -477,6 +580,7 @@ app.send = async (text) => {
   const images = photos.map((p) => ({ data: p.data, mime: p.mime }));
   const label = [text || (photos.length ? (photos.length > 1 ? `${photos.length} pictures` : 'A picture') : ''), ...docNames].filter(Boolean).join(' · ');
   if (app.session.ready && app.ws?.readyState === 1) {
+    app.talk?.herPics(photos, docNames);
     app.caption('her', label);
     showHerPics(photos);
     app.herTurnOpen = true;
@@ -490,21 +594,40 @@ app.send = async (text) => {
   const doing = app.bear.doing?.() || null;
   app.bear.expect?.();
   app.bear.herWords?.(`${text} `, nameWords());
+  app.talk?.herPics(photos, docNames);
   app.caption('her', label);
   showHerPics(photos);
   app.caption('bear', '');
+  app.talk?.typing(true);
   app.awaiting = true;
   app.setStatus('Thinking…');
+  const voiced = app.chatVoice !== false;
+  const stop = new AbortController();
+  app.replying = { stop };
+  composerUi();
   let shown = '';
   let pending = '';
   let sentence = '';
   let toSay = '';
   let tone = '';
+  let spokenFed = 0; // how much of what he says aloud has gone into sentence
+  // His words show as his voice starts (or after a moment without it); he stops "thinking" then too.
+  const words = revealer(() => (app.awaiting = false), { quiet: !voiced });
+  let lastPiece = Promise.resolve();
   // He says the whole reply in one go, so it flows like one thought in one voice (sentence by sentence, the
   // voice shifted between sentences). A long one (a story) goes in paragraph-sized pieces, so he starts soon.
   const sayNow = () => {
-    if (toSay.trim()) app.speak(toSay.trim(), null, { tone, her: text });
+    if (voiced && toSay.trim() && !stop.signal.aborted) lastPiece = app.speak(toSay.trim(), null, { tone, her: text }, { onVoice: () => words.voice() });
     toSay = '';
+  };
+  // Only his sentences are said: a list, table or code he wrote is for reading (speech-text.js). Whole lines
+  // only until the end, so what is said never changes once it has been handed over.
+  const feedSpeech = (final) => {
+    const said = spokenText(final ? shown : shown.slice(0, shown.lastIndexOf('\n') + 1));
+    if (said.length > spokenFed) {
+      sentence += (spokenFed ? ' ' : '') + said.slice(spokenFed).trimStart();
+      spokenFed = said.length;
+    }
   };
   const flushSentence = (force) => {
     const m = force ? [sentence, sentence] : /^([\s\S]*?[.!?…]["')\]]?)(\s+[\s\S]*)?$/.exec(sentence);
@@ -539,10 +662,9 @@ app.send = async (text) => {
           pending = pending.slice(pending.length - hold);
         }
         if (out) {
-          app.awaiting = false;
           shown += out;
-          sentence += out;
-          app.caption('bear', shown.replace(/\s+/g, ' ').trim());
+          words.set(shown);
+          if (out.includes('\n')) feedSpeech(false);
           if (/[.!?…]["')\]]?\s/.test(sentence)) flushSentence(false);
         }
       } else if (ev === 'fx') app.fx(d);
@@ -550,16 +672,46 @@ app.send = async (text) => {
         if (d.kind === 'budget') goSleepy();
         else toast(d.kind === 'busy' ? 'I\'m a little busy, try again in a moment' : 'Something went wrong');
       }
-    });
+    }, { signal: stop.signal });
+    feedSpeech(true);
+    // Nothing to say aloud (it was all a list): a few words of it instead of silence.
+    if (!spokenFed && shown.trim() && voiced) sentence = plainText(shown).split('\n')[0].slice(0, 200);
     if (sentence.trim()) flushSentence(true);
     sayNow();
+    // When he has finished saying it, all of it is showing (whatever the pace).
+    lastPiece.then(() => words.all());
   } catch {
-    toast('Could not reach the server');
+    words.all();
+    if (!stop.signal.aborted) toast('Could not reach the server');
   } finally {
-    app.awaiting = false;
+    app.talk?.typing(false);
+    // Still about to speak: he keeps his thinking look until his voice (or his words) start.
+    if (!words.waiting) app.awaiting = false;
     if (!app.sleepy) app.setStatus(app.session.on ? 'Listening' : 'Tap to talk');
+    lastPiece.finally(() => {
+      if (app.replying?.stop === stop) app.replying = null;
+      composerUi();
+    });
   }
 };
+// The Stop button: no more of this reply, written or said.
+app.stopReply = () => {
+  app.replying?.stop.abort();
+  app.hush();
+  app.replying = null;
+  app.awaiting = false;
+  composerUi();
+};
+// The typing box's round button: Talk (empty), Send (something to send), Stop (while he answers).
+function composerUi() {
+  const bar = $('#typeBar');
+  if (!bar) return;
+  const has = !!$('#typeInput').value.trim() || app.photos.length + app.docs.length > 0;
+  bar.classList.toggle('has-text', has);
+  bar.classList.toggle('busy', !!app.replying && !has);
+  bar.classList.toggle('voice-on', !!app.session.on);
+}
+app.composerUi = composerUi;
 
 // ---------- pictures she sends: from the camera, her photos or files, dropped on the window, or pasted ----------
 const MAX_PICS = 6;
@@ -598,6 +750,7 @@ function renderChips() {
   const any = app.photos.length + app.docs.length > 0;
   box.classList.toggle('hidden', !any);
   $('#typeBar').classList.toggle('has-pics', any);
+  composerUi();
 }
 function addPhoto(p) {
   if (app.photos.length >= MAX_PICS) return toast(`Up to ${MAX_PICS} pictures at a time`);
@@ -628,8 +781,7 @@ app.attachDoc = async (id) => {
     if (it.kind !== 'doc') return;
     app.docs.push({ name: it.name || it.title || 'document', id: it.id, ready: Promise.resolve() });
     renderChips();
-    $('#typeBar').classList.remove('hidden');
-    $('#typeInput').focus();
+    app.openChat({ type: true });
   } catch {
     toast('That document could not be opened');
   }
@@ -680,7 +832,7 @@ async function takeFiles(files) {
   const list = all.filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name || ''));
   const docs = all.filter((f) => !list.includes(f) && (isDoc(f) || /\.doc$/i.test(f.name || '')));
   if (!list.length && !docs.length) return false;
-  $('#typeBar').classList.remove('hidden');
+  app.openChat({ type: true });
   for (const f of docs) addDoc(f);
   for (const f of list.slice(0, MAX_PICS - app.photos.length)) {
     const p = await readPicture(f);
@@ -884,6 +1036,7 @@ async function boot() {
     return;
   }
   app.state = st;
+  cardOptions.maps = !!st.maps;
   app.bear = await makeBear();
   timeOfDay();
   app.skills = new Skills(app);
@@ -891,10 +1044,11 @@ async function boot() {
   app.notices = new Notices(app);
   app.panels = new Panels(app);
   app.talk = initTalk(app);
-  // the conversation card opens the whole conversation
-  $('#chatMore').onclick = () => app.talk.open();
+  // The chat: from the keyboard button (ready to type), the conversation card, or anything she adds to send.
+  app.openChat = (opts) => app.talk.open(opts);
+  $('#chatMore').onclick = () => app.openChat();
   $('#chatCard').addEventListener('click', () => {
-    if (!document.body.classList.contains('app-open')) app.talk.open();
+    if (!document.body.classList.contains('app-open')) app.openChat();
   });
   app.room = new Room(app);
   app.applyName(st.bearName);
@@ -904,7 +1058,7 @@ async function boot() {
   timeOfDay();
   if (st.bedtime?.on) app.setBedtime(st.bedtime);
   if (st.outfit) app.bear.setOutfit(st.outfit);
-  setupExtras(app, { startVoice, startCamera, addPicture: (p) => ($('#typeBar').classList.remove('hidden'), addPhoto(p), $('#typeInput').focus()) });
+  setupExtras(app, { startVoice, startCamera, addPicture: (p) => (addPhoto(p), app.openChat({ type: true })) });
   app.setTimers(st.timers);
   setTimeout(() => app.notices.load(), 900);
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
@@ -949,27 +1103,29 @@ async function boot() {
 
   // controls
   $('#btnMic').onclick = $('#runnerMic').onclick = () => (app.session.on ? endVoice() : startVoice());
-  $('#btnType').onclick = () => {
-    const bar = $('#typeBar');
-    bar.classList.toggle('hidden');
-    if (!bar.classList.contains('hidden')) $('#typeInput').focus();
-  };
+  $('#btnType').onclick = () => app.openChat({ type: true });
   $('#typeBar').onsubmit = (e) => {
     e.preventDefault();
     const v = $('#typeInput').value;
     $('#typeInput').value = '';
     fitTyping();
     app.send(v);
+    composerUi();
   };
-  // The typing box grows with what she writes (up to five lines, then it scrolls), so she can see all of it.
+  // The round button: talk out loud (nothing typed yet), or stop him (while he answers).
+  $('#typeMic').onclick = () => (app.session.on ? endVoice() : startVoice());
+  $('#typeStop').onclick = () => app.stopReply();
+  // The typing box grows with what she writes (up to eight lines, then it scrolls), so she can see all of it.
   // Enter sends; Shift+Enter starts a new line.
+  const MAX_TYPE = 8 * 22 + 18;
   const fitTyping = () => {
     const t = $('#typeInput');
     t.style.height = 'auto';
-    t.style.height = `${Math.min(t.scrollHeight, 5 * 22 + 18)}px`;
-    t.classList.toggle('scrolls', t.scrollHeight > 5 * 22 + 18);
+    t.style.height = `${Math.min(t.scrollHeight, MAX_TYPE)}px`;
+    t.classList.toggle('scrolls', t.scrollHeight > MAX_TYPE);
   };
   $('#typeInput').addEventListener('input', fitTyping);
+  $('#typeInput').addEventListener('input', composerUi);
   $('#typeInput').addEventListener('input', watchTyping);
   $('#typeInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1034,8 +1190,7 @@ async function boot() {
       toast(`Shown to ${app.nick}`);
     } else {
       addPhoto({ data, mime: 'image/jpeg' });
-      $('#typeBar').classList.remove('hidden');
-      $('#typeInput').focus();
+      app.openChat({ type: true });
       stopCamera();
     }
   };

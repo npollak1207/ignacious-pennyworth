@@ -102,6 +102,23 @@ const APP_CSP = [
   "base-uri 'none'",
 ].join('; ');
 
+// The map on a places card (public/map.html) runs Google's map script in its own small page, so only that page
+// allows Google's servers; the app itself stays on its own code. It sends its origin (not the page) to Google, so a
+// key limited to her app's address still works.
+const MAP_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://maps.googleapis.com https://maps.gstatic.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com",
+  "connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com data: blob:",
+  "frame-src https://*.google.com",
+  "worker-src blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
+
 function serveStatic(req, res, pathname) {
   let rel = pathname === '/' ? '/index.html' : pathname;
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
@@ -126,9 +143,10 @@ function serveStatic(req, res, pathname) {
     return true;
   }
   if (ext === '.html') {
-    headers['content-security-policy'] = APP_CSP;
-    headers['permissions-policy'] = 'microphone=(self), camera=(self), geolocation=()';
-    headers['referrer-policy'] = 'no-referrer';
+    const map = rel === '/map.html';
+    headers['content-security-policy'] = map ? MAP_CSP : APP_CSP;
+    headers['permissions-policy'] = map ? 'microphone=(), camera=(), geolocation=()' : 'microphone=(self), camera=(self), geolocation=()';
+    headers['referrer-policy'] = map ? 'origin' : 'no-referrer';
   }
   res.writeHead(200, headers);
   fs.createReadStream(file)
@@ -191,6 +209,7 @@ function state() {
     bedtime: bedtime(),
     timers: timersNow(),
     places: !!process.env.GOOGLE_PLACES_KEY,
+    maps: !!process.env.GOOGLE_MAPS_KEY,
     remote: remote(),
     keepAwake: c.keepAwake !== false,
   };
@@ -337,6 +356,11 @@ async function api(req, res, url, p, m) {
   if (p === '/api/code/languages' && m === 'GET') return sendJSON(res, 200, { languages: codeLanguages() });
 
   // A kitchen timer stopped from her screen.
+  // The map key, for the map page only (it is a browser key: Google's map script needs it in the page).
+  if (p === '/api/maps/key' && m === 'GET') {
+    if (!process.env.GOOGLE_MAPS_KEY) return sendJSON(res, 404, { error: 'No map key' });
+    return sendJSON(res, 200, { key: process.env.GOOGLE_MAPS_KEY }, { 'cache-control': 'no-store' });
+  }
   if (p === '/api/timers/cancel' && m === 'POST') {
     const body = await readBody(req);
     return sendJSON(res, 200, cancelTimer({ id: String(body.id || '') }));

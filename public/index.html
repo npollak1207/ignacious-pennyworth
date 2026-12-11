@@ -76,14 +76,6 @@
 
   <div class="cam-preview hidden" id="camWrap"><video id="camVideo" playsinline muted></video><button id="camSnap" class="snap" data-bn-aria="Show this to {n}" aria-label="Show this to Ignacious"><span data-icon="camera"></span></button></div>
 
-  <form id="typeBar" class="type-bar hidden" autocomplete="off">
-    <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
-    <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture or document" title="Add a picture or a document (or drop one here, or paste one)"><span data-icon="image"></span></button>
-    <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
-    <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*" multiple hidden>
-    <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
-    <button type="submit" class="send" aria-label="Send"><span data-icon="send"></span></button>
-  </form>
 
   <footer class="dock">
     <button class="round" id="btnCam" aria-label="Camera"><span data-icon="camera"></span></button>
@@ -192,14 +184,31 @@
   </div>
 </section>
 
-<!-- The whole conversation: everything the two of you have said, typed or spoken -->
-<section class="sheet tall" id="sheetTalk" aria-label="Your conversation" hidden>
+<!-- The chat: everything the two of you have said, typed or spoken, as one conversation, with the typing box.
+     On a phone he stays in view above it; on a computer it sits beside him. -->
+<section class="sheet chat-sheet" id="sheetTalk" aria-label="Chat" data-keeps-app hidden>
   <div class="sheet-card talk-sheet">
-    <div class="grab"></div>
-    <header class="sheet-head"><h2>You and <span data-bn>Ignacious</span></h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
-    <label class="talk-search"><span data-icon="list"></span><input id="talkSearch" aria-label="Find something you talked about" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
+    <header class="sheet-head chat-head">
+      <button class="chat-tool" data-close type="button" aria-label="Close the chat"><span data-icon="back"></span></button>
+      <h2 class="chat-name"><span data-bn>Ignacious</span></h2>
+      <button class="chat-tool" id="chatVoice" type="button" aria-pressed="true" aria-label="Read his replies aloud" title="Read his replies aloud"><span data-icon="speaker"></span></button>
+      <button class="chat-tool" id="chatFind" type="button" aria-expanded="false" aria-label="Find something you talked about" title="Find something you talked about"><span data-icon="search"></span></button>
+    </header>
+    <label class="talk-search hidden" id="talkSearchBox"><span data-icon="search"></span><input id="talkSearch" aria-label="Find something you talked about" type="search" placeholder="Find something you talked about" autocomplete="off" enterkeyhint="search"></label>
     <div id="talkList" class="talk-list" aria-live="polite"></div>
-    <button id="talkType" class="talk-type" type="button"><span data-icon="keyboard"></span><span>Say something</span></button>
+    <button id="chatDown" class="chat-down hidden" type="button" aria-label="Jump to the newest"><span data-icon="down"></span></button>
+    <div class="chat-foot">
+      <form id="typeBar" class="type-bar" autocomplete="off">
+        <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
+        <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture or document" title="Add a picture or a document (or drop one here, or paste one)"><span data-icon="image"></span></button>
+        <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
+        <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*" multiple hidden>
+        <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="2000" aria-label="Type to Ignacious"></textarea>
+        <button type="button" class="send talk-mic" id="typeMic" aria-label="Talk out loud instead" title="Talk out loud instead"><span data-icon="mic"></span></button>
+        <button type="submit" class="send" id="typeSend" aria-label="Send"><span data-icon="send"></span></button>
+        <button type="button" class="send stop" id="typeStop" aria-label="Stop him" title="Stop"><span data-icon="stop"></span></button>
+      </form>
+    </div>
   </div>
 </section>
 

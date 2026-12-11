@@ -79,6 +79,7 @@ test('find_places reads Google Places and gives open-now, hours and a directions
             websiteUri: 'https://lucias.example',
             googleMapsUri: 'https://maps.google.com/?cid=1',
             primaryTypeDisplayName: { text: 'Italian Restaurant' },
+            location: { latitude: 41.8790123456, longitude: -87.6301234567 },
           },
         ],
       }),
@@ -93,6 +94,8 @@ test('find_places reads Google Places and gives open-now, hours and a directions
   const p = r.item.card.places[0];
   assert.match(p.directions, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
   assert.equal(p.price, 'Moderate');
+  assert.deepEqual([p.lat, p.lng], [41.879012, -87.630123], 'where it is, for the map on her card');
+  assert.match(sent.opts.headers['X-Goog-FieldMask'], /places\.location/);
   assert.ok(handy.handyDeclarations().some((d) => d.name === 'find_places'));
   delete process.env.GOOGLE_PLACES_KEY;
   assert.ok(!handy.handyDeclarations().some((d) => d.name === 'find_places'), 'no key, no tool');
