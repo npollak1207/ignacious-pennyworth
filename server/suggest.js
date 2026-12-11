@@ -29,7 +29,15 @@ Answer with a JSON array of strings only.`;
       config: { responseMimeType: 'application/json', responseSchema: { type: 'ARRAY', items: { type: 'STRING' } }, maxOutputTokens: 200, thinkingConfig: { thinkingLevel: 'LOW' } },
     });
     record('suggest', model, resp.usageMetadata);
-    const arr = JSON.parse(textOf(resp) || '[]');
+    // (now and then the model puts a sentence before the list: take the list itself)
+    const raw = textOf(resp) || '[]';
+    let arr;
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      const m = /\[[\s\S]*\]/.exec(raw);
+      arr = m ? JSON.parse(m[0]) : [];
+    }
     return (Array.isArray(arr) ? arr : [])
       .map((x) => clip(String(x || '').replace(/\s+/g, ' ').replace(/^["'“]|["'”]$/g, '').trim(), 48))
       .filter((x) => x && x.split(' ').length <= 8)

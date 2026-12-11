@@ -640,7 +640,8 @@ export async function textTurn({ text, image, images, picIds, docIds, onDelta, f
     let stream;
     const tr = Date.now();
     const marks = {};
-    const req = (search) => hedged((signal) => ask(search, signal), HEDGE_MS).then(({ value, extra }) => ((hedgedTries += extra), value));
+    const kind = seeing || papers.length > 0 ? 'media' : round > 0 ? 'tools' : 'plain';
+    const req = (search) => hedged((signal) => ask(search, signal), hedgeAfter(kind)).then(({ value, extra }) => ((hedgedTries += extra), value));
     const ask = (search, signal) =>
       ai.models.generateContentStream({
         model,
@@ -681,6 +682,7 @@ export async function textTurn({ text, image, images, picIds, docIds, onDelta, f
     let usage;
     let saidThisRound = '';
     marks.open = Date.now() - tr;
+    if (!hedgedTries && kind === 'plain') noteOpen(marks.open);
     for await (const chunk of stream) {
       if (chunk.usageMetadata) usage = chunk.usageMetadata;
       marks.chunk ??= Date.now() - tr;
@@ -740,7 +742,23 @@ export async function textTurn({ text, image, images, picIds, docIds, onDelta, f
 const DEBUG = !!process.env.BEAR_DEBUG;
 // Typed replies usually start in 2-4 s (Google Search included); after 5 s with nothing, the same request is
 // sent again (see hedged in util.js).
-const HEDGE_MS = 5000;
+// A request that has not started answering by then is sent again and the first answer wins. Most replies
+// start in about 2.4 s, but now and then one hangs (one in six in a test, answered at 7.5 s with a 5 s wait;
+// the second request took the usual 2.5 s). So the wait follows how fast replies have been starting: about
+// 1.5 times the usual, never under 3 s or over 5 s. Pictures and documents take longer to read (7 s), and so
+// can the round after a tool call (5 s, as before).
+const opens = [];
+function noteOpen(ms) {
+  opens.push(ms);
+  if (opens.length > 20) opens.shift();
+}
+export function hedgeAfter(kind = 'plain') {
+  if (kind === 'media') return 7000;
+  if (kind === 'tools') return 5000;
+  if (opens.length < 3) return 3500;
+  const mid = [...opens].sort((a, b) => a - b)[Math.floor(opens.length / 2)];
+  return Math.round(Math.max(3000, Math.min(5000, mid * 1.5)));
+}
 
 function withTimeout(promise, ms, fallback) {
   return Promise.race([promise, new Promise((r) => setTimeout(() => r(fallback), ms).unref?.())]);
