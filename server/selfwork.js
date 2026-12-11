@@ -337,7 +337,8 @@ async function lookAtMe(j, { js = '', view = 'phone', wait_ms = 2500, shots = 1,
     const n = Math.max(0, Math.min(LIMITS.shots, Math.round(+shots || 0)));
     for (let i = 0; i < n; i++) {
       if (i) await sleep(Math.max(50, Math.min(5000, +every_ms || 600)));
-      const buf = await page.screenshot({ type: 'jpeg', quality: 72 });
+      // (Chrome hands back plain bytes, not a Buffer: their toString is a list of numbers, not base64.)
+      const buf = Buffer.from(await page.screenshot({ type: 'jpeg', quality: 72 }));
       const k = (j.shotCount = (j.shotCount || 0) + 1);
       fs.writeFileSync(path.join(j.dir, 'shots', `${k}.jpg`), buf);
       (j.shots ||= []).push({ n: k, view, label: clip(label, 120), at: Date.now() });

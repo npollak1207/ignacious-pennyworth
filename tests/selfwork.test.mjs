@@ -128,7 +128,9 @@ test('a piece of work: look, change, test, look again, finish; she is asked; it 
   const [look] = responses(seen[4]);
   assert.equal(look.value, '["bear3d"]');
   assert.deepEqual(look.pictures, [1]);
-  assert.ok(seen[4].parts.some((p) => p.inlineData?.mimeType === 'image/jpeg'));
+  const pic = seen[4].parts.find((p) => p.inlineData?.mimeType === 'image/jpeg');
+  assert.ok(pic, 'the picture goes to the model');
+  assert.match(pic.inlineData.data, /^\/9j\/[A-Za-z0-9+/]+=*$/, 'as base64 of a JPEG');
   // His commit, on his own branch, with his name; nothing in the live repo yet.
   assert.deepEqual(j.touched, ['public/greet.js']);
   assert.equal(j.restart, false);
