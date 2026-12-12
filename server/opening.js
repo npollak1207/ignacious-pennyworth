@@ -85,7 +85,18 @@ function film() {
   };
 }
 
-// Their song, if there is one (song.m4a / .mp3 / .wav): it plays under the photos instead of the waltz.
+// Their song, if there is one (song.m4a / .mp3 / .wav): from the lantern on it plays instead of the waltz.
+// In memories.json, "song": { "from": seconds into it to start } or { "land": the moment in it that should
+// arrive as the photo lands in its frame }, and "end": where in it the music finishes (the show waits for it).
+const secs = (x) => (Number.isFinite(+x) && +x >= 0 && +x < 3600 ? +x : null);
+function songTimes(s = {}) {
+  const out = { from: secs(s?.from) ?? 0 };
+  if (secs(s?.land) !== null) out.land = secs(s.land);
+  if (secs(s?.end) !== null) out.end = secs(s.end);
+  return out;
+}
+
+// Their song, if there is one (song.m4a / .mp3 / .wav).
 export function songFile() {
   for (const [f, mime] of [
     ['song.m4a', 'audio/mp4'],
@@ -192,7 +203,7 @@ export function openingShow() {
     lines: lines().map((l) => ({ id: l.id, text: l.text, tone: l.tone, url: rec[l.id] ? `/api/opening/voice/${l.id}.wav?v=${rec[l.id].key}` : null, seconds: rec[l.id]?.seconds ?? null })),
     score: score ? `/api/opening/${score.name}?v=${v(score.file)}` : null,
     film: fm ? { ...fm, url: `/api/opening/memories/film.mp4?v=${v(at('memories', 'film.mp4'))}` } : null,
-    song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, from: Math.max(0, +memories()?.song?.from || 0) } : null,
+    song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, ...songTimes(memories()?.song) } : null,
     framed: !!state().framedAt,
   };
 }

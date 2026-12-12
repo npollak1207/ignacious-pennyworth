@@ -12,6 +12,8 @@
 // frame. ?opening plays it and changes nothing; &t=45 starts there; &still holds that moment (for screenshots).
 import { $, api } from './ui.js';
 
+// When their song (if there is one) comes in: as the lights go down for the lantern.
+const SONG_IN = 43.0;
 // How long nothing pops up after the show (notices.js asks).
 const QUIET_AFTER = 4 * 60 * 1000;
 
@@ -104,7 +106,7 @@ class Show {
     o.setAttribute('aria-label', 'Opening night');
     o.innerHTML = `
       <div class="op-dark"></div>
-      <div class="op-follow"></div>
+      <div class="op-pool"></div>
       <div class="op-beamw"><div class="op-beam"></div></div>
       <canvas class="op-motes"></canvas>
       <div class="op-slides"></div>
@@ -245,6 +247,13 @@ class Show {
     this.dark = clamp((L.lights ? L.lights.at + L.lights.dur : 41) - 0.2, 40.2, 42.6);
     this.outro = Math.max(CUE.outro, L.welcome ? L.welcome.at + L.welcome.dur + 0.4 : 0);
     this.end = Math.max(CUE.end, this.outro + 3.3);
+    // their song: where in it the lantern starts (its `land` moment arrives as the photo lands in the frame),
+    // and the show lasts until its `end` (a few seconds more at most), so the music finishes, not stops
+    const sg = this.data?.song;
+    if (sg) {
+      this.songAt = Number.isFinite(sg.land) ? Math.max(0, sg.land - (CUE.land - SONG_IN)) : sg.from || 0;
+      if (Number.isFinite(sg.end)) this.end = clamp(SONG_IN + (sg.end - this.songAt), this.end, this.end + 10);
+    }
   }
 
   // Where a line would like to start. The two about the photos follow the slides: the first as the second
@@ -456,8 +465,23 @@ class Show {
     this.el.classList.remove('op-tuning');
     if (!this.data) return this.close();
     await this.whenReady();
-    if (ctx && ctx.state === 'running' && !this.still) this.playAudio(ctx, from);
-    else {
+    let sound = false;
+    if (ctx && ctx.state === 'running' && !this.still) {
+      try {
+        this.playAudio(ctx, from);
+        sound = true;
+      } catch (e) {
+        // (a show without its music is better than no show)
+        console.error('opening audio', e);
+        for (const s of this.sources) {
+          try {
+            s.stop();
+          } catch {}
+        }
+        this.sources = [];
+      }
+    }
+    if (!sound) {
       const t0 = performance.now() / 1000 - from;
       this.clock = () => (document.hidden ? this.t : performance.now() / 1000 - t0);
     }
@@ -485,28 +509,36 @@ class Show {
     this.t0 = t0;
     this.ctx = ctx;
     this.clock = () => ctx.currentTime - t0;
-    // the music (the waltz, and their song under the photos if there is one) all goes through one gain,
+    // the music (the waltz, and from the lantern on their song, if there is one) all goes through one gain,
     // which steps back while he talks
     const g = ctx.createGain();
     g.gain.value = 0.9;
     g.connect(ctx.destination);
     this.scoreGain = g;
+    // a fade from show time a to b; one already under way (starting part-way through) picks up where it is
     const fadeAt = (gain, a, b, from2, to2) => {
-      gain.setValueAtTime(from2, t0 + a);
-      gain.linearRampToValueAtTime(to2, t0 + b);
+      const now = ctx.currentTime;
+      const ta = t0 + a;
+      const tb = t0 + b;
+      if (tb <= now) return gain.setValueAtTime(to2, now);
+      if (ta < now) {
+        gain.setValueAtTime(from2 + (to2 - from2) * ((now - ta) / (tb - ta)), now);
+        return gain.linearRampToValueAtTime(to2, tb);
+      }
+      gain.setValueAtTime(from2, ta);
+      gain.linearRampToValueAtTime(to2, tb);
     };
-    const songIn = CUE.beam - 0.6;
-    const songOut = CUE.lift + 1.4;
+    const songIn = SONG_IN;
+    const songOut = this.end;
     if (this.score) {
       const src = ctx.createBufferSource();
       src.buffer = this.score;
       const swap = ctx.createGain();
       src.connect(swap).connect(g);
-      // with their song playing under the photos, the waltz steps aside until the photo flies to its frame
+      // with their song, the waltz gives way to it as the lights go down for the lantern
       if (this.song) {
         swap.gain.value = 1;
         fadeAt(swap.gain, songIn - 1.4, songIn + 1.0, 1, 0);
-        fadeAt(swap.gain, CUE.lift - 0.2, CUE.lift + 1.2, 0, 1);
       }
       src.start(t0 + Math.max(0, from), Math.max(0, from));
       this.sources.push(src);
@@ -518,9 +550,9 @@ class Show {
       sg.gain.value = 0;
       src.connect(sg).connect(g);
       fadeAt(sg.gain, songIn, songIn + 2.2, 0, 1);
-      fadeAt(sg.gain, CUE.lift - 0.4, songOut, 1, 0);
+      fadeAt(sg.gain, songOut - 3.2, songOut, 1, 0);
       const start = Math.max(from, songIn);
-      src.start(t0 + start, Math.max(0, (this.data.song.from || 0) + (start - songIn)));
+      src.start(t0 + start, Math.max(0, this.songAt + (start - songIn)));
       src.stop(t0 + songOut + 0.2);
       this.sources.push(src);
     }
@@ -724,13 +756,14 @@ class Show {
     this.set(q('.op-dark'), '--h1', `${Math.round(hole * 0.5)}px`);
     this.set(q('.op-dark'), '--h2', `${Math.round(hole * 1.25)}px`);
     this.set(q('.op-dark'), '--ha', (0.05 + 0.4 * lantern).toFixed(3));
-    // the follow spot from above, while he is on his own on stage
+    // the follow spot's warm pool on him, while he is on his own on stage
     const follow = smooth(CUE.open - 0.6, CUE.open + 0.8, t) * (1 - smooth(this.dark || 41, (this.dark || 41) + 1.4, t));
-    this.set(q('.op-follow'), 'opacity|f', follow.toFixed(3));
+    this.set(q('.op-pool'), 'opacity|f', follow.toFixed(3));
     if (follow > 0) {
-      const w = box.width * 0.5;
-      const top = this.tall ? 0.5 : 0.42;
-      this.set(q('.op-follow'), 'clip-path|f', `polygon(${(this.W * top - 18).toFixed(0)}px -10px, ${(this.W * top + 18).toFixed(0)}px -10px, ${(fx + w).toFixed(0)}px ${(box.bottom - box.height * 0.05).toFixed(0)}px, ${(fx - w).toFixed(0)}px ${(box.bottom - box.height * 0.05).toFixed(0)}px)`);
+      const d = Math.round(hole * 2.7);
+      this.set(q('.op-pool'), 'width|f', `${d}px`);
+      this.set(q('.op-pool'), 'height|f', `${d}px`);
+      this.set(q('.op-pool'), 'transform|f', `translate(${Math.round(fx - d / 2)}px, ${Math.round(fy - d / 2)}px)`);
     }
 
     // the magic lantern

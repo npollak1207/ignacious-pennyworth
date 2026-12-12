@@ -17,9 +17,10 @@
   --h1: 120px; --h2: 300px; --ha: .05;
   background: radial-gradient(circle at 50% 50%, rgba(7, 4, 3, var(--ha)) 0, rgba(7, 4, 3, var(--ha)) var(--h1), rgba(7, 4, 3, .965) var(--h2));
 }
-/* the follow spot from the gallery */
-.op-follow { position: absolute; inset: 0; opacity: 0; mix-blend-mode: screen; pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 238, 200, .02), rgba(255, 232, 186, .17) 85%, rgba(255, 232, 186, .08)); }
+/* the follow spot: only its pool of warm light on him, the way the audience sees one (no beam) */
+.op-pool { position: absolute; left: 0; top: 0; width: 10px; height: 10px; opacity: 0; mix-blend-mode: screen; pointer-events: none;
+  border-radius: 50%; will-change: transform, opacity;
+  background: radial-gradient(circle, rgba(255, 228, 180, .16), rgba(255, 222, 168, .09) 42%, rgba(255, 220, 160, 0) 70%); }
 
 /* the curtain: two halves of deep velvet, light falling on them from the front */
 .op-cur {
