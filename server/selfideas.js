@@ -1,10 +1,17 @@
-// His own ideas for himself: what would make him more use to her, thought up by him, the way the people who built
-// him would. (skill_ideas in gaps.js is about small apps he builds her; this is about his own code.)
+// His own ideas for himself: how to become better in every way (more alive, cleverer, able to do more, clearer,
+// more reliable, and better at improving himself), thought up by him, the way the people who built him would.
+// (skill_ideas in gaps.js is about small apps he builds her; this is about his own code.)
 //
-// Every few days he looks at what he has to go on: what she asked for that he could not do, what keeps going
-// wrong, what she keeps needing, which of his apps she opens, what he can already do (the README's list), her life,
-// and what came of his earlier ideas. Then he thinks of a few things to build into himself. She sees them as one
-// list and says yes to all of them, to some, or to none.
+// Every few days, first a checkup (a piece of work in selfwork.js that only looks): clips of his body standing,
+// talking and walking, his voice, a few messages to a copy of himself compared with how she really talks to him,
+// his screens at both sizes and his log, each area scored 1 to 5 with its evidence. Then he looks up what is new in
+// AI and companions on the web (once a week), and thinks of a list from all of it: the checkup (lowest scores
+// first), what she asked for that he could not do, what keeps going wrong, her life and what would delight her,
+// what is new, what he can already do (the README's list) and what changed in his code lately. At least two ideas
+// make him more alive, and a list covers at least four areas. A better way of working on himself that needs the
+// files that keep his self-programming safe becomes a written proposal for the people who look after him.
+// She sees the list (in the day: one he thought of at night waits for the morning) and says yes to all, some or
+// none; she can also ask him for ideas, or for a checkup.
 //
 // Then he builds them one at a time, on his own: each is a piece of work in selfwork.js (by the recipe in
 // docs/building-on-me.md; a big one becomes a plan, and since she already said yes to the idea, its steps just go
@@ -16,7 +23,7 @@ import { generate, models } from './workshop-ai.js';
 import { config } from './config.js';
 import { ROOT, dataPath, readJSON, writeJSON, readBody, sendJSON, clip, log } from './util.js';
 import { spendToday } from './gemini.js';
-import { routine, deliver } from './moments.js';
+import { deliver } from './moments.js';
 import { history } from './memory.js';
 import { similarity } from './lessons.js';
 import { gaps, needsBrief } from './gaps.js';
@@ -33,7 +40,11 @@ const SIZE_USD = { small: 2, medium: 3.5, large: 3.5 };
 // In the day he only starts when she has not written to him for this long (work and her chats share the model).
 const QUIET_MS = 20 * 60_000;
 // A new list of ideas: at most this often, and only when the last one is answered and few are left to build.
-const EVERY_MS = 6 * 86400_000;
+const EVERY_MS = 4 * 86400_000;
+// A checkup before a new list, unless he had one this recently.
+const CHECKUP_EVERY_MS = 4 * 86400_000;
+// What is new in AI and companions, looked up on the web at most this often.
+const NEWS_EVERY_MS = 7 * 86400_000;
 const WAIT_MS = 7 * 86400_000;
 const DAY_MS = 86400_000;
 
@@ -162,7 +173,20 @@ function material(now) {
     .slice(0, 6)
     .map((n) => `- ${clip(n.sample || n.text || n.key, 140)}`)
     .join('\n');
-  return `WHAT YOU CAN ALREADY DO (the list of what is in you)
+  const check = load().checkups?.at(-1);
+  const checkup = check
+    ? `${when(check.at)}. ${check.summary || ''}\nScores (1 poor to 5 wonderful): ${Object.entries(check.scores || {})
+        .map(([k, v]) => `${k} ${v}`)
+        .join(', ') || 'none given'}\n${check.findings.map((f) => `- [${f.area}${f.score ? ` ${f.score}/5` : ''}] ${f.what} (evidence: ${f.evidence})${f.idea ? ` Idea: ${f.idea}` : ''}`).join('\n')}`
+    : '- none yet';
+  const news = load().news;
+  return `YOUR LATEST CHECKUP (you looked at yourself: clips of your body, your voice, how you talk, your screens, your log)
+${clip(checkup, 6000)}
+
+WHAT IS NEW IN AI AND COMPANIONS (from the web, ${news ? when(news.at) : 'not looked up yet'})
+${clip(news?.text || '- nothing looked up yet', 3000)}
+
+WHAT YOU CAN ALREADY DO (the list of what is in you)
 ${clip(ideasHooks.abilities() || '(unknown)', 12000)}
 
 WHAT CHANGED IN YOUR CODE LATELY (newest first; what was dealt with here is done)
@@ -190,39 +214,63 @@ ${work || '- none yet'}`;
 }
 
 // ---------- thinking of ideas ----------
-const SYSTEM = (c) => `You are ${c.bearName || 'a teddy bear'}, a teddy-bear companion who lives in an app on ${c.herName || 'her'}'s phone and computer. You can change your own code (a Node.js server and a browser app; you work on a copy, check it with tests and pictures of yourself, and a reviewer reads it). Right now you are deciding what to build into yourself next, the way a thoughtful engineer and designer who cares about her would: what would make you genuinely more use to her, every day.`;
-const ASK = `Think of 3 to 6 things to build into yourself (best first).
+const SYSTEM = (c) => `You are ${c.bearName || 'a teddy bear'}, a teddy-bear companion who lives in an app on ${c.herName || 'her'}'s phone and computer. You can change your own code (a Node.js server and a browser app with a 3D room and a 3D body; you work on a copy, check it with tests and pictures of yourself, and a reviewer reads it). Right now you are deciding what to build into yourself next, the way the best engineers and designers who care about her would. You want to become better in every way: more alive (how you move, look, sound and talk, and an inner life of your own), cleverer, able to do more for her, more reliable, and better at improving yourself. Not only fixing what went wrong: imagining what you could become.`;
+const ASK = `Think of 4 to 8 things to build into yourself (best first), across the areas:
+- body, face, voice, talk: being more alive (breathing and weight, eyes that look at her, expressions that follow your words, a voice with feeling, talking like a friend with moods, opinions and days of your own, reacting while she talks);
+- mind: being cleverer (thinking harder when it matters, checking your answers, remembering her life well, noticing what she needs before she asks);
+- abilities: new things you can do for her and with her (useful, or simply delightful for someone with her life);
+- screens and reliability: everything clear and quick, nothing broken;
+- self: getting better at improving yourself (your measuring tools, your tests and conversation cases, how you look at and hear yourself).
+
+Draw on everything: your checkup (the lowest scores first), what she could not get, what keeps going wrong, her life and what would delight her, what is new in AI, and what the best companion you can imagine would do. At least two ideas make you more alive; cover at least four areas; complaints are only one source.
 
 Each one:
-- comes from the evidence above (say which): something she asked for that you could not do, something that keeps going wrong, a need that keeps coming up, or something in her life you could help with better. A real gap beats a nice-to-have.
+- says where it comes from (why): a checkup finding, a gap, her life, something new in AI, or what a wonderful companion would do.
 - is not something you can already do (check the list), unless it is broken or awkward now; then it is a fix.
 - is not already dealt with: a gap from before a change in your code that addressed it (see what changed lately, with dates) is done. Only propose it again if she ran into it after that change.
 - can be built in your own code with what you have: no new packages, nothing put on the internet, no new paid accounts or keys (you may use Google's models, the Maps and Places keys, and her Google account if it is connected).
 - never weakens a safety: logins, her approvals, privacy, the sandboxes, what skills may do; nothing that watches her beyond what she switched on; nothing about other people's private data.
-- is sized honestly: small (one tool or one screen), medium (a tool and a screen), large (several parts: you will do it in steps). At most one large.
+- is sized honestly: small (one tool or one screen), medium (a tool and a screen), large (several parts: you will do it in steps). At most two large.
+- self: you cannot change the files that keep your self-programming safe (server/selfwork.js, server/selfideas.js, docs/building-on-me.md, the sandboxes and the guard). For a better way of working on yourself that needs them, the idea is a proposal: you write it up as docs/proposals/<short-name>.md for the people who look after you (what to change, why, and how to check it) and set "proposal": true.
 - is not one of your earlier ideas, and not like one she said no to.
 
 for_her: one warm, plain sentence about what she would notice (no technical words).
 why: the evidence, in a sentence.
 goal: your brief for yourself, like a good ticket: what to build, where it plugs in (the parts named in the list), how she uses it (in chat, by voice, on a screen), what to check (tests, and pictures at phone and wide sizes), and what not to touch.
 
-Answer with JSON only: {"ideas": [{"title": "3-7 words", "for_her": "...", "why": "...", "goal": "...", "size": "small" | "medium" | "large"}]}`;
+Answer with JSON only: {"ideas": [{"title": "3-7 words", "area": "body" | "face" | "voice" | "talk" | "mind" | "abilities" | "screens" | "reliability" | "self", "for_her": "...", "why": "...", "goal": "...", "size": "small" | "medium" | "large", "proposal": false}]}`;
+
+// A new list is due: none waits for her, the last is a few days old, and little she said yes to is left to build.
+function ideasDue(now) {
+  const last = load().rounds.at(-1);
+  if (waitingRound()) return false;
+  if (last && now - last.at < EVERY_MS) return false;
+  return allIdeas().filter((i) => i.state === 'approved').length < 2;
+}
 
 let thinking = false;
+// The note about a new list: titles only (a note is short); what each means for her is on the list it opens.
+async function tellRound(round) {
+  delete round.held;
+  save();
+  const ideas = round.ideas;
+  const shown = ideas.slice(0, 6).map((i) => `• ${clip(i.title, 60)}`);
+  if (ideas.length > 6) shown.push(`• and ${ideas.length - 6} more`);
+  await ideasHooks.deliver({
+    kind: 'note',
+    text: `I have been thinking about how to become more alive, cleverer and more use to you. I would like to build ${ideas.length === 1 ? 'this' : `these ${ideas.length} things`} into myself:\n${shown.join('\n')}\nShall I? Say yes to all, or pick.`,
+    action: { type: 'open_self', ideas: true },
+  });
+}
 // A new list of ideas, if one is due (or she asked: force). Returns the round, or null.
-export async function thinkOfIdeas({ force = false } = {}) {
+export async function thinkOfIdeas({ force = false, hold = false } = {}) {
   const c = config();
   if (c.selfWork === false || thinking) return null;
   const now = ideasHooks.now();
   const d = load();
   const last = d.rounds.at(-1);
   const waiting = waitingRound();
-  if (!force) {
-    if (waiting) return null;
-    if (last && now - last.at < EVERY_MS) return null;
-    // (still plenty she said yes to that is not built yet)
-    if (allIdeas().filter((i) => i.state === 'approved').length >= 2) return null;
-  }
+  if (!force && !ideasDue(now)) return null;
   if (ideasHooks.spendLeft() < 1) return null;
   thinking = true;
   try {
@@ -253,9 +301,12 @@ export async function thinkOfIdeas({ force = false } = {}) {
       // (not one he had before, or one already in this list)
       if ([...before, ...ideas].some((i) => similarity(words, `${i.title} ${i.forHer}`) >= 0.55)) continue;
       const size = ['small', 'medium', 'large'].includes(x.size) ? x.size : 'medium';
-      if (size === 'large' && ideas.some((i) => i.size === 'large')) continue;
-      ideas.push({ id: newId('i'), title, forHer, why: clip(String(x?.why || ''), 400), goal, size, state: 'proposed', tries: 0 });
-      if (ideas.length >= 6) break;
+      if (size === 'large' && ideas.filter((i) => i.size === 'large').length >= 2) continue;
+      const area = selfwork.AREAS.includes(x.area) ? x.area : 'abilities';
+      // (a better way of working on himself that needs his protected files: he writes it up for the people who look after him)
+      const proposal = x.proposal === true || (area === 'self' && /server\/self(work|ideas)\.js|building-on-me|self-guard|sandbox/.test(goal));
+      ideas.push({ id: newId('i'), title, area, forHer, why: clip(String(x?.why || ''), 400), goal, size: proposal ? 'small' : size, ...(proposal ? { proposal: true } : {}), state: 'proposed', tries: 0 });
+      if (ideas.length >= 8) break;
     }
     if (!ideas.length) {
       log('thought about what to build into myself: nothing new');
@@ -264,17 +315,12 @@ export async function thinkOfIdeas({ force = false } = {}) {
     // (an old list she never answered: those ideas are let go)
     if (waiting) for (const i of waiting.ideas) if (i.state === 'proposed') i.state = 'expired';
     if (waiting) waiting.answeredAt = now;
-    const round = { id: newId('r'), at: now, ideas };
+    const round = { id: newId('r'), at: now, ideas, ...(hold ? { held: true } : {}) };
     d.rounds.push(round);
     save();
     log('ideas for myself', ideas.map((i) => i.title).join('; '));
-    // (titles in the note, which is kept short; what each would mean for her is on the list it opens)
-    const list = ideas.map((i) => `• ${i.title}`).join('\n');
-    await ideasHooks.deliver({
-      kind: 'note',
-      text: `I have been thinking about what would make me more use to you. I would like to build ${ideas.length === 1 ? 'this' : `these ${ideas.length} things`} into myself:\n${list}\nShall I? Say yes to all, or pick.`,
-      action: { type: 'open_self', ideas: true },
-    });
+    // (thought of at night: she hears in the morning)
+    if (!hold) await tellRound(round);
     return round;
   } catch (e) {
     log('thinking of ideas for myself failed', clip(e.message, 160));
@@ -311,7 +357,7 @@ export function answerIdeas({ build = [], skip = [] } = {}) {
 const quiet = (now) => now - ideasHooks.lastHerAt() >= QUIET_MS;
 // What he tells himself about an idea (and what went wrong the last time, if it is a second try).
 const goalFor = (i) =>
-  `${i.goal}\n\nWhat she will notice (as you told her): ${i.forHer}\nWhy: ${i.why || '(see above)'}\nSize: ${i.size}${i.size === 'large' ? ' (if it is too big for one go, propose_plan: she already said yes to the idea, so the plan goes ahead without asking her again)' : ''}.${
+  `${i.proposal ? 'This is a proposal, not a change: the files it is about keep your self-programming safe, and you cannot change them. Write it up as docs/proposals/<short-name>.md for the people who look after you: what to change and where, why (your evidence), how to check it, and what could go wrong. Change nothing else.\n\n' : ''}${i.goal}\n\nWhat she will notice (as you told her): ${i.forHer}\nWhy: ${i.why || '(see above)'}\nSize: ${i.size}${i.size === 'large' ? ' (if it is too big for one go, propose_plan: she already said yes to the idea, so the plan goes ahead without asking her again)' : ''}.${
     i.lastTry ? `\n\nYou tried this before and it did not work out: ${i.lastTry}\nLearn from that: find a smaller, surer way.` : ''
   }`;
 
@@ -447,19 +493,117 @@ function takenOut(j) {
 }
 
 // Every quarter of an hour: finished work waiting to go in by itself, and the next idea.
-export async function ideasTick() {
+export async function ideasTick({ night = false } = {}) {
   sync();
   for (const i of allIdeas()) {
     if (i.state !== 'ready' || !i.auto) continue;
     const j = W().selfJobs().find((x) => x.id === (i.current || i.job) && x.status === 'ready');
     if (j) await putIn(i, j);
   }
-  return nextIdea();
+  return ownWork({ night });
+}
+
+// ---------- his checkup ----------
+// Her hour of the day (her timezone): lists thought of at night are told to her in the day.
+const localHour = (now) => +new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: config().timezone || undefined }).format(new Date(now));
+const daytime = (now) => {
+  const h = localHour(now);
+  return h >= 9 && h < 21;
+};
+
+// How she really talks with him lately (their last exchanges), for the part of the checkup about how he talks.
+function recentTalk() {
+  return history()
+    .slice(-24)
+    .map((e) => `${e.role === 'user' ? 'She' : 'You'}: ${clip(String(e.text || '').replace(/\s+/g, ' '), 220)}`)
+    .join('\n');
+}
+function checkupGoal() {
+  const last = load().checkups?.at(-1);
+  return `Look at yourself in every area and report what you find (report_findings), as someone who wants you to be wonderful would.
+
+How she really talks with you lately (your last exchanges: compare how you sound in them with a dear friend):
+${recentTalk() || '- nothing yet'}
+
+What she could not get from you lately:
+${datedGaps() || '- nothing'}
+
+Your last checkup, to compare with: ${last ? `${when(last.at)}: ${last.summary} Scores: ${Object.entries(last.scores || {}).map(([k, v]) => `${k} ${v}`).join(', ')}` : 'none yet'}`;
+}
+
+// Starts a checkup (a piece of work that only looks), when he is free and the day's budget allows.
+export function startCheckup({ night = false, force = false } = {}) {
+  if (config().selfWork === false) return { ok: false, why: 'off' };
+  if (W().activeJob()) return { ok: false, why: 'busy' };
+  const now = ideasHooks.now();
+  if (!night && !force && !quiet(now)) return { ok: false, why: 'she is talking to me' };
+  const cap = Math.min(1.5, ideasHooks.spendLeft() - (night ? 1 : 2));
+  if (cap < 0.75) return { ok: false, why: 'budget' };
+  const r = W().startJob({ goal: checkupGoal(), origin: 'checkup', checkup: true, capUsd: +cap.toFixed(2), what: 'A checkup: how alive, clever and able I am' });
+  if (!r.ok) return r;
+  load().checkupStarted = { at: now, job: r.job.id, night, force };
+  save();
+  return { ok: true, started: 'checkup' };
+}
+
+// When a checkup ends (selfwork.js): what he found is kept, and becomes his next list of ideas.
+export async function checkupEnded(j) {
+  const d = load();
+  const started = d.checkupStarted || {};
+  delete d.checkupStarted;
+  const now = ideasHooks.now();
+  if (j.status === 'checked' && j.findings?.length) {
+    (d.checkups ||= []).push({ at: now, job: j.id, findings: j.findings, scores: j.scores || {}, summary: j.summary || '' });
+    d.checkups = d.checkups.slice(-8);
+  } else d.checkupFailedAt = now;
+  save();
+  await whatsNew().catch((e) => log('looking up what is new failed', clip(e.message, 120)));
+  await thinkOfIdeas({ force: !!started.force, hold: !daytime(now) });
+}
+
+// What is new in AI and in companions like him, from the web (at most once a week).
+const NEWS_ASK = `Search the web for what is new in roughly the last three months that could make an AI companion more alive, cleverer or more useful. He is a talking 3D teddy bear in a web app (three.js for his body and room), built on Google's Gemini models (chat, live voice calls, speech, pictures). Look for: new Gemini models and API features (live voice, speech, vision, tools, memory), new ways to make 3D characters on the web feel alive (animation, faces, eyes, procedural motion), and what people love in AI companions and assistants. Answer with 8 to 12 short bullet points, each with its date and why it could matter for him. No links.`;
+export async function whatsNew() {
+  const d = load();
+  const now = ideasHooks.now();
+  if (d.news && now - d.news.at < NEWS_EVERY_MS) return d.news;
+  if (ideasHooks.spendLeft() < 1) return null;
+  const r = await ideasHooks.generate({ model: models().fast, prompt: NEWS_ASK, tools: [{ googleSearch: {} }], thinking: 'LOW', maxOutputTokens: 3000, kind: 'self-news' });
+  const text = clip(String(r.text || '').trim(), 3000);
+  if (text.length < 40) return null;
+  d.news = { at: now, text };
+  save();
+  return d.news;
+}
+
+// What he does on his own, every quarter of an hour and at night: tell her in the day about a list he thought of at
+// night; build the next idea she said yes to; or, when a new list is due, give himself a checkup first (unless he
+// had one lately), and think of the list from it.
+export async function ownWork({ night = false } = {}) {
+  const now = ideasHooks.now();
+  const last = load().rounds.at(-1);
+  if (last?.held && daytime(now)) await tellRound(last);
+  const d = load();
+  // (a checkup cut off by a restart never ended: it does not hold up the next list)
+  if (d.checkupStarted && !W().activeJob() && now - d.checkupStarted.at > 3 * 3600_000) {
+    delete d.checkupStarted;
+    d.checkupFailedAt = now;
+    save();
+  }
+  const b = nextIdea({ night });
+  if (b.why !== 'nothing to build' || !ideasDue(now) || d.checkupStarted) return b;
+  if (now - Math.max(d.checkups?.at(-1)?.at || 0, d.checkupFailedAt || 0) >= CHECKUP_EVERY_MS) {
+    const c = startCheckup({ night });
+    if (c.why !== 'budget') return c;
+  }
+  if (!night && !quiet(now)) return { ok: false, why: 'she is talking to me' };
+  const r = await thinkOfIdeas({ hold: !daytime(now) });
+  return r ? { ok: true, thought: r.ideas.length } : { ok: false, why: 'nothing new' };
 }
 
 // ---------- what she sees ----------
 const STATE_WORDS = { proposed: 'waiting for her', approved: 'she said yes; not built yet', declined: 'she said no', expired: 'she never answered', working: 'being built', ready: 'built, waiting for her', in: 'built and in', failed: 'did not work out', out: 'taken out again', discarded: 'built, but she did not want it in' };
-export const publicIdea = (i) => ({ id: i.id, title: i.title, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, at: i.approvedAt || null, inAt: i.inAt || null });
+export const publicIdea = (i) => ({ id: i.id, title: i.title, area: i.area || null, proposal: !!i.proposal, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, at: i.approvedAt || null, inAt: i.inAt || null });
 export function ideasState() {
   sync();
   const r = waitingRound();
@@ -474,18 +618,26 @@ export function ideasState() {
       .reverse()
       .slice(0, 8),
   ];
-  return { waiting: r ? { id: r.id, at: r.at, ideas: r.ideas.map(publicIdea) } : null, ideas: later.map(publicIdea), thinking, autoApply: config().selfAutoApply !== false };
+  const c = load().checkups?.at(-1);
+  return {
+    waiting: r ? { id: r.id, at: r.at, ideas: r.ideas.map(publicIdea) } : null,
+    ideas: later.map(publicIdea),
+    thinking,
+    autoApply: config().selfAutoApply !== false,
+    checkup: c ? { at: c.at, job: c.job, summary: c.summary, scores: c.scores, findings: c.findings.slice(0, 12) } : null,
+    checkingUp: !!load().checkupStarted,
+  };
 }
 
 // ---------- his tool, in conversation ----------
 export const selfIdeasDeclaration = {
   name: 'self_ideas',
   description:
-    'Your own ideas for building into yourself (your code: new abilities, fixes, screens), as opposed to skill_ideas (small apps). show: what you would like to build, and how the ones she said yes to are going. think: think of new ones now (when she asks what you would like to get better at, or what you could add to yourself). build: she says yes (ids, or all). skip: she does not want these (ids).',
+    'Your own ideas for building into yourself (your code: being more alive, cleverer, new abilities, screens, fixes), as opposed to skill_ideas (small apps). show: what you would like to build, how the ones she said yes to are going, and your last checkup. think: think of new ones now (when she asks what you would like to get better at, or what you could add to yourself). checkup: look at yourself in every area now (your body, voice, how you talk, your screens), then think of ideas from it (takes a while). build: she says yes (ids, or all). skip: she does not want these (ids).',
   parametersJsonSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['show', 'think', 'build', 'skip'] },
+      action: { type: 'string', enum: ['show', 'think', 'checkup', 'build', 'skip'] },
       ids: { type: 'array', items: { type: 'string' }, description: 'Which ideas (their ids), for build or skip' },
       all: { type: 'boolean', description: 'build: all of the ideas waiting for her' },
     },
@@ -495,11 +647,16 @@ export const selfIdeasDeclaration = {
 export const SELF_IDEAS_TOOLS = new Set(['self_ideas']);
 export async function runSelfIdeasTool(name, args = {}) {
   if (name !== 'self_ideas') return null;
-  const brief = (i) => ({ id: i.id, title: i.title, for_her: i.forHer, size: i.size, state: STATE_WORDS[i.state] || i.state });
+  const brief = (i) => ({ id: i.id, title: i.title, area: i.area, for_her: i.forHer, size: i.size, state: STATE_WORDS[i.state] || i.state });
   if (args.action === 'think') {
     const r = await thinkOfIdeas({ force: true });
     if (!r) return { ok: false, error: thinking ? 'You are already thinking about it.' : 'Nothing new came to you just now (or today’s budget is used up).' };
     return { ok: true, ideas: r.ideas.map(brief), note: 'Tell her the ideas in a sentence each and ask which she would like; a note with the list is in her notices too.' };
+  }
+  if (args.action === 'checkup') {
+    const r = startCheckup({ force: true });
+    if (!r.ok) return { ok: false, error: r.why === 'busy' ? 'You are in the middle of working on yourself; the checkup can come after.' : r.why === 'budget' ? 'Not enough of today’s budget is left for a checkup.' : 'You cannot start one right now.' };
+    return { ok: true, started: true, note: 'Your checkup runs in the background (10 to 30 minutes): you look at yourself, listen to yourself and talk to a copy of yourself, then think of ideas from it and tell her.' };
   }
   if (args.action === 'build' || args.action === 'skip') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).map(String);
@@ -508,7 +665,7 @@ export async function runSelfIdeasTool(name, args = {}) {
     return { ok: true, approved: r.approved, note: r.approved ? 'You build them one at a time, on your own, and tell her as each one goes in (she can take any of them out again).' : 'Noted: you will not offer those again.' };
   }
   const s = ideasState();
-  return { ok: true, waiting_for_her: s.waiting?.ideas.map(brief) || [], building: s.ideas.map(brief), puts_in_by_itself: s.autoApply };
+  return { ok: true, waiting_for_her: s.waiting?.ideas.map(brief) || [], building: s.ideas.map(brief), puts_in_by_itself: s.autoApply, last_checkup: s.checkup ? { summary: s.checkup.summary, scores: s.checkup.scores } : null };
 }
 
 // ---------- routes ----------
@@ -522,6 +679,10 @@ export async function selfIdeasRoutes(req, res, url, { isAuthed }) {
     const r = answerIdeas({ build: b.build === 'all' ? 'all' : b.build, skip: b.skip });
     return sendJSON(res, r.ok ? 200 : 409, { ...r, ...ideasState() }), true;
   }
+  if (p === '/api/self/ideas/checkup' && req.method === 'POST') {
+    const r = startCheckup({ force: true });
+    return sendJSON(res, r.ok ? 200 : 409, r.ok ? { ok: true } : { ok: false, error: r.why === 'busy' ? 'He is working on himself right now; the checkup can come after.' : r.why === 'budget' ? 'Not enough of today’s budget is left.' : 'Not right now.' }), true;
+  }
   if (p === '/api/self/ideas/think' && req.method === 'POST') {
     // (thinking takes a minute: the list arrives as a note, and on this screen)
     thinkOfIdeas({ force: true }).catch(() => {});
@@ -533,10 +694,10 @@ export async function selfIdeasRoutes(req, res, url, { isAuthed }) {
 export function initSelfIdeas() {
   selfwork.selfHooks.ideaEnded = ideaEnded;
   selfwork.selfHooks.ideaTakenOut = takenOut;
-  selfwork.selfHooks.nightIdea = () => nextIdea({ night: true });
-  routine('self-ideas', { at: '11:00', windowMin: 540, enabled: () => config().selfWork !== false, run: () => thinkOfIdeas() });
+  selfwork.selfHooks.checkupEnded = checkupEnded;
+  selfwork.selfHooks.nightIdea = () => ownWork({ night: true });
   const t = setInterval(() => ideasTick().catch((e) => log('building my ideas failed', e.message)), 15 * 60_000);
   t.unref?.();
 }
 
-export const _test = { reset: () => (data = null), load, findIdea, sync, quiet, goalFor, readmeAbilities, takenOut, material };
+export const _test = { reset: () => (data = null), load, findIdea, sync, quiet, goalFor, readmeAbilities, takenOut, material, daytime, ideasDue };

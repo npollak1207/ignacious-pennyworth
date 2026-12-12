@@ -1603,3 +1603,18 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .idea-row .linkish { margin-left: auto; }
 .idea-think { margin: 4px 0 12px; }
 .idea-queue li b { -webkit-line-clamp: 1; }
+.idea-chips { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.idea-area { font: 600 11px/1 var(--sans); letter-spacing: .04em; color: var(--forest); font-style: normal; padding: 5px 8px; border-radius: 999px; background: rgba(61, 90, 70, .1); white-space: nowrap; }
+/* His last checkup: a score per area (five dots), his pictures, and what he found. */
+.checkup-card { border-color: var(--forest); }
+.cu-scores { list-style: none; margin: 8px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; }
+.cu-scores li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
+.cu-dots { display: inline-flex; gap: 3px; }
+.cu-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.cu-dots i.on { background: var(--forest); }
+.cu-pics { display: flex; gap: 8px; margin: 8px 0; overflow-x: auto; }
+.cu-pics img { height: 120px; border-radius: 10px; border: 1px solid var(--line); flex: none; }
+.cu-found { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cu-found li { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.4; }
+.cu-found li b { font-weight: 600; font-size: 12.5px; color: var(--brass-text); }
+.cu-found li small { color: var(--ink-2); font-size: 12.5px; }

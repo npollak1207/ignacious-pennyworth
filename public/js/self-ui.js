@@ -21,6 +21,7 @@ const STATUS = {
   undone: 'Taken out',
   reverted: 'Taken out again',
   plan: 'A plan, in steps',
+  checked: 'A checkup',
 };
 const STEP = { waiting: 'Not started', working: 'Working on it', checking: 'Working on it', ready: 'Ready for you', applied: 'Put in', failed: 'Did not work out', stopped: 'Stopped', discarded: 'Not put in' };
 const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star', talk: 'chats', listen: 'ear', tool: 'wrench', review: 'shield', call: 'phone' };
@@ -30,6 +31,7 @@ const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // His own ideas for himself (server/selfideas.js): what each one is up to, in her words.
 const IDEA_SIZE = { small: 'Small', medium: 'Medium', large: 'Big: in steps' };
+const AREA = { body: 'His body', face: 'His face', voice: 'His voice', talk: 'How he talks', mind: 'Cleverer', abilities: 'Something new', screens: 'Screens', reliability: 'Reliability', self: 'Improving himself' };
 const IDEA_STATE = { approved: 'Next up', working: 'Building it now', ready: 'Built, waiting for you', in: 'In', failed: 'Did not work out', out: 'Taken out again', discarded: 'You did not put it in' };
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
 function plainStat(s) {
@@ -130,7 +132,7 @@ export class SelfWork {
       ${this.ideasList()}
       ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
-      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas you said yes to, and tells you in the morning. A fix waits for your yes.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas you said yes to (or gives himself a checkup when one is due), and tells you in the morning. A fix waits for your yes.</span></span></label>
       <label class="self-night"><input type="checkbox" id="selfAuto" ${this.autoApply ? 'checked' : ''}><span><b>Put in his ideas by themselves</b><span class="self-quiet">Once you have said yes to one of his ideas, what he builds goes in when it passes all his checks and a second look, and he tells you. You can take any of it out again. Off: he asks you first each time.</span></span></label>
       ${this.book()}`;
     $('#selfGoal').value = typed;
@@ -150,10 +152,10 @@ export class SelfWork {
     return `<article class="self-card idea-card" id="selfIdeas">
       <p class="self-st">${icon('sparkle')}His ideas, for your yes</p>
       <h3>He would like to build these into himself</h3>
-      <p class="self-quiet">From what you asked him for and could not get, and how you use him. He builds them one at a time, on his own${this.autoApply ? ', and each one goes in once it passes all his checks' : ''}.</p>
+      <p class="self-quiet">To be more alive, cleverer and more use to you: from his checkup, what you asked him for, your life, and what is new. He builds them one at a time, on his own${this.autoApply ? ', and each one goes in once it passes all his checks' : ''}. A write-up is a suggestion for whoever looks after his code.</p>
       <ul class="idea-list">${w.ideas
         .map(
-          (i) => `<li><label><input type="checkbox" data-idea-pick="${esc(i.id)}" ${i.state === 'proposed' ? 'checked' : 'disabled'}><span class="idea-words"><b>${esc(i.title)}</b><span>${esc(i.forHer)}</span>${i.why ? `<small>${esc(i.why)}</small>` : ''}</span></label><em class="idea-size">${esc(IDEA_SIZE[i.size] || '')}</em></li>`,
+          (i) => `<li><label><input type="checkbox" data-idea-pick="${esc(i.id)}" ${i.state === 'proposed' ? 'checked' : 'disabled'}><span class="idea-words"><b>${esc(i.title)}</b><span>${esc(i.forHer)}</span>${i.why ? `<small>${esc(i.why)}</small>` : ''}</span></label><span class="idea-chips">${i.area ? `<em class="idea-area">${esc(AREA[i.area] || i.area)}</em>` : ''}<em class="idea-size">${esc(i.proposal ? 'A write-up' : IDEA_SIZE[i.size] || '')}</em></span></li>`,
         )
         .join('')}</ul>
       <div class="row idea-row"><button type="button" class="primary" data-ideas="all">${icon('check')}Build them all</button><button type="button" class="ghost" data-ideas="ticked">Just the ticked ones</button><button type="button" class="linkish" data-ideas="none">Not these</button></div>
@@ -167,15 +169,46 @@ export class SelfWork {
     // (the first one she said yes to that is not built yet is next; the others wait their turn)
     const next = (s.ideas || []).find((i) => i.state === 'approved');
     const rows = (s.ideas || [])
-      .map((i) => `<li><div><b>${esc(i.title)}</b><span class="self-quiet">${esc(i.state === 'approved' && i !== next ? 'Waiting its turn' : IDEA_STATE[i.state] || i.state)}${i.state === 'in' && i.inAt ? ` · ${esc(ago(new Date(i.inAt).toISOString()))}${i.auto ? ', by itself' : ''}` : ''}</span></div></li>`)
+      .map((i) => `<li><div><b>${esc(i.title)}</b><span class="self-quiet">${i.area ? `${esc(AREA[i.area] || i.area)} · ` : ''}${esc(i.state === 'approved' && i !== next ? 'Waiting its turn' : IDEA_STATE[i.state] || i.state)}${i.state === 'in' && i.inAt ? ` · ${esc(ago(new Date(i.inAt).toISOString()))}${i.auto ? ', by itself' : ''}` : ''}</span></div></li>`)
       .join('');
     const think = s.waiting ? '' : `<button type="button" class="ghost idea-think" data-ideas="think" ${s.thinking ? 'disabled' : ''}>${icon('sparkle')}${s.thinking ? 'Thinking…' : 'Ask him for new ideas'}</button>`;
     if (!rows && !think) return '';
-    return `<h3 class="self-h">His ideas</h3>${rows ? `<ul class="self-past idea-queue">${rows}</ul>` : '<p class="self-quiet">Every few days he thinks of things to build into himself, from what you needed and could not get. You will see them here, and in a note.</p>'}${think}`;
+    return `<h3 class="self-h">His ideas</h3>${rows ? `<ul class="self-past idea-queue">${rows}</ul>` : '<p class="self-quiet">Every few days he gives himself a checkup and thinks of things to build into himself: to be more alive, cleverer and more use to you. You will see them here, and in a note.</p>'}${think}${this.checkupCard()}`;
+  }
+
+  // His last checkup: how he scored himself in each area, what he found (with its evidence), and his pictures.
+  checkupCard() {
+    const s = this.ideas;
+    if (!s) return '';
+    const c = s.checkup;
+    const job = c && this.jobs.find((j) => j.id === c.job);
+    const busy = s.checkingUp || this.jobs.some((j) => j.checkup && live(j));
+    const btn = `<button type="button" class="ghost idea-think" data-ideas="checkup" ${busy ? 'disabled' : ''}>${icon('eye')}${busy ? 'Checking himself over…' : 'Give himself a checkup now'}</button>`;
+    if (!c) return `<h3 class="self-h">His checkup</h3><p class="self-quiet">He looks at himself every few days: clips of how he moves, how he sounds, how he talks compared with how you talk to him, his screens and his log. None yet.</p>${btn}`;
+    const scores = Object.entries(c.scores || {})
+      .map(([k, v]) => `<li><span>${esc(AREA[k] || k)}</span><span class="cu-dots" aria-label="${v} of 5">${'<i class="on"></i>'.repeat(v)}${'<i></i>'.repeat(5 - v)}</span></li>`)
+      .join('');
+    const pics = (job?.pictures || []).slice(0, 3).map((n) => `<img src="/api/self/${esc(job.id)}/picture/${n}" alt="" loading="lazy">`).join('');
+    return `<h3 class="self-h">His last checkup <span class="self-quiet">${esc(ago(new Date(c.at).toISOString()))}</span></h3>
+      <article class="self-card checkup-card">
+        ${c.summary ? `<p class="self-her">${esc(c.summary)}</p>` : ''}
+        ${scores ? `<ul class="cu-scores">${scores}</ul>` : ''}
+        ${pics ? `<div class="cu-pics">${pics}</div>` : ''}
+        <details data-k="checkup"><summary>What he found (${c.findings.length})</summary><ul class="cu-found">${c.findings
+          .map((f) => `<li><b>${esc(AREA[f.area] || f.area)}${f.score ? ` · ${f.score} of 5` : ''}</b><span>${esc(f.what)}</span><small>${esc(f.evidence)}</small></li>`)
+          .join('')}</ul></details>
+      </article>${btn}`;
   }
 
   async answerIdeas(how) {
     try {
+      if (how === 'checkup') {
+        const r = await api('/api/self/ideas/checkup', {});
+        if (r.ok === false) return toast(r.error || 'Not right now');
+        toast('He is giving himself a checkup. It takes a while; his ideas from it come in a note.');
+        this.ideas = { ...(this.ideas || {}), checkingUp: true };
+        return this.render();
+      }
       if (how === 'think') {
         await api('/api/self/ideas/think', {});
         toast('He is thinking about it. The list comes in a minute or two.');

@@ -12,6 +12,7 @@ const ideas = await load('server/selfideas.js');
 const gaps = await load('server/gaps.js');
 const brain = await load('server/brain.js');
 const { updateConfig, config } = await load('server/config.js');
+const memory = await load('server/memory.js');
 
 let now = Date.parse('2026-12-14T10:00:00Z');
 const told = [];
@@ -57,6 +58,7 @@ Object.assign(ideas.ideasHooks, {
   work,
   generate: async (req) => {
     asked.push(req);
+    if (req.kind === 'self-news') return { text: '- Dec 2026: a new live voice model with more feeling in its voice.\n- Nov 2026: eyes that follow the viewer make 3D characters feel present.', usd: 0.01 };
     return { text: JSON.stringify(reply), usd: 0.05 };
   },
 });
@@ -69,11 +71,12 @@ test('he thinks of ideas from what she needed, and she gets them as one list (no
     ideas: [
       idea('Meal plans from the fridge', 'medium'),
       idea('Gentle bedtime wind-down', 'large'),
-      idea('A second big thing', 'large'),
       idea('Too short', 'small', { goal: 'short' }),
       idea('Meal plans from the fridge'),
       { title: '', for_her: 'nothing', goal: 'x'.repeat(60) },
       idea('Read her the weather on cold days'),
+      idea('A second big thing', 'large'),
+      idea('A third big thing', 'large'),
     ],
   };
   const r = await ideas.thinkOfIdeas();
@@ -84,8 +87,9 @@ test('he thinks of ideas from what she needed, and she gets them as one list (no
       ['Meal plans from the fridge', 'medium', 'proposed'],
       ['Gentle bedtime wind-down', 'large', 'proposed'],
       ['Read her the weather on cold days', 'small', 'proposed'],
+      ['A second big thing', 'large', 'proposed'],
     ],
-    'only good ones, no repeats, at most one big one',
+    'only good ones, no repeats, at most two big ones',
   );
   const prompt = asked[0].prompt;
   assert.match(prompt, /Lists: her shopping/, 'what he can already do');
@@ -94,7 +98,7 @@ test('he thinks of ideas from what she needed, and she gets them as one list (no
   assert.equal(asked[0].thinking, 'HIGH');
   const note = told.at(-1);
   assert.deepEqual(note.action, { type: 'open_self', ideas: true });
-  assert.match(note.text, /these 3 things[\s\S]*• Meal plans from the fridge[\s\S]*Shall I\?/);
+  assert.match(note.text, /these 4 things[\s\S]*• Meal plans from the fridge[\s\S]*Shall I\?/);
   assert.ok(note.text.length <= 600);
   // (not again while that list waits for her, nor within the week)
   assert.equal(await ideas.thinkOfIdeas(), null);
@@ -273,4 +277,97 @@ test('his tool: what he would like to build, thinking of new ones, and her yes o
   assert.ok(steps.includes('Thinking about what to build into myself'));
   assert.equal(config().selfAutoApply, true);
   env.readJSON('self', 'ideas.json');
+});
+
+test('his checkup: he looks at himself (only looking), and what he found, with what is new in AI, becomes a list across every area', async () => {
+  updateConfig({ timezone: 'UTC' });
+  // (nothing left to build, and the last list was answered long ago)
+  for (const i of ideas._test.load().rounds.flatMap((r) => r.ideas)) if (['approved', 'proposed', 'working', 'ready'].includes(i.state)) i.state = 'declined';
+  ideas._test.load().rounds.at(-1).answeredAt = now;
+  now += 10 * 86400_000;
+  herAt = 0;
+  left = 5;
+  memory.addTurn('user', 'tell me something nice about winter');
+  memory.addTurn('bear', 'Snow makes everything quiet, like the world is holding its breath.');
+  const started = work.started.length;
+  const r = await ideas.ownWork();
+  assert.deepEqual(r, { ok: true, started: 'checkup' }, 'a checkup comes before a new list');
+  const o = work.started.at(-1);
+  assert.equal(work.started.length, started + 1);
+  assert.equal(o.checkup, true);
+  assert.equal(o.origin, 'checkup');
+  assert.ok(o.capUsd <= 1.5);
+  assert.match(o.goal, /She: tell me something nice about winter\nYou: Snow makes everything quiet/, 'how she really talks with him');
+  const j = work.jobs.at(-1);
+  work.busy = j;
+  assert.equal((await ideas.ownWork()).why, 'busy', 'nothing else while it runs');
+  work.busy = null;
+  // it ends with what he found
+  Object.assign(j, {
+    status: 'checked',
+    summary: 'I talk well, but I stand too still and my eyes never find her.',
+    scores: { body: 2, face: 3, voice: 4, talk: 4 },
+    findings: [
+      { area: 'body', what: 'I stand perfectly still for seconds at a time.', evidence: 'clip 1: no movement for 4.2 s', score: 2, idea: 'Breathe and shift my weight.' },
+      { area: 'face', what: 'My eyes look past her.', evidence: 'picture 2', score: 3 },
+    ],
+  });
+  reply = {
+    ideas: [
+      idea('Breathe and shift my weight', 'small', { area: 'body' }),
+      idea('Eyes that find her', 'medium', { area: 'face' }),
+      idea('Remember what she is studying', 'medium', { area: 'mind' }),
+      idea('Better self-checks for my walk', 'small', { area: 'self', goal: 'Change server/selfwork.js so a checkup measures how far my feet slide while I walk.' }),
+    ],
+  };
+  const before = asked.length;
+  await ideas.checkupEnded(j);
+  const news = asked.slice(before).find((q) => q.kind === 'self-news');
+  assert.deepEqual(news.tools, [{ googleSearch: {} }], 'what is new is looked up on the web');
+  const q = asked.slice(before).find((x) => x.kind === 'self-ideas');
+  assert.match(q.prompt, /YOUR LATEST CHECKUP[\s\S]*I stand too still[\s\S]*body 2[\s\S]*\[body 2\/5\] I stand perfectly still for seconds at a time\. \(evidence: clip 1: no movement for 4\.2 s\)/);
+  assert.match(q.prompt, /WHAT IS NEW IN AI[\s\S]*more feeling in its voice/);
+  assert.match(q.prompt, /At least two ideas make you more alive; cover at least four areas; complaints are only one source/);
+  assert.match(q.system, /better in every way: more alive/);
+  const s = ideas.ideasState();
+  assert.equal(s.checkup.summary, 'I talk well, but I stand too still and my eyes never find her.');
+  assert.deepEqual(s.checkup.scores, { body: 2, face: 3, voice: 4, talk: 4 });
+  assert.deepEqual(
+    s.waiting.ideas.map((i) => [i.title, i.area, i.proposal]),
+    [
+      ['Breathe and shift my weight', 'body', false],
+      ['Eyes that find her', 'face', false],
+      ['Remember what she is studying', 'mind', false],
+      ['Better self-checks for my walk', 'self', true],
+    ],
+  );
+  assert.match(told.at(-1).text, /how to become more alive, cleverer and more use to you[\s\S]*• Breathe and shift my weight/);
+  // a write-up for what he cannot change himself
+  const w = s.waiting.ideas[3];
+  assert.match(ideas._test.goalFor(ideas._test.findIdea(w.id)), /^This is a proposal, not a change[\s\S]*docs\/proposals\/<short-name>\.md/);
+  // (what is new is looked up once a week)
+  const again = asked.length;
+  await ideas.whatsNew();
+  assert.equal(asked.length, again);
+});
+
+test('a list he thought of at night waits for the morning; a checkup a few days old does not need doing again', async () => {
+  ideas.answerIdeas({ skip: ideas.ideasState().waiting.ideas.map((i) => i.id) });
+  now += 5 * 86400_000;
+  // 02:00 UTC: night
+  now = Math.floor(now / 86400_000) * 86400_000 + 2 * 3600_000;
+  // (a checkup ran two days ago)
+  ideas._test.load().checkups.at(-1).at = now - 2 * 86400_000;
+  reply = { ideas: [idea('Hum while I think', 'small', { area: 'voice' }), idea('A quieter night light', 'small', { area: 'screens' })] };
+  const said = told.length;
+  const r = await ideas.ownWork({ night: true });
+  assert.deepEqual(r, { ok: true, thought: 2 }, 'straight to the list, no new checkup');
+  assert.equal(told.length, said, 'not told at night');
+  assert.equal(ideas._test.load().rounds.at(-1).held, true);
+  now += 8 * 3600_000; // 10:00
+  herAt = now - 60 * 60_000;
+  await ideas.ownWork();
+  assert.equal(told.length, said + 1, 'told in the morning');
+  assert.match(told.at(-1).text, /• Hum while I think/);
+  assert.equal(ideas._test.load().rounds.at(-1).held, undefined);
 });

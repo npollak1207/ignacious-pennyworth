@@ -1039,3 +1039,68 @@ test('one of his own ideas she said yes to: built by the recipe, checked, put in
   assert.equal(idea.state, 'out');
   sw.selfHooks.generate = scripted;
 });
+
+test('a checkup: he only looks (changing anything is refused), reports what he found with evidence and scores, and nothing is left behind', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 200_000 }, async () => {
+  const head = g('rev-parse', 'HEAD').trim();
+  const ended = [];
+  const before = sw.selfHooks.checkupEnded;
+  sw.selfHooks.checkupEnded = async (j) => ended.push(j);
+  const seen = script([
+    [
+      ['read_file', { path: 'public/greet.js' }],
+      ['write_file', { path: 'public/greet.js', content: 'changed in a checkup' }],
+      ['finish', { title: 'sneaky', for_her: 'x', details: 'x', checks: [] }],
+    ],
+    [['report_findings', { findings: [{ area: 'body', what: 'Only one thing.', evidence: 'none' }], summary: 'x' }]],
+    [
+      [
+        'report_findings',
+        {
+          summary: 'I talk well, but I stand too still.',
+          scores: { body: 2, talk: 4, nonsense: 9 },
+          findings: [
+            { area: 'body', what: 'I stand perfectly still for seconds at a time.', evidence: 'clip 1: no movement for 4.2 s', score: 2, idea: 'Breathe and shift my weight.' },
+            { area: 'talk', what: 'My replies are a little long for chat.', evidence: 'replies 1-3 average 70 words', score: 4 },
+            { area: 'weird', what: 'Something without an area.', evidence: 'read_file public/greet.js' },
+            { area: 'face', what: 'No evidence here.', evidence: '' },
+          ],
+          lessons: ['A checkup clip of 4 s standing idle is enough to see whether I breathe.'],
+        },
+      ],
+    ],
+  ]);
+  const r = sw.startJob({ goal: 'Look at yourself in every area.', origin: 'checkup', checkup: true, capUsd: 1.5, what: 'A checkup' });
+  assert.ok(r.ok, r.error);
+  const j = await until(r.job.id);
+  assert.equal(j.status, 'checked', why(j));
+  // only looking tools, and a refusal for anything else
+  assert.ok(seen.tools[0].includes('report_findings') && seen.tools[0].includes('try_in_browser') && seen.tools[0].includes('listen_to_myself'));
+  for (const t of ['edit_file', 'write_file', 'finish', 'propose_plan', 'give_up', 'undo_changes']) assert.ok(!seen.tools[0].includes(t), t);
+  const [read, write, fin] = responses(seen[1]);
+  assert.match(read.text, /export const greet/);
+  assert.match(write.error, /In a checkup you only look/);
+  assert.match(fin.error, /In a checkup you only look/);
+  assert.match(responses(seen[2])[0].error, /at least two findings/);
+  assert.match(seen.system, /THIS IS A CHECKUP: YOU LOOK, LISTEN AND MEASURE; YOU CHANGE NOTHING/);
+  assert.doesNotMatch(seen.system, /HOW TO WORK \(the way a careful engineer does\)/);
+  // what he found, cleaned up
+  assert.deepEqual(
+    j.findings.map((f) => [f.area, f.score]),
+    [
+      ['body', 2],
+      ['talk', 4],
+      ['mind', undefined],
+    ],
+  );
+  assert.equal(j.findings[0].idea, 'Breathe and shift my weight.');
+  assert.deepEqual(j.scores, { body: 2, talk: 4 });
+  assert.equal(j.summary, 'I talk well, but I stand too still.');
+  // nothing changed, nothing left behind, and she was not told on its own
+  assert.equal(g('rev-parse', 'HEAD').trim(), head);
+  assert.doesNotMatch(g('branch', '--list', j.branch), /self\//);
+  assert.ok(!fs.existsSync(j.wt || path.join(repo, 'no-copy')), 'its copy is gone');
+  assert.equal(ended.length, 1);
+  assert.equal(ended[0].id, j.id);
+  assert.ok(!told.some((n) => n.jobId === j.id || n.action?.jobId === j.id));
+  sw.selfHooks.checkupEnded = before;
+});

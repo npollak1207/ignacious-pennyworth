@@ -83,7 +83,14 @@ export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node
 const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6, voices: 8, talks: 12, calls: 2, callSeconds: 90, clipMs: 6000 };
 // Building one of his own ideas (a new ability, across server, screen and tests) needs more room than a fix.
 const IDEA_LIMITS = { turns: 120, minutes: 90 };
-const limitsFor = (j) => (j?.idea ? { ...LIMITS, ...IDEA_LIMITS } : LIMITS);
+// A checkup only looks: fewer turns, and only a few recordings of his voice and one call (her speech quota is shared).
+const CHECKUP_LIMITS = { turns: 60, minutes: 45, voices: 3, calls: 1 };
+const limitsFor = (j) => (j?.checkup ? { ...LIMITS, ...CHECKUP_LIMITS } : j?.idea ? { ...LIMITS, ...IDEA_LIMITS } : LIMITS);
+// The areas of him a checkup looks at (and his ideas are sorted into): how alive he seems (body, face, voice, how he
+// talks), how able and clever he is (mind, abilities), his screens, how reliable he is, and how he works on himself.
+export const AREAS = ['body', 'face', 'voice', 'talk', 'mind', 'abilities', 'screens', 'reliability', 'self'];
+// What a checkup may use: looking, listening, talking to his test copy, measuring and reading; never changing.
+const CHECKUP_TOOLS = new Set(['list_files', 'read_file', 'search_code', 'run_node', 'try_in_browser', 'call_myself', 'talk_to_myself', 'listen_to_myself', 'use_tool', 'save_tool', 'read_my_log', 'report_findings']);
 // A piece of work's budget (a night's work has a smaller one); a request to change it gets a budget of its own.
 const budgetUsd = (j) => +j?.capUsd || +config().budget?.perSelfUsd || 3;
 const spent = (j) => (j.usd || 0) - (j.runStartUsd || 0);
@@ -344,7 +351,7 @@ async function startGate(j) {
       const voice = /tts/i.test(model);
       if (spendToday().sleepy) return no(res, 429, 'quota: today’s budget is used up');
       if (over(kind)) return no(res, 429, `quota: the test copy of you has used its budget for this piece of work`);
-      if (voice && gate.voices >= LIMITS.voices) return no(res, 429, `quota: at most ${LIMITS.voices} recordings of your voice per piece of work (her daily speech quota is shared)`);
+      if (voice && gate.voices >= limitsFor(j).voices) return no(res, 429, `quota: at most ${limitsFor(j).voices} recordings of your voice per piece of work (her daily speech quota is shared)`);
       const body = await readRaw(req, 25e6);
       gate.calls++;
       if (voice) gate.voices++;
@@ -1016,7 +1023,7 @@ async function herLine(j, text) {
 async function testCall(j, { lines = [], label = '', question = '' } = {}) {
   const said = (Array.isArray(lines) ? lines : [lines]).map((x) => clip(String(x || '').trim(), 400)).filter(Boolean).slice(0, 3);
   if (!said.length) return { error: 'Give lines: what "she" says in the call (1 to 3).' };
-  if ((j.testCalls || 0) >= LIMITS.calls) return { error: `You have made your ${LIMITS.calls} test calls in this piece of work.` };
+  if ((j.testCalls || 0) >= limitsFor(j).calls) return { error: `You have made your ${limitsFor(j).calls} test calls in this piece of work.` };
   j.testCalls = (j.testCalls || 0) + 1;
   const srv = await ensureServer(j);
   const gate = live.get(j.id).gate;
@@ -1355,6 +1362,37 @@ const DECLS = [
     parametersJsonSchema: { type: 'object', properties: { contains: { type: 'string' }, last: { type: 'integer', description: 'How many lines (default 80, at most 300)' } } },
   },
   {
+    name: 'report_findings',
+    description:
+      'End your checkup: what you found about yourself, area by area, each with its evidence (picture, clip, recording or reply numbers, measurements, log lines). Be honest and specific: what is least alive, natural, clever or able. You change nothing in a checkup.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        findings: {
+          type: 'array',
+          description: 'What you found (3 to 16), the most important first',
+          items: {
+            type: 'object',
+            properties: {
+              area: { type: 'string', enum: AREAS },
+              what: { type: 'string', description: 'What is least alive, natural, clever or able here, plainly (one or two sentences)' },
+              evidence: { type: 'string', description: 'What you saw, heard or measured, with numbers and picture, clip or recording numbers' },
+              score: { type: 'integer', description: 'How good this is now, 1 (poor) to 5 (wonderful)' },
+              idea: { type: 'string', description: 'What would make it better, in a sentence' },
+            },
+            required: ['area', 'what', 'evidence'],
+          },
+        },
+        scores: { type: 'object', description: 'Your score for each area you looked at, 1 (poor) to 5 (wonderful)', properties: Object.fromEntries(AREAS.map((a) => [a, { type: 'integer' }])) },
+        summary: { type: 'string', description: 'How you are doing overall and what matters most, in two or three plain sentences for her' },
+        show_pictures: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the pictures that show your findings best' },
+        show_clips: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the clips that show your findings best' },
+        lessons: { type: 'array', items: { type: 'string' }, description: 'For your notebook (up to 5): how to look at or measure yourself next time' },
+      },
+      required: ['findings', 'summary'],
+    },
+  },
+  {
     name: 'finish',
     description:
       'You are done and it works. Checks run on your work first (protected files, privacy, syntax, every test, a fresh test copy of you starting); if one fails you get the problems back to fix. Then she is asked whether to put it in.',
@@ -1414,7 +1452,8 @@ const DECLS = [
 ];
 
 // A step of a plan, or a change she asked for to earlier work, is done as it is: no new plan.
-const declsFor = (j) => DECLS.filter((d) => d.name !== 'propose_plan' || (!j.planOf && !j.prevReady));
+const declsFor = (j) =>
+  j.checkup ? DECLS.filter((d) => CHECKUP_TOOLS.has(d.name)) : DECLS.filter((d) => d.name !== 'report_findings' && (d.name !== 'propose_plan' || (!j.planOf && !j.prevReady)));
 const numbered = (lines, from) => lines.map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
 function touch(j, rel) {
   if (!j.touched.includes(rel)) j.touched.push(rel);
@@ -1445,6 +1484,8 @@ async function diffText(j) {
 }
 
 async function tool(j, name, a = {}) {
+  // (a checkup only looks, whatever the model asks for)
+  if (j.checkup && !CHECKUP_TOOLS.has(name)) return { error: `In a checkup you only look, listen and measure: ${name} is not one of your tools here. When you have seen enough, report_findings.` };
   switch (name) {
     case 'list_files': {
       const pre = String(a.folder || '').replace(/^\/+|\/+$/g, '');
@@ -1638,6 +1679,34 @@ async function tool(j, name, a = {}) {
     case 'finish':
       keepLessons(j, a.lessons);
       return finish(j, a);
+    case 'report_findings': {
+      if (!j.checkup) return { error: 'There is no tool called report_findings.' };
+      const findings = (Array.isArray(a.findings) ? a.findings : [])
+        .map((f) => ({
+          area: AREAS.includes(f?.area) ? f.area : 'mind',
+          what: clip(String(f?.what || '').trim(), 400),
+          evidence: clip(String(f?.evidence || '').trim(), 600),
+          ...(+f?.score >= 1 && +f?.score <= 5 ? { score: Math.round(+f.score) } : {}),
+          ...(f?.idea ? { idea: clip(String(f.idea).trim(), 300) } : {}),
+        }))
+        .filter((f) => f.what && f.evidence)
+        .slice(0, 16);
+      if (findings.length < 2) return { error: 'Report what you found (at least two findings), each with its evidence.' };
+      const scores = {};
+      for (const k of AREAS) if (+a.scores?.[k] >= 1 && +a.scores?.[k] <= 5) scores[k] = Math.round(+a.scores[k]);
+      keepLessons(j, a.lessons);
+      j.findings = findings;
+      j.scores = scores;
+      j.summary = clip(String(a.summary || '').trim(), 600);
+      const pics = (Array.isArray(a.show_pictures) ? a.show_pictures : []).map(Number).filter((n) => j.shots?.some((x) => x.n === n));
+      j.pictures = (pics.length ? pics : (j.shots || []).slice(-3).map((x) => x.n)).slice(0, 6);
+      const clips = (Array.isArray(a.show_clips) ? a.show_clips : []).map(Number).filter((n) => j.clips?.some((c) => c.n === n));
+      j.clipsShown = (clips.length ? clips : (j.clips || []).slice(-2).map((c) => c.n)).slice(0, 4);
+      j.status = 'checked';
+      j.done = true;
+      feed(j, 'note', `checkup done: ${findings.length} findings`);
+      return { ok: true };
+    }
     case 'give_up':
       keepLessons(j, a.lessons);
       j.status = 'failed';
@@ -1885,7 +1954,19 @@ YOUR CODE
 The server is Node.js (ES modules) in server/, started from server/index.js; the app is plain ES modules in public/ with no build step (public/js/app.js is the app; public/js/world/ is your 3D room and body, made with Three.js); tests are node:test files in tests/. Here is every file, with what its first comment says:
 ${map}
 
-HOW TO WORK (the way a careful engineer does)
+${
+    j.checkup
+      ? `THIS IS A CHECKUP: YOU LOOK, LISTEN AND MEASURE; YOU CHANGE NOTHING
+You look at yourself the way someone who wants you to be wonderful would, area by area, and say honestly what is least alive, natural, clever or able, with evidence. Your tools here only look (there is no editing).
+1. Body and face: record clips of yourself (try_in_browser with video_ms): standing idle for a few seconds, while you talk, walking if you can make yourself walk (find out how in public/js/world/), reacting. Watch for breathing, blinking, where you look, weight and follow-through, feet that slide, parts that pass through each other, moments you freeze or pop.
+2. Voice: listen_to_myself once or twice (a short line and a longer one with feeling). At most ${limitsFor(j).voices} recordings: her speech quota is shared.
+3. Talk: talk_to_myself with a few everyday messages like hers (the real ones she sent lately are in your task). Do you sound like a friend or an assistant, too long, repetitive, slow to answer? Do you ask back, remember, have a view of your own?
+4. Mind and abilities: what you could not do for her, what a clever companion would do that you cannot (read your code to be sure, not guess).
+5. Screens: the main screens at phone and wide sizes: overlap, words cut off, cramped or confusing.
+6. Reliability: read_my_log for errors and slowness.
+7. How you work on yourself: your notebook and measuring tools, what slowed you down before.
+Then report_findings: specific, with evidence and a score per area. The lowest scores matter most.`
+      : `HOW TO WORK (the way a careful engineer does)
 1. Find out what is really going on before changing anything. Search, then read the parts that matter. Look in your log for evidence (read_my_log). Reproduce the problem: measure it with a small script (run_node) or look at yourself (try_in_browser). Numbers and pictures, not guesses.
 2. Find the root cause, not a symptom. If you are not sure, test the idea with a measurement first.
 3. Make the smallest change that fixes the cause, in the style of the code around it: the comments explain why, in plain English; keep the names and the structure; do not reformat lines you are not changing.
@@ -1902,6 +1983,8 @@ HOW TO WORK (the way a careful engineer does)
       ? `
 ${PROOF.has(j.origin) ? 9 : 8}. If, after looking, the goal is too big to do well in one go (several separate parts, many files, more than your budget), do not start: propose_plan, with 2 to 5 steps she says yes to, each useful and checked on its own. Most work is not that big.`
       : ''
+  }
+`
   }
 Independent tool calls can go in one turn (reading three files, say). Keep going until you finish or give up; do not stop to ask (nobody is watching while you work).
 
@@ -1934,8 +2017,9 @@ export function workingOn() {
   return j ? clip(j.title || j.what || j.goal || '', 80) : null;
 }
 
-export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step, idea } = {}) {
-  const text = clip(String(goal || '').trim(), 3000);
+export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step, idea, checkup } = {}) {
+  // (a checkup's brief holds how she really talks with him lately; an idea's holds her yes and its evidence)
+  const text = clip(String(goal || '').trim(), checkup ? 9000 : idea ? 6000 : 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };
   const no = canStart();
   if (no) return no;
@@ -1953,6 +2037,8 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
     ...(planOf ? { planOf, step } : {}),
     // (one of his own ideas she said yes to: ideas.js follows it, and may put it in without asking again)
     ...(idea ? { idea: String(idea).slice(0, 40) } : {}),
+    // (a checkup: he looks at himself and reports; he changes nothing)
+    ...(checkup ? { checkup: true } : {}),
     status: 'working',
     started: Date.now(),
     usd: 0,
@@ -2019,7 +2105,13 @@ function launch(j) {
       j.ended = Date.now();
       live.delete(j.id);
       changed(j);
-      if (j.idea && selfHooks.ideaEnded) {
+      if (j.checkup) {
+        try {
+          await selfHooks.checkupEnded?.(j);
+        } catch (e) {
+          log('after my checkup', e.message);
+        }
+      } else if (j.idea && selfHooks.ideaEnded) {
         try {
           await selfHooks.ideaEnded(j);
         } catch (e) {
@@ -2047,6 +2139,7 @@ async function run(j) {
   feed(j, 'note', j.prevReady ? 'made a copy of my code, with my earlier change in it' : 'made a copy of my code to work on');
   // What already fails before he changes anything, so the gate only holds him to what he broke.
   const baseline = (async () => {
+    if (j.checkup) return;
     const t = await runTests(j);
     let pageErrors = [];
     try {
@@ -2056,10 +2149,12 @@ async function run(j) {
   })().catch(() => (j.baseline = { failed: [], pageErrors: [] }));
   const map = await codeMap(j);
   const system = systemPrompt(map, j);
-  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it', idea: 'it was one of your own ideas for being more use to her, and she said yes to it' }[j.origin] || 'asked';
+  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it', idea: 'it was one of your own ideas for being more use to her, and she said yes to it', checkup: 'it is your regular checkup' }[j.origin] || 'asked';
   const first = j.prevReady
     ? `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${j.prevReady.title}\nWhat you told her: ${j.prevReady.forHer}\nYour details: ${clip(j.prevReady.details || '', 2500)}\n\nShe looked at it and asked for a change:\n«${j.revisions.at(-1).note}»${j.revisions.length > 1 ? `\n(Earlier she asked: ${j.revisions.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\nYour earlier change is already in your copy (show_changes shows it). Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`
-    : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
+    : j.checkup
+      ? `Your checkup (${why}):\n${j.goal}`
+      : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
   const contents = [{ role: 'user', parts: [{ text: first }] }];
   const ctl = live.get(j.id).ctl;
   const model = config().models.self || models().big;

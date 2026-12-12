@@ -64,6 +64,27 @@ working on him. It is the same recipe every one of his abilities so far was buil
 - The README: a row in "What's in it" (what it does for her, in plain words, and its files), and its data file in
   "Data".
 
+## Making him more alive
+
+- His body and room are three.js in `public/js/world/`; how he moves, breathes, blinks and looks is there. His
+  moods, words and timing are in `server/brain.js` and `server/live.js`; his voice in `server/gemini.js` and
+  `public/js/speech-pieces.js`.
+- Before you change how he moves or looks, record a clip of it (`try_in_browser` with `video_ms`), and the same
+  clip after. Measure what you can (how often he blinks, how far his feet slide, how long he stays still) and say
+  the numbers before and after.
+- Small and alive beats big and busy: a breath, a glance at her, a pause before a hard answer, a little reaction
+  while she talks. Nothing that loops so regularly it looks mechanical; vary timings a little.
+- Keep it light on the phone: no new per-frame work that costs much, and stop when he is not on the screen.
+- How he talks: a change to his instructions or replies is checked by the conversation checks; add a case to
+  `evals/talk-cases.json` for what should stay true.
+
+## A proposal (for what you cannot change)
+
+The files that keep his self-programming safe (`server/selfwork.js`, `server/selfideas.js`, this recipe, the
+sandboxes and the guard) cannot be changed by him. A better way of working that needs them is written up in
+`docs/proposals/<short-name>.md`: what to change and where, why (with the evidence), how to check it, and what
+could go wrong. The people who look after him read it and decide.
+
 ## Rules that never bend
 
 - Her name is never in the code, the tests or the docs (the tests call her Sam). No keys, email addresses, home
