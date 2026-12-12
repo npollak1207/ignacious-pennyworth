@@ -19,7 +19,7 @@ const when = (iso) => {
   if (dayOf(d) === dayOf(new Date(Date.now() + 86400000))) return `tomorrow ${t}`;
   return `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...tz })} ${t}`;
 };
-const BRIEF_ICON = { weather: 'sun', day: 'calendar', email: 'mail', news: 'globe', ask: 'heart', study: 'book' };
+const BRIEF_ICON = { weather: 'sun', day: 'calendar', email: 'mail', news: 'globe', ask: 'heart', study: 'book', people: 'gift' };
 const web = (u) => {
   try {
     const x = new URL(u);

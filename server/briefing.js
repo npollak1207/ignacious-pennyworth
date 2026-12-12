@@ -13,6 +13,7 @@ import { calendarEvents, eventsOn } from './calendar.js';
 import { gmailReady, emailsToAnswer } from './google.js';
 import { activeTasks } from './tasks.js';
 import { dueCount } from './study.js';
+import { birthdayCard } from './birthdays.js';
 import { sourcesFrom, searched } from './web.js';
 import { minutesOf, human } from './clock.js';
 import { dataPath, readJSON, writeJSON, clip, log, today, noEmoji } from './util.js';
@@ -112,6 +113,8 @@ export async function makeBriefing() {
   if (mail?.length) cards.push({ kind: 'email', title: `${mail.length} email${mail.length > 1 ? 's' : ''} to answer`, items: mail.slice(0, 4).map((m) => ({ text: clip(m.from.replace(/\s*<[^>]+>/, ''), 60), sub: m.why || m.subject, urgent: m.urgent })) });
   if (wr.news.length) cards.push({ kind: 'news', title: 'For you today', items: wr.news, sources: wr.sources });
   if (wr.asks.length) cards.push({ kind: 'ask', title: 'I was wondering', items: wr.asks.map((text) => ({ text })) });
+  const days = birthdayCard(now);
+  if (days) cards.push(days);
   const due = dueCount();
   if (due) cards.push({ kind: 'study', title: 'Quiz cards', items: [{ text: `${due} card${due > 1 ? 's' : ''} ready to practise`, sub: 'Say "quiz me" any time' }] });
   const b = { date: day, at: new Date(now).toISOString(), greeting: wr.greeting || `Good morning, ${c.herName}.`, cards, seen: false };

@@ -1,5 +1,5 @@
 // His modes: a different way of talking for a while, when she asks for it ("roast me", "debate me", "tell me a
-// story", "help me study"). The mode adds a few lines to his persona; it ends when she says so, after three quiet
+// story", "help me study", "let's practise my Spanish"). The mode adds a few lines to his persona; it ends when she says so, after three quiet
 // hours, or at bedtime. Kept in data/mode.json; the header shows it with a way out.
 import { dataPath, readJSON, writeJSON, clip } from './util.js';
 
@@ -16,6 +16,10 @@ export const MODES = {
   story: {
     name: 'Storyteller',
     line: 'Storyteller mode: you are telling a story together with her. Each reply: a short, vivid passage (three to six sentences) that ends with two or three choices for what happens next, or let her invent. Keep track of the characters and places; give it a satisfying ending when she wants one.',
+  },
+  language: {
+    name: 'Language practice',
+    line: "Language practice: she is practising a language (the topic says which, and how good she is). Talk mostly in that language, at her level: short, clear sentences about everyday things, and questions that get her talking. Correct one mistake at a time, gently: say it the better way, then carry on (don't stop the conversation for it). When she is stuck or asks, explain briefly in English. On a call, speak a little slowly and clearly. If she wants a role-play (ordering in a café, checking in at a hotel, a job interview), play the other person. New words and phrases from your talk become quiz cards for her afterwards.",
   },
   study: {
     name: 'Study',
@@ -41,6 +45,12 @@ export function setMode({ mode, topic = '' } = {}, now = modeHooks.now()) {
   writeJSON(FILE(), { mode, topic: clip(String(topic || '').trim(), 160), since: now, touched: now });
   return { ok: true, mode, name: MODES[mode].name };
 }
+// The language she is practising right now ('' when she is not), for his voice.
+export function practising(now = modeHooks.now()) {
+  const m = currentMode(now);
+  return m?.mode === 'language' ? clip(m.topic.split(/[,(;:]| at | level/i)[0].trim(), 40) || 'the language she is learning' : '';
+}
+
 // Every message she sends keeps a mode going.
 export function touchMode(now = modeHooks.now()) {
   const m = readJSON(FILE(), null);
@@ -59,8 +69,8 @@ export function modeDeclarations() {
   return [
     {
       name: 'set_mode',
-      description: `Switch how you talk for a while, when she asks: cheeky (extra playful), roast (she wants roasting), debate (you take the other side), story (an interactive story with choices), study (tutor and quizzes), or normal to go back. Her screen shows the mode.`,
-      parametersJsonSchema: { type: 'object', properties: { mode: { type: 'string', enum: [...Object.keys(MODES), 'normal'] }, topic: { type: 'string', description: 'What to debate, the story idea, or what she is studying' } }, required: ['mode'] },
+      description: `Switch how you talk for a while, when she asks: cheeky (extra playful), roast (she wants roasting), debate (you take the other side), story (an interactive story with choices), study (tutor and quizzes), language (practising a language she is learning: give the language and her level as the topic, e.g. "Spanish, beginner"), or normal to go back. Her screen shows the mode.`,
+      parametersJsonSchema: { type: 'object', properties: { mode: { type: 'string', enum: [...Object.keys(MODES), 'normal'] }, topic: { type: 'string', description: 'What to debate, the story idea, what she is studying, or the language and her level' } }, required: ['mode'] },
     },
   ];
 }

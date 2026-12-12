@@ -21,6 +21,9 @@ const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/drive.readonly', // finding and reading her files
   'https://www.googleapis.com/auth/drive.file', // the Docs and Sheets he makes for her
+  'https://www.googleapis.com/auth/tasks', // her to-do list, kept in step with Google Tasks
+  'https://www.googleapis.com/auth/contacts.readonly', // birthdays of the people in her life
+  'https://www.googleapis.com/auth/photospicker.mediaitems.readonly', // only the photos she picks herself
 ];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -41,11 +44,14 @@ export const gmailReady = () => googleConnected() && /gmail\.readonly/.test(toke
 export const gcalReady = () => googleConnected() && /calendar\.events/.test(tokens()?.scope || '');
 export const draftsReady = () => googleConnected() && /gmail\.compose/.test(tokens()?.scope || '');
 export const driveReady = () => googleConnected() && /drive\.readonly/.test(tokens()?.scope || '');
+export const tasksReady = () => googleConnected() && /auth\/tasks(\s|$)/.test(tokens()?.scope || '');
+export const contactsReady = () => googleConnected() && /contacts\.readonly/.test(tokens()?.scope || '');
+export const photosReady = () => googleConnected() && /photospicker\.mediaitems\.readonly/.test(tokens()?.scope || '');
 export function googleStatus() {
   const t = tokens();
-  // Connected before drafts and Drive existed: one more sign-in adds them.
-  const more = googleConnected() && (!draftsReady() || !driveReady());
-  return { configured: googleConfigured(), connected: googleConnected(), email: t?.email || '', gmail: gmailReady(), calendar: gcalReady(), drafts: draftsReady(), drive: driveReady(), more, since: t?.at || null, broken: !!t?.broken };
+  // Connected before drafts, Drive, Tasks, contacts or Photos existed: one more sign-in adds them.
+  const more = googleConnected() && (!draftsReady() || !driveReady() || !tasksReady() || !contactsReady() || !photosReady());
+  return { configured: googleConfigured(), connected: googleConnected(), email: t?.email || '', gmail: gmailReady(), calendar: gcalReady(), drafts: draftsReady(), drive: driveReady(), tasks: tasksReady(), contacts: contactsReady(), photos: photosReady(), more, since: t?.at || null, broken: !!t?.broken };
 }
 
 // ---------- signing in (OAuth with PKCE) ----------
@@ -129,7 +135,7 @@ export async function gapi(url, { method = 'GET', body } = {}) {
   const r = await googleHooks.fetch(url, { method, headers: { authorization: `Bearer ${tok}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
   if (r.status === 204) return {};
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error?.message || `Google answered HTTP ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(j.error?.message || `Google answered HTTP ${r.status}`), { status: r.status, reason: j.error?.status || '' });
   return j;
 }
 

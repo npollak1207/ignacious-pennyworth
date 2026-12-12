@@ -422,6 +422,13 @@ export function eventsOn(dateStr, list = load().events, tz = tzNow()) {
   return list.filter((e) => (e.allDay ? e.date <= dateStr && dateStr < e.endDate : Date.parse(e.start) < +dayEnd && Math.max(Date.parse(e.end), Date.parse(e.start) + 1) > +dayStart));
 }
 
+// Timed events that start between two moments (ms), soonest first (for time-to-leave, location.js).
+export function upcomingEvents(from, to) {
+  return load()
+    .events.filter((e) => !e.allDay && Date.parse(e.start) >= from && Date.parse(e.start) < to)
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+}
+
 function brief(e) {
   const tz = tzNow();
   return {

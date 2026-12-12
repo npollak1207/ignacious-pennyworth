@@ -33,7 +33,7 @@ import { researchDeclarations, RESEARCH_TOOLS, startResearch } from './research.
 import { listDeclarations, LIST_TOOLS, runListTool } from './lists.js';
 import { watchDeclarations, WATCH_TOOLS, watchVideo, youtubeLinks } from './watch.js';
 import { studioDeclarations, STUDIO_TOOLS, runStudioTool } from './studio.js';
-import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady, driveReady } from './google.js';
+import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady, driveReady, tasksReady } from './google.js';
 import { homeDeclarations, HOME_TOOLS, runHomeTool } from './home.js';
 import { withSteps } from './steps.js';
 import { taskDeclarations, TASK_TOOLS, runTaskTool, tasksLine } from './tasks.js';
@@ -46,6 +46,10 @@ import { modeDeclarations, MODE_TOOLS, runModeTool, modeLine, touchMode } from '
 import { studyDeclarations, STUDY_TOOLS, runStudyTool } from './study.js';
 import { webAgentDeclarations, WEBAGENT_TOOLS, startWebErrand } from './webagent.js';
 import { herSheets } from './docs.js';
+import { locationDeclarations, LOCATION_TOOLS, runLocationTool } from './location.js';
+import { birthdayDeclarations, BIRTHDAY_TOOLS, runBirthdayTool } from './birthdays.js';
+import { spendingDeclarations, SPENDING_TOOLS, runSpendingTool } from './spending.js';
+import { gtasksDeclarations, GTASKS_TOOLS, runGtasksTool } from './gtasks.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -140,7 +144,11 @@ ${gmailReady() ? '- Email: emails_to_answer finds who is waiting for her reply; 
 - Writing together: for anything longer she will want to shape (a letter, a story, a speech, a plan), open_canvas puts it beside the chat; edit_canvas changes it (only the part she selected, if any).
 - Projects keep bigger things together (chats, files, writing, tasks, your notes); switch_project opens one.
 - Modes: when she asks you to roast her, debate her, tell a story together, be extra cheeky, or help her study, call set_mode. For studying, make_quiz makes cards that come back on a spaced schedule; quiz and mark_answer practise them.
-- Web errands: do_on_web uses your own browser to go through websites for her (compare shops, check availability, fill a form as far as it goes); you never pay, sign in, book or send anything; she finishes those from the link.`);
+- Web errands: do_on_web uses your own browser to go through websites for her (compare shops, check availability, fill a form as far as it goes); you never pay, sign in, book or send anything; she finishes those from the link.
+- Places: remind_at_place for "when I get home / leave work, remind me…" (save_place first if it is not one of her places). You only know where she is when she lets you (Settings), so be honest about when such a reminder can go off. When she shares where she is, you also tell her when to leave for things in her calendar.
+- People's days: birthdays says when someone's birthday or anniversary is; you remind her a week before (offer gift ideas) and on the day (offer to help write a message). New ones she mentions go in your map of her life.
+- Spending: when she shows you a receipt to keep, or tells you what she spent, add_spending (you read the receipt yourself); spending gives totals with a chart. Never judge her spending.
+- Languages: to practise a language with her, set_mode language with the language and her level; new words become quiz cards afterwards.`);
   s.push('');
   s.push('# Bedtime');
   s.push(`When she says goodnight, says she is going to bed, or asks for a bedtime story, call bedtime with on=true (her screen dims and you get a note about her day). Then, if she hasn't already told you, ask what the best part of her day was. Then tell one short, gentle story, about 150 to 220 words, slow and soft, with calm imagery and no cliffhanger, woven from real details of her day (today's conversation) and things you remember about her. Then say goodnight. If she says good morning, or clearly wants to keep chatting normally, call bedtime with on=false.`);
@@ -385,7 +393,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...locationDeclarations(), ...birthdayDeclarations(), ...spendingDeclarations(), ...(tasksReady() ? gtasksDeclarations() : []), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -435,6 +443,10 @@ async function runTool(name, args, fx, c) {
     if (MODE_TOOLS.has(name)) return runModeTool(name, args, fx);
     if (STUDY_TOOLS.has(name)) return await runStudyTool(name, args, { docText: (id) => herDoc(id)?.text || '' });
     if (WEBAGENT_TOOLS.has(name)) return startWebErrand(args);
+    if (LOCATION_TOOLS.has(name)) return await runLocationTool(name, args);
+    if (BIRTHDAY_TOOLS.has(name)) return runBirthdayTool(name, args);
+    if (SPENDING_TOOLS.has(name)) return await runSpendingTool(name, args, fx);
+    if (GTASKS_TOOLS.has(name)) return await runGtasksTool(name, args);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });

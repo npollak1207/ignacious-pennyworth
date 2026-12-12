@@ -126,7 +126,8 @@ test('charts are tidy SVG, escape every label, and handle negatives and pies', (
 process.env.GOOGLE_OAUTH_CLIENT_ID = 'test-client';
 process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'test-secret';
 const SCOPE_OLD = 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events';
-const SCOPE_NEW = `${SCOPE_OLD} https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file`;
+const SCOPE_DRIVE = `${SCOPE_OLD} https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file`;
+const SCOPE_NEW = `${SCOPE_DRIVE} https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/photospicker.mediaitems.readonly`;
 const connect = (scope) => fs.writeFileSync(env.file('google.json'), JSON.stringify({ refresh_token: 'r', access_token: 'a', expires: Date.now() + 3600_000, scope, email: 'sam@example.com' }));
 const reqs = [];
 const reply = (status, body, type = 'application/json') => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': type } });
@@ -144,6 +145,10 @@ test('connected before drafts and Drive: she is asked to connect once more, and 
   assert.deepEqual(drive.driveDeclarations(), []);
   const r = await google.runGoogleTool('draft_email', { to: 'a@b.co', subject: 'x', text: 'hi' });
   assert.match(r.error, /connect her Google account once more/);
+  // With drafts and Drive but not Tasks, contacts and Photos (added later): Drive works, and once more is asked.
+  connect(SCOPE_DRIVE);
+  assert.equal(drive.driveDeclarations().length, 4);
+  assert.equal(google.googleStatus().more, true);
   connect(SCOPE_NEW);
   assert.equal(google.googleStatus().more, false);
   assert.equal(drive.driveDeclarations().length, 4);

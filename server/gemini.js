@@ -2,6 +2,7 @@
 import { GoogleGenAI, Modality } from '@google/genai';
 import { config } from './config.js';
 import { dataPath, readJSON, writeJSON, today, log } from './util.js';
+import { practising } from './modes.js';
 
 if (!process.env.GEMINI_API_KEY) {
   console.error('\nGEMINI_API_KEY is not set. Put it in .env (GEMINI_API_KEY=...) and restart.\n');
@@ -155,7 +156,9 @@ const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g
 // (Telling the voice what he had just said, so a long reply's pieces flow on, made it say a piece and then start
 // it again, 3 times in 4, quoted or not; with no note, 0 in 4. So each piece stands alone, and pieces are big.)
 export function speechPrompt(text, cfg, { tone, her } = {}) {
-  const note = ACCENT_NOTES[cfg.accent];
+  // Practising a language with her: those words the way a native speaker says them.
+  const lang = practising();
+  const note = lang ? `say ${lang} the way a native speaker of it does, clearly and a little slowly for a learner; any English in ${ACCENT_NOTES[cfg.accent] ? 'a soft British accent' : 'his usual voice'}` : ACCENT_NOTES[cfg.accent];
   const feel = TONES[tone];
   const said = cleanHer(her);
   return [
@@ -172,7 +175,7 @@ export function speechPrompt(text, cfg, { tone, her } = {}) {
     .filter(Boolean)
     .join('\n');
 }
-const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${text}`;
+const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${practising()}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${text}`;
 function keepSpeech(key, out) {
   if (out.data.length > TTS_CACHE_MAX / 4) return;
   const had = ttsCache.get(key);
@@ -223,7 +226,7 @@ export async function speak(text, { voice, tone, her } = {}) {
         config: {
           responseModalities: ['AUDIO'],
           // The language code backs up the director's notes (en-GB = British).
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent ? { languageCode: cfg.accent } : {}) },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent && !practising() ? { languageCode: cfg.accent } : {}) },
         },
       });
       used = m;
@@ -278,7 +281,7 @@ export async function speakStream(text, { voice, tone, her, signal, onStart, onC
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         config: {
           responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent ? { languageCode: cfg.accent } : {}) },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }, ...(cfg.accent && !practising() ? { languageCode: cfg.accent } : {}) },
           abortSignal: signal,
         },
       });

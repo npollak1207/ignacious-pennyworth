@@ -57,6 +57,11 @@ import { initPresence, presence, devicesList } from './presence.js';
 import { aware } from './aware.js';
 import { homeStatus, findBridges, pairBridge, forgetBridge, spotifyConnectUrl, spotifyCallback, forgetSpotify } from './home.js';
 import { initTasks, listTasks, changeTask } from './tasks.js';
+import { initLocation, locationStatus, locationSettings, notePosition, notePhoneOnLan, addPlace, removePlace, cancelPlaceReminder } from './location.js';
+import { initBirthdays, birthdayStatus, birthdaySettings, importContacts } from './birthdays.js';
+import { startPick, pickResult, cancelPick } from './photos.js';
+import { initGoogleTasks, tasksLinkStatus, linkTasks, unlinkTasks, googleTaskLists } from './gtasks.js';
+import { initPractice } from './practice.js';
 import { briefingToday, makeBriefing, markBriefingSeen, briefingOn } from './briefing.js';
 import { listCanvases, getCanvas, publicCanvas, createCanvas, saveCanvasText, undoCanvas, deleteCanvas, reviseCanvas, noteFocus } from './canvas.js';
 import { listProjects, getProject, createProject, updateProject, deleteProject, openProject, addToProject, activeProjectId, activeProject } from './projects.js';
@@ -174,7 +179,8 @@ function serveStatic(req, res, pathname) {
   if (ext === '.html') {
     const map = rel === '/map.html';
     headers['content-security-policy'] = map ? MAP_CSP : APP_CSP;
-    headers['permissions-policy'] = map ? 'microphone=(), camera=(), geolocation=()' : 'microphone=(self), camera=(self), geolocation=()';
+    // (her position, only when she turns on "Share where I am": location.js, where-ui.js)
+    headers['permissions-policy'] = map ? 'microphone=(), camera=(), geolocation=()' : 'microphone=(self), camera=(self), geolocation=(self)';
     headers['referrer-policy'] = map ? 'origin' : 'no-referrer';
   }
   res.writeHead(200, headers);
@@ -209,6 +215,10 @@ initCalendar({ broadcast });
 initPresence({ broadcast });
 initSystem({ broadcast, working: () => workingOn(), devices: () => devicesList() });
 initTasks();
+initLocation();
+initBirthdays();
+initGoogleTasks();
+initPractice();
 // a change he put in himself (a page change needs no restart): his version goes up at once
 onSelfEvent((ev) => ev?.type === 'reload' && checkVersion().catch(() => {}));
 
@@ -597,8 +607,81 @@ async function api(req, res, url, p, m) {
   // Which of her screens she is using (presence.js): he hops to it.
   if (p === '/api/presence' && m === 'POST') {
     const b = await readBody(req, 1024);
+    // Her phone on the home Wi-Fi (only when she linked the Wi-Fi to one of her places): which device it is.
+    if (b.kind === 'phone' && !isLoopback(req) && locationStatus().wifiPlace) notePhoneOnLan(req.socket.remoteAddress).catch(() => {});
     return sendJSON(res, 200, presence({ device: b.device, kind: b.kind, visible: b.visible !== false, active: b.active !== false }));
   }
+  // Where she is (location.js): settings, her places, place reminders, and her phone's position while the app is open.
+  if (p === '/api/location' && m === 'GET') return sendJSON(res, 200, locationStatus());
+  if (p === '/api/location' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    return sendJSON(res, 200, notePosition({ lat: b.lat, lng: b.lng, acc: b.acc }));
+  }
+  if (p === '/api/location/settings' && m === 'POST') {
+    const b = await readBody(req, 2048);
+    const st = locationSettings(b);
+    // Linking the Wi-Fi from her phone at home: this is the phone to look for.
+    if (st.wifiPlace && b.phone === true && !isLoopback(req)) await notePhoneOnLan(req.socket.remoteAddress).catch(() => {});
+    return sendJSON(res, 200, locationStatus());
+  }
+  if (p === '/api/location/places' && m === 'POST') {
+    const b = await readBody(req, 2048);
+    const r = await addPlace({ name: b.name, address: b.address, here: !!b.here });
+    return sendJSON(res, r.ok ? 200 : 400, r.ok ? locationStatus() : r);
+  }
+  if (p.startsWith('/api/location/places/') && m === 'DELETE') {
+    const r = removePlace(decodeURIComponent(p.slice(21)));
+    return sendJSON(res, r.ok ? 200 : 404, r.ok ? locationStatus() : r);
+  }
+  if (p.startsWith('/api/location/reminders/') && m === 'DELETE') {
+    const r = cancelPlaceReminder(decodeURIComponent(p.slice(24)));
+    return sendJSON(res, r.ok ? 200 : 404, r.ok ? locationStatus() : r);
+  }
+  // Birthdays (birthdays.js).
+  if (p === '/api/birthdays' && m === 'GET') return sendJSON(res, 200, birthdayStatus());
+  if (p === '/api/birthdays' && m === 'POST') return sendJSON(res, 200, birthdaySettings(await readBody(req, 1024)));
+  if (p === '/api/birthdays/import' && m === 'POST') {
+    try {
+      const r = await importContacts();
+      return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ...birthdayStatus(), got: r.count } : r);
+    } catch (e) {
+      log('contact birthdays failed', e.status || '', clip(e.message, 120));
+      return sendJSON(res, 502, { error: e.notConnected ? 'Connect Google again in Settings.' : 'Google Contacts could not be reached just now.' });
+    }
+  }
+  // Pictures from her Google Photos (photos.js).
+  if (p === '/api/photos/start' && m === 'POST') {
+    const r = await startPick();
+    return sendJSON(res, r.ok ? 200 : r.status || 400, r);
+  }
+  if (p.startsWith('/api/photos/') && (m === 'GET' || m === 'DELETE')) {
+    const id = decodeURIComponent(p.slice(12));
+    if (m === 'DELETE') return sendJSON(res, 200, await cancelPick(id));
+    try {
+      const r = await pickResult(id);
+      return sendJSON(res, r.ok ? 200 : r.status || 400, r);
+    } catch (e) {
+      log('google photos failed', e.status || '', clip(e.message, 120));
+      return sendJSON(res, 502, { error: 'Google Photos could not be reached just now.' });
+    }
+  }
+  // A list kept in step with Google Tasks (gtasks.js).
+  if (p === '/api/gtasks' && m === 'GET') {
+    const st = tasksLinkStatus();
+    const googleLists = st.ready ? await googleTaskLists().catch(() => []) : [];
+    return sendJSON(res, 200, { ...st, lists: allLists().map((l) => ({ id: l.id, name: l.name })), googleLists });
+  }
+  if (p === '/api/gtasks' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    try {
+      const r = await linkTasks({ list: String(b.list || ''), googleList: String(b.google || '') });
+      return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ...tasksLinkStatus(), ...r } : r);
+    } catch (e) {
+      log('google tasks link failed', e.status || '', clip(e.message, 120));
+      return sendJSON(res, 502, { error: 'Google Tasks could not be reached just now.' });
+    }
+  }
+  if (p === '/api/gtasks' && m === 'DELETE') return sendJSON(res, 200, { ...unlinkTasks(), ...tasksLinkStatus() });
   // Noticing something in the moment while she has the app open (aware.js).
   if (p === '/api/aware' && m === 'POST') {
     const b = await readBody(req, 1024);

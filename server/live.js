@@ -20,6 +20,7 @@ import { log, clip } from './util.js';
 import { milestonesSoon } from './milestones.js';
 import { callItem } from './moments.js';
 import { herDoc, readDoc } from './docs.js';
+import { practising } from './modes.js';
 
 // Live models that refused enableAffectiveDialog (learned at runtime, kept until restart).
 const noAffective = new Set();
@@ -144,7 +145,7 @@ export class LiveSession {
       responseModalities: [Modality.AUDIO],
       systemInstruction: persona('live', { senses: this.senses }),
       tools: tools('live'),
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.voice } }, ...(c.accent && !noLanguage.has(model) ? { languageCode: c.accent } : {}) },
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.voice } }, ...(c.accent && !noLanguage.has(model) && !practising() ? { languageCode: c.accent } : {}) },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       contextWindowCompression: { slidingWindow: {} },

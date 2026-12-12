@@ -90,10 +90,21 @@ export function listsLine() {
     .join(', ')}.`;
 }
 
+// (gtasks.js listens, to keep a list in step with Google Tasks)
+export const listHooks = { changed: () => {} };
 function touch(l) {
   l.updated = new Date().toISOString();
   save();
   channels().broadcast('lists', { list: publicList(l) });
+  listHooks.changed(l);
+}
+
+// Changes a list from outside (Google Tasks): fn edits it in place and says whether it changed anything.
+export function withList(listId, fn) {
+  const l = getList(listId);
+  if (!l) return null;
+  if (fn(l, { newItem: (text, done = false) => ({ id: newId('i'), text: clip(words(text), 120), done, at: new Date().toISOString() }) })) touch(l);
+  return l;
 }
 
 function create(name) {

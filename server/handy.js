@@ -13,6 +13,7 @@ import { setTimer, cancelTimer, listTimers } from './timers.js';
 import { gcalReady, addCalendarEvent } from './google.js';
 import { updateMedia } from './media.js';
 import { refreshCalendar } from './calendar.js';
+import { herPosition } from './location.js';
 
 const s = (v, n = 400) => clip(String(v ?? '').trim(), n);
 
@@ -104,8 +105,10 @@ export async function findPlaces({ query = '', open_now = false } = {}, { fetchI
   const q = s(query, 200);
   if (!q) return { ok: false, error: 'Say what kind of place to look for, and where if not near home.' };
   const c = config();
-  const loc = c.location;
-  const body = { textQuery: q, pageSize: 5, languageCode: 'en', ...(open_now ? { openNow: true } : {}), ...(loc ? { locationBias: { circle: { center: { latitude: loc.lat, longitude: loc.lon }, radius: 20000 } } } : {}) };
+  // Near where she is right now when she shares it (location.js), else near her town.
+  const here = herPosition();
+  const loc = here ? { lat: here.lat, lon: here.lng } : c.location;
+  const body = { textQuery: q, pageSize: 5, languageCode: 'en', ...(open_now ? { openNow: true } : {}), ...(loc ? { locationBias: { circle: { center: { latitude: loc.lat, longitude: loc.lon }, radius: here ? 8000 : 20000 } } } : {}) };
   const res = await fetchImpl('https://places.googleapis.com/v1/places:searchText', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': FIELDS },

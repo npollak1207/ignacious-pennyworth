@@ -26,6 +26,7 @@ import { energyAt } from './energy.js';
 import { setupHello } from './hello-ui.js';
 import { setupSystem } from './system-ui.js';
 import { setupPresence } from './presence-ui.js';
+import { startWhere } from './where-ui.js';
 import { setupPeek } from './peek-ui.js';
 import { setupToday, setupCanvas, setupMode, setupErrand } from './assist-ui.js';
 import { setupExtras } from './extras.js';
@@ -1009,6 +1010,42 @@ async function readPicture(file) {
   bmp.close?.();
   return { data: c.toDataURL('image/jpeg', 0.86).split(',')[1], mime: 'image/jpeg' };
 }
+// Pictures she picks in Google's own Photos picker (a new tab that closes itself once she is done): the server
+// fetches them, and they are added to her message like any picture.
+let picking = 0;
+async function pickGooglePhotos() {
+  const run = ++picking;
+  // Opened at once, from her tap (a page opened later would be blocked).
+  const win = window.open('', '_blank');
+  let r;
+  try {
+    r = await api('/api/photos/start', {});
+  } catch (e) {
+    win?.close();
+    return toast(e.message);
+  }
+  if (win) win.location.href = r.url;
+  else return toast('Your browser blocked the Google Photos page; allow pop-ups for this app');
+  toast('Pick your photos in Google Photos');
+  const until = Date.now() + r.within * 1000;
+  while (Date.now() < until && run === picking) {
+    await new Promise((res) => setTimeout(res, r.every * 1000));
+    let got;
+    try {
+      got = await api(`/api/photos/${encodeURIComponent(r.id)}`);
+    } catch (e) {
+      if (e.status === 404) return;
+      continue;
+    }
+    if (got.waiting) continue;
+    if (!got.pictures?.length) return toast(got.videos ? 'Videos cannot be shared yet; pick photos' : 'Nothing was picked');
+    app.openChat({ type: true });
+    for (const p of got.pictures) addPhoto(p);
+    if (got.videos) toast('Videos were left out (photos only)');
+    return $('#typeInput').focus();
+  }
+  api(`/api/photos/${encodeURIComponent(r.id)}`, undefined, 'DELETE').catch(() => {});
+}
 async function takeFiles(files) {
   const all = [...(files || [])];
   const list = all.filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name || ''));
@@ -1260,6 +1297,7 @@ async function boot() {
   app.peek = setupPeek(app);
   app.system = setupSystem(app);
   app.presence = setupPresence(app);
+  startWhere();
   // his assistant side: Today (briefing, tasks, projects, quizzes), the canvas, his mode, web errands
   app.today = setupToday(app);
   app.canvas = setupCanvas(app);
@@ -1363,8 +1401,12 @@ async function boot() {
   // On a phone the picture button also offers the clipboard: Android will not paste a picture into a text box,
   // so a copied picture is read from the clipboard here instead. On a computer, paste (Cmd/Ctrl+V) works anywhere.
   const phoneClipboard = () => matchMedia('(pointer: coarse)').matches && !!navigator.clipboard?.read;
+  // With her Google account connected for it, the menu also offers Google Photos (on any device).
+  const googlePhotos = () => !!app.state?.google?.photos;
   $('#btnAttach').onclick = (e) => {
-    if (!phoneClipboard()) return $('#photoInput').click();
+    if (!phoneClipboard() && !googlePhotos()) return $('#photoInput').click();
+    $('#picPaste').classList.toggle('hidden', !phoneClipboard());
+    $('#picGoogle').classList.toggle('hidden', !googlePhotos());
     e.stopPropagation();
     const menu = $('#picMenu');
     menu.classList.toggle('hidden');
@@ -1372,6 +1414,7 @@ async function boot() {
   };
   $('#picChoose').onclick = () => $('#photoInput').click();
   $('#picPaste').onclick = () => pasteFromClipboard();
+  $('#picGoogle').onclick = () => pickGooglePhotos();
   $('#photoInput').onchange = async (e) => {
     await takeFiles(e.target.files);
     e.target.value = '';

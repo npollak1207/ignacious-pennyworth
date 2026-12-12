@@ -31,6 +31,10 @@ test('the app page is served with a strict CSP', async () => {
   assert.match(r.headers['content-security-policy'], /default-src 'self'/);
   assert.match(r.headers['content-security-policy'], /object-src 'none'/);
   assert.equal(r.headers['x-content-type-options'], 'nosniff');
+  // The app itself may ask for the microphone, camera and her position (each only when she turns it on);
+  // nothing it embeds may.
+  assert.equal(r.headers['permissions-policy'], 'microphone=(self), camera=(self), geolocation=(self)');
+  assert.equal((await get('/map.html')).headers['permissions-policy'], 'microphone=(), camera=(), geolocation=()');
   assert.match(r.text, /<title>/);
   const js = await get('/js/svgsafe.js');
   assert.equal(js.status, 200);
@@ -179,6 +183,36 @@ test('path traversal on static files does not leak files outside public/', async
     assert.ok(!r.text.includes(srv.secret), `${p} leaked the signing secret`);
   }
   assert.equal(srv.alive, true, 'the server is still up');
+});
+
+test('where she is, birthdays, Google Tasks and Photos: behind the login, and honest when not set up', async () => {
+  assert.equal((await get('/api/location')).status, 401);
+  const st = await authed('/api/location');
+  assert.equal(st.status, 200);
+  assert.equal(st.json.share, false);
+  // No position is taken until she turns sharing on; then only the last one is kept.
+  assert.equal((await authed('/api/location', { method: 'POST', body: { lat: 41.6, lng: -93.6, acc: 20 } })).json.ok, false);
+  assert.equal((await authed('/api/location/settings', { method: 'POST', body: { share: true, travel: 'WALK' } })).json.travel, 'WALK');
+  assert.equal((await authed('/api/location', { method: 'POST', body: { lat: 41.6, lng: -93.6, acc: 20 } })).json.ok, true);
+  assert.equal((await authed('/api/location', { method: 'POST', body: { lat: 'x', lng: 5 } })).json.ok, false);
+  const here = await authed('/api/location/places', { method: 'POST', body: { name: 'Home', here: true } });
+  assert.equal(here.status, 200);
+  assert.equal(here.json.places[0].name, 'Home');
+  const addr = await authed('/api/location/places', { method: 'POST', body: { name: 'Work', address: '1 Main St' } });
+  assert.equal(addr.status, 400, 'no Places key in tests: said plainly');
+  assert.match(addr.json.error, /cannot be looked up/);
+  assert.equal((await authed(`/api/location/places/${here.json.places[0].id}`, { method: 'DELETE' })).json.places.length, 0);
+  await authed('/api/location/settings', { method: 'POST', body: { share: false } });
+  const b = await authed('/api/birthdays');
+  assert.equal(b.json.remind, true);
+  assert.equal(b.json.canImport, false);
+  assert.equal((await authed('/api/birthdays/import', { method: 'POST', body: {} })).status, 400);
+  const t = await authed('/api/gtasks');
+  assert.deepEqual([t.status, t.json.ready, t.json.linked], [200, false, false]);
+  const ph = await authed('/api/photos/start', { method: 'POST', body: {} });
+  assert.equal(ph.status, 400);
+  assert.match(ph.json.error, /Connect Google/);
+  assert.equal((await authed('/api/photos/nope-nope', { method: 'GET' })).status, 404);
 });
 
 test('the server stays up and never logged a blocked network call', async () => {

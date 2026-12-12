@@ -57,6 +57,26 @@ Return JSON: {"cards": [{"q": "...", "a": "..."}]}`;
   return { ok: true, deck: topic, made: made.length };
 }
 
+// Cards made elsewhere (new words from language practice: practice.js), into a deck, skipping ones she has.
+export function addCards({ deck, cards = [] } = {}) {
+  deck = clip(String(deck || '').trim(), 80);
+  if (!deck) return { ok: false, error: 'Which deck?' };
+  const st = load();
+  const have = new Set(st.cards.filter((c) => c.deck.toLowerCase() === deck.toLowerCase()).map((c) => `${c.q}|${c.a}`.toLowerCase()));
+  const now = studyHooks.now();
+  const made = [];
+  for (const c of Array.isArray(cards) ? cards.slice(0, 20) : []) {
+    const q = clip(String(c?.q || '').trim(), 300);
+    const a = clip(String(c?.a || '').trim(), 300);
+    if (!q || !a || have.has(`${q}|${a}`.toLowerCase()) || st.cards.length + made.length >= MAX_CARDS) continue;
+    have.add(`${q}|${a}`.toLowerCase());
+    made.push({ id: newId(), deck, q, a, box: 0, due: now, right: 0, wrong: 0, created: new Date(now).toISOString() });
+  }
+  st.cards.push(...made);
+  save(st);
+  return { ok: true, deck, made: made.length };
+}
+
 // The next cards to ask: due ones first (the longest overdue), from one deck or any.
 export function nextCards({ deck = '', n = 1 } = {}, now = studyHooks.now()) {
   const want = String(deck || '').toLowerCase();
