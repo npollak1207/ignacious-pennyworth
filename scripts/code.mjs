@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Codes: what each person types on his page to come in, and whose bear it opens (server/codes.js).
-//   npm run code -- <name> [--she | --he | --they] [--original] [--use XXXX-XXXX-XXXX]
+//   npm run code -- <name> [--she | --he | --they] [--original] [--use "CODE OR WORDS"]
 //        a new code for that person (made if new: their own bear, with their own chats, memories and settings).
 //        A new code signs out every device that used the old one. --original: theirs is the original bear (the
-//        one who works on his own code; there is one). --use: this code instead of a new one.
+//        one who works on his own code; there is one). --use: this code instead of a new one (12 or more letters
+//        or digits; case, spaces, dashes and accents do not matter when it is typed).
 //   npm run code -- <name> --demo     the public demo (wiped when quiet, small daily budget, some things off)
 //   npm run code -- list               who has a code (the codes themselves are not kept, only fingerprints)
 //   npm run code -- remove <name>      their code stops working (their bear's folder is kept in people/)

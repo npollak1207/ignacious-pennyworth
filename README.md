@@ -106,7 +106,9 @@ client of type Web application with `https://<the address>/api/google/callback` 
 ### Or with codes: a bear for each person
 
 Without Cloudflare Access, the address opens straight to his page with one box: a code. Everyone has their own
-(XXXX-XXXX-XXXX, 60 random bits), and whose code it is decides whose bear opens:
+(XXXX-XXXX-XXXX, 60 random bits, or words of their own with `--use "..."`: 12 or more letters and digits; upper or
+lower case, spaces, dashes and accents do not matter when it is typed), and whose code it is decides whose bear
+opens:
 
 - `npm run code -- Sam --original` (her code): the original bear, this process itself. He is the one who works on
   his own code, so what he improves reaches everyone's bear: theirs restart with him.

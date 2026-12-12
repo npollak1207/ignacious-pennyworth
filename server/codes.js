@@ -1,5 +1,6 @@
-// Codes: who comes in, and whose bear each code opens. Everyone has a code (XXXX-XXXX-XXXX, 60 random bits; made
-// with `npm run code`). One person's bear is this process itself, "the original": the bear who works on his own
+// Codes: who comes in, and whose bear each code opens. Everyone has a code (XXXX-XXXX-XXXX, 60 random bits, made
+// with `npm run code`; or words of their own, --use "..."). Upper or lower case, spaces, dashes and accents never
+// matter when it is typed. One person's bear is this process itself, "the original": the bear who works on his own
 // code, so what he improves reaches everyone. Everyone else has a bear of their own (bears.js), with their own
 // chats, memories and settings; a demo code opens the public demo bear. Codes are kept only as keyed
 // fingerprints, in data/codes.json (chmod 600). Once there are codes, the passphrase opens nothing.
@@ -33,15 +34,21 @@ function save(s) {
   cache = null;
 }
 
-export const normCode = (c) => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const normCode = (c) =>
+  String(c ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
 const fingerprint = (code) => sign(`code:${normCode(code)}`);
 export function newCode() {
   let raw = '';
   for (const b of crypto.randomBytes(12)) raw += ABC[b % 32];
   return raw.match(/.{4}/g).join('-');
 }
-// A code good enough to be typed on the open internet: 12 or more of the letters and digits it is made from.
-export const goodCode = (c) => normCode(c).length >= 12 && [...normCode(c)].every((ch) => ABC.includes(ch));
+// A code good enough to be typed on the open internet: 12 or more letters and digits. (The ones made here use only
+// ABC, so none can be misread; words someone chooses may use every letter.)
+export const goodCode = (c) => normCode(c).length >= 12;
 
 const view = ({ hash, ...p }) => p;
 export const codesOn = () => load().people.length > 0;
@@ -67,7 +74,7 @@ export function setCode(name, { code = null, role = null, pronoun = null } = {})
   if (role && !ROLES.has(role)) throw new Error(`role is one of: ${[...ROLES].join(', ')}`);
   if (pronoun && !PRONOUNS.has(pronoun)) throw new Error(`pronoun is one of: ${[...PRONOUNS].join(', ')}`);
   const c = code ? String(code).trim().toUpperCase() : newCode();
-  if (!goodCode(c)) throw new Error(`A code needs 12 or more of these: ${ABC} (the dashes do not count).`);
+  if (!goodCode(c)) throw new Error('A code needs 12 or more letters or digits (case, spaces, dashes and accents do not count).');
   const s = structuredClone(load());
   if (s.people.some((p) => p.name.toLowerCase() !== nm.toLowerCase() && safeEqual(p.hash, fingerprint(c)))) throw new Error('Someone else already has that code.');
   let p = s.people.find((x) => x.name.toLowerCase() === nm.toLowerCase());
