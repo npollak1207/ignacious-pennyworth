@@ -344,13 +344,14 @@ export function initTalk(app) {
   const drawChats = (r) => {
     hadChats = r.chats.length > 0;
     const row = (c, cur) => `<button type="button" class="chats-row${(cur ? viewing === 'current' : viewing === c.id) ? ' on' : ''}" data-chat="${esc(c.id)}">
-        <span class="chats-top"><b>${cur ? 'This chat' : esc(c.title || 'A chat')}</b><span class="chats-when">${esc(when(cur ? c.last || c.start : c.end))}</span></span>
+        <span class="chats-top"><b>${cur ? 'This chat' : esc(c.title || 'A chat')}</b>${c.project && app.projectName?.(c.project) ? `<span class="chats-proj">${esc(app.projectName(c.project))}</span>` : ''}<span class="chats-when">${esc(when(cur ? c.last || c.start : c.end))}</span></span>
         <span class="chats-sum">${cur ? (c.turns ? esc(c.preview || `${c.turns} messages`) : 'Nothing said yet') : esc(c.summary || `${c.turns} messages`)}</span>
       </button>`;
-    panel.innerHTML = `<div class="chats-head"><b>Your chats</b><button type="button" class="chats-new"><span data-icon="new-chat"></span>New chat</button></div>
+    panel.innerHTML = `<div class="chats-head"><b>Your chats</b><button type="button" class="chats-new chats-projects"><span data-icon="grid"></span>Projects</button><button type="button" class="chats-new"><span data-icon="new-chat"></span>New chat</button></div>
       <div class="chats-list">${row(r.current, true)}${r.chats.length ? r.chats.map((c) => row(c, false)).join('') : '<p class="chats-none">Your earlier chats will be here. Start a new one any time: he remembers what you talked about.</p>'}</div>`;
     hydrateIcons(panel);
-    panel.querySelector('.chats-new').onclick = () => startNew();
+    panel.querySelector('.chats-new:not(.chats-projects)').onclick = () => startNew();
+    panel.querySelector('.chats-projects').onclick = () => (closeChats(), app.today?.open('projects'));
     for (const b of panel.querySelectorAll('.chats-row')) {
       b.onclick = () => {
         const id = b.dataset.chat;

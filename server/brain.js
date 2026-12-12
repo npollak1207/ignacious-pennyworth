@@ -33,9 +33,19 @@ import { researchDeclarations, RESEARCH_TOOLS, startResearch } from './research.
 import { listDeclarations, LIST_TOOLS, runListTool } from './lists.js';
 import { watchDeclarations, WATCH_TOOLS, watchVideo, youtubeLinks } from './watch.js';
 import { studioDeclarations, STUDIO_TOOLS, runStudioTool } from './studio.js';
-import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady } from './google.js';
+import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady, driveReady } from './google.js';
 import { homeDeclarations, HOME_TOOLS, runHomeTool } from './home.js';
 import { withSteps } from './steps.js';
+import { taskDeclarations, TASK_TOOLS, runTaskTool, tasksLine } from './tasks.js';
+import { briefingDeclarations, BRIEFING_TOOLS, runBriefingTool } from './briefing.js';
+import { driveDeclarations, DRIVE_TOOLS, runDriveTool } from './drive.js';
+import { sheetDeclarations, SHEET_TOOLS, runSheetTool } from './sheets.js';
+import { canvasDeclarations, CANVAS_TOOLS, runCanvasTool, canvasLine, selectionFor } from './canvas.js';
+import { projectDeclarations, PROJECT_TOOLS, runProjectTool, projectLine, activeProjectId } from './projects.js';
+import { modeDeclarations, MODE_TOOLS, runModeTool, modeLine, touchMode } from './modes.js';
+import { studyDeclarations, STUDY_TOOLS, runStudyTool } from './study.js';
+import { webAgentDeclarations, WEBAGENT_TOOLS, startWebErrand } from './webagent.js';
+import { herSheets } from './docs.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -123,6 +133,15 @@ If she asks what you could build or learn for her, call skill_ideas and offer th
   s.push(`If she connected her calendar in Settings, today's plans are listed below; call calendar for other days or to find when something is. You can't change it yourself, but add_to_calendar gets a new event ready for her to save with one tap (and schedule_moment plans a reminder from you). You already give her a heads-up before timed events and ask afterwards how meaningful ones went, so don't schedule those twice.
 She can share pictures, links and notes with you from other apps. React to what she shared like a friend would, then offer, in a few words, to remember it, add it to one of your skills, or build a little skill from it.`);
   s.push('');
+  s.push('# Getting things done for her');
+  s.push(`- Tasks: for work at a time, once or on repeat ("every morning tell me...", "each Friday find...", "tell me when X drops under $80"), use add_task: you do the searching and checking then and she gets the result as a card. schedule_moment is only for saying something at a time.
+- Her morning briefing is made before she wakes (weather, her day, emails to answer, news for her, follow-ups); morning_briefing shows it.
+${gmailReady() ? '- Email: emails_to_answer finds who is waiting for her reply; draft_email puts a reply or new email in her Gmail drafts, never sent (she sends it herself).\n' : ''}${driveReady() ? '- Her Google Drive: search_drive and read_drive_file find and read her files; make_google_doc and make_google_sheet make new ones in her Drive.\n' : ''}- Spreadsheets she shares (CSV, Excel): analyse_data runs real code on them and draws charts. Never guess numbers.
+- Writing together: for anything longer she will want to shape (a letter, a story, a speech, a plan), open_canvas puts it beside the chat; edit_canvas changes it (only the part she selected, if any).
+- Projects keep bigger things together (chats, files, writing, tasks, your notes); switch_project opens one.
+- Modes: when she asks you to roast her, debate her, tell a story together, be extra cheeky, or help her study, call set_mode. For studying, make_quiz makes cards that come back on a spaced schedule; quiz and mark_answer practise them.
+- Web errands: do_on_web uses your own browser to go through websites for her (compare shops, check availability, fill a form as far as it goes); you never pay, sign in, book or send anything; she finishes those from the link.`);
+  s.push('');
   s.push('# Bedtime');
   s.push(`When she says goodnight, says she is going to bed, or asks for a bedtime story, call bedtime with on=true (her screen dims and you get a note about her day). Then, if she hasn't already told you, ask what the best part of her day was. Then tell one short, gentle story, about 150 to 220 words, slow and soft, with calm imagery and no cliffhanger, woven from real details of her day (today's conversation) and things you remember about her. Then say goodnight. If she says good morning, or clearly wants to keep chatting normally, call bedtime with on=false.`);
   // His own notes on how to talk with her, from looking back on conversations (talkbook.js). They change only
@@ -157,6 +176,15 @@ She can share pictures, links and notes with you from other apps. React to what 
   if (soon.length) d.push(`\nAlready scheduled:\n${soon.map((m) => `- [${m.id}] ${m.when}${m.repeat ? ` (${m.repeat})` : ''}: ${clip(m.text, 160)}`).join('\n')}`);
   const shared = recentShares();
   if (shared.length) d.push(`\nThings she shared with you lately:\n${shared.join('\n')}`);
+  const tl = tasksLine();
+  if (tl) d.push(`\n${tl}`);
+  const proj = projectLine();
+  if (proj) d.push(`\n${proj}`);
+  const cv = canvasLine();
+  if (cv) d.push(`\n${cv}`);
+  touchMode();
+  const md = modeLine();
+  if (md) d.push(`\n${md}`);
   const fit = currentOutfit();
   const closet = wardrobe().items.slice(-8);
   d.push(`\nRight now you're wearing ${fit ? `your ${fit.name} [${fit.id}]` : 'just your forest-green scarf'}.${closet.length ? ` Your wardrobe: ${closet.map((x) => `${x.name} [${x.id}]`).join(', ')}.` : ''}`);
@@ -357,7 +385,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -392,8 +420,21 @@ async function runTool(name, args, fx, c) {
     if (LIST_TOOLS.has(name)) return runListTool(name, args, fx, { recent });
     if (WATCH_TOOLS.has(name)) return await watchVideo(args, fx, { recent });
     if (STUDIO_TOOLS.has(name)) return runStudioTool(name, args);
-    if (GOOGLE_TOOLS.has(name)) return await runGoogleTool(name, args);
+    if (GOOGLE_TOOLS.has(name)) return await runGoogleTool(name, args, fx);
     if (HOME_TOOLS.has(name)) return await runHomeTool(name, args, fx);
+    if (TASK_TOOLS.has(name)) {
+      const r = runTaskTool(name, name === 'add_task' ? { ...args, project: activeProjectId() } : args);
+      if (r.ok && name !== 'list_tasks') fx({ type: 'tasks' });
+      return r;
+    }
+    if (BRIEFING_TOOLS.has(name)) return await runBriefingTool(name, args, fx);
+    if (DRIVE_TOOLS.has(name)) return await runDriveTool(name, args, fx);
+    if (SHEET_TOOLS.has(name)) return await runSheetTool(name, args, fx, { load: herSheets });
+    if (CANVAS_TOOLS.has(name)) return await runCanvasTool(name, args, fx, { sel: selectionFor, project: activeProjectId });
+    if (PROJECT_TOOLS.has(name)) return runProjectTool(name, args, fx);
+    if (MODE_TOOLS.has(name)) return runModeTool(name, args, fx);
+    if (STUDY_TOOLS.has(name)) return await runStudyTool(name, args, { docText: (id) => herDoc(id)?.text || '' });
+    if (WEBAGENT_TOOLS.has(name)) return startWebErrand(args);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });

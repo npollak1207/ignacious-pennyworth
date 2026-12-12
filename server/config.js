@@ -17,7 +17,7 @@ export const DEFAULTS = {
   // "headphones" keeps it open so she can talk over the bear.
   micMode: 'speaker',
   // Things he does on his own. Each can be switched off in settings.
-  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true, bedtime: false, bedtimeAt: '22:30', reflect: true },
+  proactive: { morning: true, morningAt: '08:30', checkins: true, ideas: true, outfits: true, bedtime: false, bedtimeAt: '22:30', reflect: true, briefing: true },
   // Build a fixed version on his own when a skill she uses keeps hitting errors (still needs approval).
   selfRepair: true,
   // The workshop sketches three designs for a bigger app idea before building it, and she picks one.
@@ -119,7 +119,7 @@ export function updateConfig(patch) {
     } else if (k === 'proactive') {
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const pr = { ...(stored.proactive || {}) };
-      for (const f of ['morning', 'checkins', 'ideas', 'outfits', 'bedtime', 'reflect']) if (typeof v[f] === 'boolean') pr[f] = v[f];
+      for (const f of ['morning', 'checkins', 'ideas', 'outfits', 'bedtime', 'reflect', 'briefing']) if (typeof v[f] === 'boolean') pr[f] = v[f];
       if (HHMM.test(v.morningAt || '')) pr.morningAt = v.morningAt;
       if (HHMM.test(v.bedtimeAt || '')) pr.bedtimeAt = v.bedtimeAt;
       stored.proactive = pr;

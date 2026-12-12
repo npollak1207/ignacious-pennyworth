@@ -27,6 +27,7 @@ import { setupHello } from './hello-ui.js';
 import { setupSystem } from './system-ui.js';
 import { setupPresence } from './presence-ui.js';
 import { setupPeek } from './peek-ui.js';
+import { setupToday, setupCanvas, setupMode, setupErrand } from './assist-ui.js';
 import { setupExtras } from './extras.js';
 
 const app = {
@@ -181,6 +182,23 @@ app.fx = (e) => {
     }
     case 'bedtime':
       app.setBedtime(e);
+      break;
+    // his assistant side (assist-ui.js): tasks, the briefing, writing together, projects, his mode
+    case 'tasks':
+      app.today?.refresh('tasks');
+      break;
+    case 'briefing':
+      app.state.briefing = { ...(app.state.briefing || {}), ready: true };
+      app.today?.open('brief');
+      break;
+    case 'canvas':
+      app.canvas?.fromBear(e);
+      break;
+    case 'projects':
+      app.today?.refresh('projects');
+      break;
+    case 'mode':
+      app.mode?.show(e.mode ? { mode: e.mode, name: e.name } : null);
       break;
     case 'sound':
       app.playSound?.(e);
@@ -919,10 +937,10 @@ function clearPhotos() {
 
 // ---------- documents she shares: PDF, Word (.docx) and text files ----------
 const MAX_DOCS = 3;
-const DOC_EXT = /\.(pdf|docx|txt|md|markdown|csv|tsv|json|html?|rtf|log|ics|vcf|srt|ya?ml|xml)$/i;
+const DOC_EXT = /\.(pdf|docx|xlsx|txt|md|markdown|csv|tsv|json|html?|rtf|log|ics|vcf|srt|ya?ml|xml)$/i;
 const AV_EXT = /\.(m4a|mp3|wav|ogg|oga|opus|aac|flac|aiff?|mp4|m4v|mov|webm|3gp|avi)$/i;
 const isAv = (f) => /^(audio|video)\//.test(f.type) || AV_EXT.test(f.name || '');
-const isDoc = (f) => f.type === 'application/pdf' || /wordprocessingml/.test(f.type) || /^text\//.test(f.type) || DOC_EXT.test(f.name || '') || isAv(f);
+const isDoc = (f) => f.type === 'application/pdf' || /wordprocessingml|spreadsheetml/.test(f.type) || /^text\//.test(f.type) || DOC_EXT.test(f.name || '') || isAv(f);
 const readB64 = (f) =>
   new Promise((ok, no) => {
     const r = new FileReader();
@@ -954,6 +972,7 @@ function addDoc(f) {
   const av = isAv(f);
   if (f.size > (av ? 100 : 10) * 1024 * 1024) return toast(`${f.name} is too big (up to ${av ? 100 : 10} MB)`);
   if (/\.doc$/i.test(f.name)) return toast('Old .doc files cannot be read; save it as .docx or PDF first');
+  if (/\.xls$/i.test(f.name)) return toast('Old .xls files cannot be read; save it as .xlsx or CSV first');
   const d = { name: f.name || (av ? 'recording' : 'document'), id: null, av };
   d.ready = (av ? uploadRaw(f) : readB64(f).then((data) => api('/api/docs', { docs: [{ name: d.name, data }] })))
     .then((r) => {
@@ -1241,6 +1260,11 @@ async function boot() {
   app.peek = setupPeek(app);
   app.system = setupSystem(app);
   app.presence = setupPresence(app);
+  // his assistant side: Today (briefing, tasks, projects, quizzes), the canvas, his mode, web errands
+  app.today = setupToday(app);
+  app.canvas = setupCanvas(app);
+  app.mode = setupMode(app);
+  const errand = setupErrand(app);
 
   const events = new EventSource('/api/events');
   events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
@@ -1279,6 +1303,9 @@ async function boot() {
   events.addEventListener('milestone', () => app.room.load());
   events.addEventListener('upgrade', (e) => app.system?.upgrade(JSON.parse(e.data)));
   events.addEventListener('hop', (e) => app.onHop?.(JSON.parse(e.data)));
+  events.addEventListener('tasks', () => app.today?.refresh('tasks'));
+  events.addEventListener('mode', (e) => app.mode?.show(JSON.parse(e.data).mode));
+  events.addEventListener('errand', (e) => errand(JSON.parse(e.data)));
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
     app.state.spend = s;

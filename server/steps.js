@@ -48,9 +48,28 @@ const LABELS = {
   skill_ideas: () => 'Thinking up ideas',
   improve_ideas: () => 'Thinking up ideas',
   choose_sketch: () => 'Choosing a sketch',
+  add_task: (a) => (a.watch ? `Setting up a watch: ${q(a.title || a.watch, 34)}` : `Setting up your task: ${q(a.title || a.what, 34)}`),
+  list_tasks: () => 'Checking your tasks',
+  change_task: (a) => ({ pause: 'Pausing the task', resume: 'Resuming the task', delete: 'Removing the task', run_now: 'Starting the task now' })[a.action] || 'Changing the task',
+  morning_briefing: (a) => (a.fresh ? 'Making your briefing' : 'Getting your briefing'),
+  emails_to_answer: () => 'Looking for emails that need you',
+  draft_email: () => 'Writing your draft',
+  search_drive: (a) => (a.query ? `Searching your Drive for “${q(a.query, 30)}”` : 'Looking in your Drive'),
+  read_drive_file: () => 'Reading your file',
+  make_google_doc: (a) => `Making the Google Doc “${q(a.title, 28)}”`,
+  make_google_sheet: (a) => `Making the Google Sheet “${q(a.title, 28)}”`,
+  analyse_data: (a) => (a.title ? `Crunching the numbers: ${q(a.title, 32)}` : 'Crunching the numbers'),
+  open_canvas: (a) => (a.title ? `Writing “${q(a.title, 32)}”` : 'Opening the writing'),
+  edit_canvas: () => 'Rewriting it',
+  switch_project: (a) => (/^(none|leave|close)$/i.test(a.name || '') ? 'Leaving the project' : `Opening the ${q(a.name, 30)} project`),
+  project_note: () => 'Noting that in the project',
+  set_mode: (a) => (a.mode === 'normal' ? 'Back to normal' : `Switching to ${q(a.mode, 20)} mode`),
+  make_quiz: (a) => `Making quiz cards: ${q(a.topic, 32)}`,
+  quiz: () => 'Picking a question',
+  do_on_web: (a) => `Opening my browser: ${q(a.goal, 36)}`,
 };
 // These show themselves (or say nothing worth a line).
-const SILENT = new Set(['express', 'remember', 'think_deeply']);
+const SILENT = new Set(['express', 'remember', 'think_deeply', 'mark_answer']);
 
 export function stepText(name, args = {}) {
   if (SILENT.has(name)) return '';
@@ -74,6 +93,10 @@ export function stepDetail(result) {
   if (n('sources') !== null) return plural(n('sources'), 'source');
   if (n('emails') !== null) return plural(n('emails'), 'email');
   if (n('items') !== null) return plural(n('items'), 'item');
+  if (n('tasks') !== null) return plural(n('tasks'), 'task');
+  if (n('files') !== null) return plural(n('files'), 'file');
+  if (typeof result.made === 'number') return plural(result.made, 'card');
+  if (typeof result.charts === 'number' && result.charts) return plural(result.charts, 'chart');
   if (result.playing) return q(result.playing, 40);
   return '';
 }

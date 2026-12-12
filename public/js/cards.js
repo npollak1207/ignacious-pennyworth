@@ -238,24 +238,30 @@ function reportCard(el, item, { compact }) {
   const src = (c.sources || []).filter((s) => web(s.url));
   const cite = (n) => web(c.sources?.[n - 1]?.url);
   const body = String(c.markdown || '').replace(/^#\s+.+\n?/, '');
+  // a web errand: what he saw (the last pages), and the page to finish it on
+  const shots = (item.files || []).filter((f) => /^shot-\d+\.jpg$/.test(f.name)).slice(-2);
+  const link = web(c.link?.url);
+  const md = item.files?.find((f) => f.name.endsWith('.md'));
   el.innerHTML = `
-    <div class="cd-head"><span class="cd-kicker">Research report</span></div>
+    <div class="cd-head"><span class="cd-kicker">${esc(c.kicker || 'Research report')}</span></div>
     <div class="cr-title">${esc(c.title)}</div>
     ${c.summary ? `<p class="cr-sum">${esc(c.summary)}</p>` : ''}
+    ${shots.length ? `<div class="cr-shots">${shots.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.url)}" alt="What he saw on the page" loading="lazy"></a>`).join('')}</div>` : ''}
     <div class="cr-body${compact ? ' folded' : ''}">${mdHtml(body, cite)}
       ${src.length ? `<h5>Sources</h5><ol class="cr-src">${src.map((s) => `<li><a href="${esc(web(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ol>` : ''}
     </div>
     <div class="cd-actions">
-      ${compact ? '<button class="cd-btn primary" data-more type="button">Read the report</button>' : ''}
+      ${link ? `<a class="cd-btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(c.link.label || 'Open the page')}</a>` : ''}
+      ${compact ? `<button class="cd-btn${link ? '' : ' primary'}" data-more type="button">${c.kicker ? 'Read it all' : 'Read the report'}</button>` : ''}
       <button class="cd-btn" data-copy type="button">Copy</button>
-      ${item.files?.[0] ? `<a class="cd-btn" href="${esc(item.files[0].url)}" download="${esc((c.title || 'report').replace(/[\\/:*?"<>|]/g, ''))}.md">Download</a>` : ''}
+      ${md ? `<a class="cd-btn" href="${esc(md.url)}" download="${esc((c.title || 'report').replace(/[\\/:*?"<>|]/g, ''))}.md">Download</a>` : ''}
     </div>`;
   const more = el.querySelector('[data-more]');
   if (more)
     more.onclick = () => {
       const b = el.querySelector('.cr-body');
       const folded = b.classList.toggle('folded');
-      more.textContent = folded ? 'Read the report' : 'Show less';
+      more.textContent = folded ? (c.kicker ? 'Read it all' : 'Read the report') : 'Show less';
     };
   el.querySelector('[data-copy]').onclick = (e) => copy(`${c.markdown}\n\nSources:\n${src.map((s, i) => `${i + 1}. ${s.title} ${s.url}`).join('\n')}`, e.currentTarget);
 }
@@ -302,10 +308,54 @@ function herDocCard(el, item) {
       ${vid ? '' : `<audio controls preload="metadata" src="${esc(f.url)}"></audio>`}</div>`;
     return;
   }
-  const kind = item.docKind === 'pdf' ? 'pdf' : item.docKind === 'docx' ? 'docx' : 'text';
+  const kind = item.docKind === 'pdf' ? 'pdf' : item.docKind === 'docx' ? 'docx' : item.docKind === 'data' ? 'data' : 'text';
   el.innerHTML = `<a class="cdoc her" ${f ? `href="${esc(f.url)}" target="_blank" rel="noopener"` : ''}>
-      <div class="cdoc-icon cdoc-${kind}" aria-hidden="true"><span>${FORMAT[kind]}</span></div>
+      <div class="cdoc-icon cdoc-${kind}" aria-hidden="true"><span>${kind === 'data' ? 'Sheet' : FORMAT[kind]}</span></div>
       <div class="cdoc-info"><div class="cdoc-title">${esc(item.name || item.title)}</div><div class="cdoc-meta">You shared this</div></div></a>`;
+}
+
+// ---------- an email he wrote into her Gmail drafts (google.js): she checks it and sends it there ----------
+function draftCard(el, item) {
+  const c = item.card || {};
+  const link = /^https:\/\/mail\.google\.com\//.test(c.link || '') ? c.link : 'https://mail.google.com/mail/u/0/#drafts';
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">${c.reply ? 'Reply' : 'Email'} draft · in your Gmail, not sent</span></div>
+    <div class="cd-sub"><span class="cd-lbl">To</span> ${esc(c.to)}</div>
+    <div class="cd-sub"><span class="cd-lbl">Subject</span> ${esc(c.subject)}</div>
+    <div class="cd-msg">${esc(c.text)}</div>
+    <div class="cd-actions">
+      <a class="cd-btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>
+      <button class="cd-btn" data-copy type="button">Copy</button>
+    </div>`;
+  el.querySelector('[data-copy]').onclick = (e) => copy(c.text || '', e.currentTarget);
+}
+
+// ---------- her Google Drive (drive.js): files he found, or a Doc or Sheet he made ----------
+const driveLink = (u) => (/^https:\/\/(docs|drive|sheets)\.google\.com\//.test(u || '') ? u : '');
+const GKIND = { 'Google Doc': 'doc', 'Google Sheet': 'sheet', 'Google Slides': 'slides', PDF: 'pdf', Word: 'docx' };
+function gfileCard(el, item) {
+  const c = item.card || {};
+  const link = driveLink(c.link);
+  el.innerHTML = `
+    <div class="cdoc">
+      <div class="cdoc-icon cdoc-g${c.type === 'sheet' ? 'sheet' : 'doc'}" aria-hidden="true"><span>${c.type === 'sheet' ? 'Sheet' : 'Doc'}</span></div>
+      <div class="cdoc-info"><div class="cdoc-title">${esc(c.title)}</div><div class="cdoc-meta">New Google ${c.type === 'sheet' ? 'Sheet' : 'Doc'} in your Drive</div></div>
+    </div>
+    <div class="cd-actions">${link ? `<a class="cd-btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}</div>`;
+}
+function gfilesCard(el, item) {
+  const c = item.card || {};
+  const files = (c.files || []).slice(0, 12);
+  el.innerHTML = `
+    <div class="cd-head"><span class="cd-kicker">Your Google Drive${c.query ? ` · “${esc(c.query)}”` : ''}</span></div>
+    <ul class="gf-list">${files
+      .map((f) => {
+        const link = driveLink(f.link);
+        const k = GKIND[f.type] || 'file';
+        const when = f.modified ? new Date(f.modified).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+        return `<li>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">` : '<span>'}<i class="gf-k gf-${k}" aria-hidden="true"></i><span class="gf-name">${esc(f.name)}</span><small>${esc(f.type)}${when ? ` · ${esc(when)}` : ''}</small>${link ? '</a>' : '</span>'}</li>`;
+      })
+      .join('')}</ul>`;
 }
 
 // The map frames talk back: a pin she tapped marks that place in the card's list; a map that could not load goes.
@@ -338,7 +388,7 @@ function wireMaps() {
   });
 }
 
-export const CARDS = { message: messageCard, event: eventCard, places: placesCard, report: reportCard, document: documentCard, doc: herDocCard };
+export const CARDS = { message: messageCard, event: eventCard, places: placesCard, report: reportCard, document: documentCard, doc: herDocCard, draft: draftCard, gfile: gfileCard, gfiles: gfilesCard };
 export function renderCard(el, item, opts = {}) {
   const fn = CARDS[item.kind];
   if (!fn) return false;

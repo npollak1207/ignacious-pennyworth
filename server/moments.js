@@ -344,8 +344,10 @@ routine('morning-hello', {
   windowMin: 150,
   enabled: () => pro().morning !== false && awake(),
   run: async () => {
-    const text = await line(`${context()}\n\nWrite your good-morning message to her: one or two short sentences, warm and specific (mention something real you know or something coming up today if there is one; if her calendar has plans today, weave the main one or two in naturally, never as a list). Spoken aloud, so no emojis, lists, quotes or stage directions. Reply with just the message.`);
-    if (text) await deliver({ kind: 'morning', text });
+    // her morning briefing (briefing.js), when there is one today
+    const brief = ch.briefingNote?.() || '';
+    const text = await line(`${context()}${brief ? `\n${brief}` : ''}\n\nWrite your good-morning message to her: one or two short sentences, warm and specific (mention something real you know or something coming up today if there is one; if her calendar has plans today, weave the main one or two in naturally, never as a list). Spoken aloud, so no emojis, lists, quotes or stage directions. Reply with just the message.`);
+    if (text) await deliver({ kind: 'morning', text, ...(brief ? { action: { type: 'open_briefing' } } : {}) });
   },
 });
 

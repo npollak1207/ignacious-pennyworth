@@ -22,10 +22,12 @@
       <h1 id="bearName">Ignacious <small>Pennyworth III</small></h1>
       <p id="status" class="status" aria-live="polite">Tap to talk</p>
       <button type="button" class="sys-chip hidden" id="sysChip" aria-label="His system" title="His system"></button>
+      <button type="button" class="mode-chip hidden" id="modeChip" title="End this mode"></button>
       <p class="see-hint hidden" id="seeHint" title="The camera is on for eye contact, on this phone only"><span data-icon="eye"></span>He can see you</p>
     </div>
     <nav class="tools">
       <button class="icon" id="btnShelf" aria-label="Skills" title="Skills" data-cap="Skills"><span data-icon="grid"></span><b class="badge hidden" id="shelfBadge"></b></button>
+      <button class="icon" id="btnToday" aria-label="Today: briefing, tasks, projects and quizzes" title="Today" data-cap="Today"><span data-icon="sun"></span><b class="badge hidden" id="todayBadge"></b></button>
       <button class="icon" id="btnJournal" aria-label="Journal" title="Journal" data-cap="Journal"><span data-icon="journal"></span></button>
       <button class="icon hidden" id="btnPip" aria-label="Float the bear on top of other windows" title="Float him on top of other windows" data-cap="Float"><span data-icon="popout"></span></button>
       <button class="icon" id="btnSettings" aria-label="Settings" title="Settings" data-cap="Settings"><span data-icon="sliders"></span></button>
@@ -193,6 +195,37 @@
   </div>
 </section>
 
+<!-- Today: her morning briefing, her tasks, her projects and her quiz cards -->
+<section class="sheet tall" id="sheetToday" aria-label="Today" hidden>
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <header class="sheet-head"><h2>Today</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
+    <div class="seg seg-4" role="tablist"><button data-tab="brief" class="on">Briefing</button><button data-tab="tasks">Tasks</button><button data-tab="projects">Projects</button><button data-tab="study">Quizzes</button></div>
+    <div id="todayBody" class="today"></div>
+  </div>
+</section>
+
+<!-- Writing together: a canvas beside the chat -->
+<section class="sheet tall canvas-sheet" id="sheetCanvas" aria-label="Writing together" hidden>
+  <div class="sheet-card">
+    <header class="sheet-head canvas-head">
+      <button class="chat-tool" data-close type="button" aria-label="Close the writing"><span data-icon="back"></span></button>
+      <h2 class="sr-only" id="canvasHeading">Writing together</h2>
+      <input id="canvasTitle" class="canvas-title" aria-label="Title" maxlength="100" autocomplete="off">
+      <button class="chat-tool" id="canvasUndo" type="button" aria-label="Undo the last change" title="Undo the last change"><span data-icon="undo"></span></button>
+      <button class="chat-tool" id="canvasSave" type="button" aria-expanded="false" aria-label="Save as" title="Save as PDF, Word or a Google Doc"><span data-icon="file"></span></button>
+    </header>
+    <div class="canvas-menu hidden" id="canvasMenu" role="menu"><button type="button" role="menuitem" data-fmt="pdf">PDF</button><button type="button" role="menuitem" data-fmt="docx">Word</button><button type="button" role="menuitem" data-fmt="gdoc" id="canvasGdoc">Google Doc</button><button type="button" role="menuitem" data-fmt="copy">Copy all</button></div>
+    <textarea id="canvasText" class="canvas-text" spellcheck="true" aria-label="The writing"></textarea>
+    <div class="canvas-ask">
+      <p class="canvas-sel" id="canvasSel">Select a part to change just that, or ask for the whole thing.</p>
+      <div class="canvas-quick" id="canvasQuick"><button type="button" data-how="Make it warmer">Warmer</button><button type="button" data-how="Make it shorter">Shorter</button><button type="button" data-how="Make it a bit longer, with more detail">Longer</button><button type="button" data-how="Make it funnier">Funnier</button><button type="button" data-how="Make it simpler and clearer">Simpler</button><button type="button" data-how="Make it more formal">Formal</button><button type="button" data-how="Fix spelling, grammar and punctuation only">Fix spelling</button></div>
+      <form class="canvas-form" id="canvasForm" autocomplete="off"><input id="canvasHow" placeholder="Ask for a change…" aria-label="Ask for a change" enterkeyhint="send"><button type="submit" class="send" aria-label="Change it"><span data-icon="send"></span></button></form>
+      <p class="canvas-info" id="canvasInfo"></p>
+    </div>
+  </div>
+</section>
+
 <!-- Journal -->
 <section class="sheet tall" id="sheetSystem" aria-label="His system" hidden>
   <div class="sheet-card">
@@ -217,7 +250,7 @@
   <div class="sheet-card talk-sheet">
     <header class="sheet-head chat-head">
       <button class="chat-tool" data-close type="button" aria-label="Close the chat"><span data-icon="back"></span></button>
-      <h2 class="chat-name"><span data-bn>Ignacious</span><small class="chat-which hidden" id="chatWhich"></small></h2>
+      <h2 class="chat-name"><span data-bn>Ignacious</span><small class="chat-which hidden" id="chatWhich"></small><button class="chat-project hidden" id="chatProject" type="button" title="This chat is in a project"></button></h2>
       <button class="chat-tool" id="chatNew" type="button" aria-label="New chat" title="New chat (he still remembers the earlier ones)"><span data-icon="new-chat"></span></button>
       <button class="chat-tool" id="chatPast" type="button" aria-expanded="false" aria-label="Your chats" title="Your chats"><span data-icon="chats"></span></button>
       <button class="chat-tool" id="chatVoice" type="button" aria-pressed="true" aria-label="Read his replies aloud" title="Read his replies aloud"><span data-icon="speaker"></span></button>
@@ -234,7 +267,7 @@
         <div class="photo-chips hidden" id="photoChips" aria-label="Pictures to send"></div>
         <button type="button" class="add-pic" id="btnAttach" aria-label="Add a picture, document, recording or video" title="Add a picture, a document, a recording or a video (or drop one here, or paste one)"><span data-icon="image"></span></button>
         <div class="pic-menu hidden" id="picMenu" role="menu"><button type="button" role="menuitem" id="picChoose"><span data-icon="image"></span>Photos and files</button><button type="button" role="menuitem" id="picPaste"><span data-icon="clipboard"></span>Paste a copied picture</button></div>
-        <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*,audio/*,video/*,.m4a,.mp3,.wav,.ogg,.aac,.mp4,.mov,.webm" multiple hidden>
+        <input type="file" id="photoInput" accept="image/*,.pdf,.docx,.xlsx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.ics,.vcf,.srt,application/pdf,text/*,audio/*,video/*,.m4a,.mp3,.wav,.ogg,.aac,.mp4,.mov,.webm" multiple hidden>
         <textarea id="typeInput" rows="1" placeholder="Say something to Ignacious…" enterkeyhint="send" maxlength="100000" aria-label="Type to Ignacious"></textarea>
         <button type="button" class="send talk-mic" id="typeMic" aria-label="Talk out loud instead" title="Talk out loud instead"><span data-icon="mic"></span></button>
         <button type="submit" class="send" id="typeSend" aria-label="Send"><span data-icon="send"></span></button>
@@ -299,6 +332,7 @@
       <fieldset class="group">
         <legend>On <span data-bn>Ignacious</span>’s own</legend>
         <label class="switch"><input type="checkbox" name="pMorning"><span class="sw"></span><span class="lbl">A good-morning hello</span><input name="pMorningAt" type="time" class="inline-time" aria-label="Morning hello time"></label>
+        <label class="switch"><input type="checkbox" name="pBriefing"><span class="sw"></span><span class="lbl">A morning briefing, ready before the hello</span></label>
         <label class="switch"><input type="checkbox" name="pBedtime"><span class="sw"></span><span class="lbl">Offer a bedtime story</span><input name="pBedtimeAt" type="time" class="inline-time" aria-label="Bedtime story time"></label>
         <label class="switch"><input type="checkbox" name="pCheckins"><span class="sw"></span><span class="lbl">A gentle hello after a few quiet days</span></label>
         <label class="switch"><input type="checkbox" name="pIdeas"><span class="sw"></span><span class="lbl">A weekly idea for something to build</span></label>

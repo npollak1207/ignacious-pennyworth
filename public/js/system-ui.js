@@ -21,6 +21,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function setupSystem(app) {
   const hud = $('#sysHud');
+  // His lines sit just under his name card, however tall the chips in it make it.
+  const who = document.querySelector('.top .who');
+  if (who && 'ResizeObserver' in window)
+    new ResizeObserver(() => {
+      const r = who.getBoundingClientRect();
+      if (r.height) hud.style.top = `${Math.round(r.bottom + 8)}px`;
+    }).observe(who);
   const soundsOn = () => localStorage.getItem(SOUNDS) !== 'off';
   const sig = (name) => {
     // (before she has touched the page the browser would not play them anyway)

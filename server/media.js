@@ -100,7 +100,7 @@ export function historyText(item) {
   if (CARD_KINDS.has(item.kind) || LIVE_KINDS.has(item.kind) || item.kind === 'doc') return item.line || '[Something he showed]';
   return '[Something he showed]';
 }
-export const CARD_KINDS = new Set(['message', 'event', 'places', 'report', 'document']);
+export const CARD_KINDS = new Set(['message', 'event', 'places', 'report', 'document', 'draft', 'gfile', 'gfiles']);
 // Shown by their own code on her screen (media-ui.js): a list (lists.js), a song or a video he made
 // (studio.js), a YouTube video he watched (watch.js).
 export const LIVE_KINDS = new Set(['list', 'song', 'video', 'youtube']);

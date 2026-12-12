@@ -56,6 +56,16 @@ import { protocol, protocolCheck } from './protocol.js';
 import { initPresence, presence, devicesList } from './presence.js';
 import { aware } from './aware.js';
 import { homeStatus, findBridges, pairBridge, forgetBridge, spotifyConnectUrl, spotifyCallback, forgetSpotify } from './home.js';
+import { initTasks, listTasks, changeTask } from './tasks.js';
+import { briefingToday, makeBriefing, markBriefingSeen, briefingOn } from './briefing.js';
+import { listCanvases, getCanvas, publicCanvas, createCanvas, saveCanvasText, undoCanvas, deleteCanvas, reviseCanvas, noteFocus } from './canvas.js';
+import { listProjects, getProject, createProject, updateProject, deleteProject, openProject, addToProject, activeProjectId, activeProject } from './projects.js';
+import { currentMode, setMode, MODES } from './modes.js';
+import { decks, deleteDeck, dueCount } from './study.js';
+import { makeGoogleDoc } from './drive.js';
+import { makeDocument } from './docs.js';
+import { addMediaTurn } from './memory.js';
+import { historyText } from './media.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -198,6 +208,7 @@ initRemote({ port: PORT });
 initCalendar({ broadcast });
 initPresence({ broadcast });
 initSystem({ broadcast, working: () => workingOn(), devices: () => devicesList() });
+initTasks();
 // a change he put in himself (a page change needs no restart): his version goes up at once
 onSelfEvent((ev) => ev?.type === 'reload' && checkVersion().catch(() => {}));
 
@@ -238,6 +249,16 @@ function state() {
     google: googleStatus(),
     remote: remote(),
     keepAwake: c.keepAwake !== false,
+    mode: currentMode(),
+    briefing: (() => {
+      const b = briefingToday();
+      return b ? { ready: true, seen: !!b.seen, at: b.at } : null;
+    })(),
+    project: (() => {
+      const pr = activeProject();
+      return pr ? { id: pr.id, name: pr.name } : null;
+    })(),
+    studyDue: dueCount(),
   };
 }
 
@@ -410,7 +431,8 @@ async function api(req, res, url, p, m) {
   if (p === '/api/docs' && m === 'POST') {
     const body = await readBody(req, 3 * 14 * 1024 * 1024);
     const saved = saveHerDocs(Array.isArray(body.docs) ? body.docs : []);
-    if (!saved.length) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
+    if (!saved.length) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx), spreadsheets (.xlsx, .csv) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
+    for (const d of saved) addToProject('file', d.id);
     return sendJSON(res, 200, { docs: saved.map(({ id, name, kind }) => ({ id, name, kind })) });
   }
   // A recording or a video (or any file she shares), sent as itself rather than as text: its name in a header,
@@ -432,8 +454,117 @@ async function api(req, res, url, p, m) {
       chunks.push(c);
     }
     const saved = saveHerFile(name, Buffer.concat(chunks));
-    if (!saved) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
+    if (!saved) return sendJSON(res, 400, { error: 'That file could not be read: PDFs, Word documents (.docx), spreadsheets (.xlsx, .csv) and text files up to 10 MB work, and recordings and videos up to 100 MB.' });
+    addToProject('file', saved.id);
     return sendJSON(res, 200, { docs: [{ id: saved.id, name: saved.name, kind: saved.kind }] });
+  }
+
+  // Her tasks (tasks.js): the Tasks panel lists them and pauses, resumes, runs or deletes them.
+  if (p === '/api/tasks' && m === 'GET') return sendJSON(res, 200, { tasks: listTasks() });
+  if ((mm = p.match(/^\/api\/tasks\/(k[a-z0-9]{4,24})$/)) && m === 'POST') {
+    const b = await readBody(req, 8 * 1024);
+    const r = changeTask({ id: mm[1], action: String(b.action || ''), ...(b.when ? { when: String(b.when) } : {}), ...(b.what ? { what: String(b.what) } : {}), ...(b.title ? { title: String(b.title) } : {}) });
+    if (r.ok) broadcast('tasks', {});
+    return sendJSON(res, r.ok ? 200 : 400, r);
+  }
+
+  // Her morning briefing (briefing.js).
+  if (p === '/api/briefing' && m === 'GET') return sendJSON(res, 200, { briefing: briefingToday(), on: briefingOn() });
+  if (p === '/api/briefing/make' && m === 'POST') {
+    try {
+      return sendJSON(res, 200, { briefing: await makeBriefing() });
+    } catch (e) {
+      return sendJSON(res, e.code === 'BUDGET' ? 402 : 500, { error: e.code === 'BUDGET' ? 'Not enough of today\'s budget left for a briefing.' : 'The briefing could not be made just now.' });
+    }
+  }
+  if (p === '/api/briefing/seen' && m === 'POST') {
+    markBriefingSeen();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // The writing they share (canvas.js).
+  if (p === '/api/canvas' && m === 'GET') return sendJSON(res, 200, { canvases: listCanvases() });
+  if (p === '/api/canvas' && m === 'POST') {
+    const b = await readBody(req, 128 * 1024);
+    return sendJSON(res, 200, publicCanvas(createCanvas({ title: String(b.title || 'Untitled'), text: String(b.text || ''), project: activeProjectId() })));
+  }
+  if ((mm = p.match(/^\/api\/canvas\/(c[a-z0-9]{6,20})(?:\/(ask|undo|focus|export))?$/))) {
+    const [, cid, act] = mm;
+    if (!getCanvas(cid)) return sendJSON(res, 404, { error: 'That writing is gone.' });
+    if (!act && m === 'GET') return sendJSON(res, 200, publicCanvas(getCanvas(cid)));
+    if (!act && m === 'PUT') {
+      const b = await readBody(req, 128 * 1024);
+      return sendJSON(res, 200, publicCanvas(saveCanvasText(cid, String(b.text ?? ''), b.title ? String(b.title) : '')));
+    }
+    if (!act && m === 'DELETE') return sendJSON(res, 200, { ok: deleteCanvas(cid) });
+    if (act === 'undo' && m === 'POST') return sendJSON(res, 200, publicCanvas(undoCanvas(cid)));
+    if (act === 'focus' && m === 'POST') {
+      const b = await readBody(req, 1024);
+      noteFocus(cid, { open: b.open !== false, start: Number.isInteger(b.start) ? b.start : null, end: Number.isInteger(b.end) ? b.end : null });
+      return sendJSON(res, 200, { ok: true });
+    }
+    if (act === 'ask' && m === 'POST') {
+      const b = await readBody(req, 8 * 1024);
+      const r = await reviseCanvas(cid, { instruction: String(b.instruction || ''), start: Number.isInteger(b.start) ? b.start : null, end: Number.isInteger(b.end) ? b.end : null });
+      return sendJSON(res, r.ok ? 200 : 400, r);
+    }
+    if (act === 'export' && m === 'POST') {
+      const b = await readBody(req, 1024);
+      const c = getCanvas(cid);
+      try {
+        if (b.format === 'gdoc') {
+          const f = await makeGoogleDoc({ title: c.title, markdown: c.text });
+          return sendJSON(res, 200, { ok: true, link: f.link });
+        }
+        const r = await makeDocument({ title: c.title, format: b.format === 'docx' ? 'docx' : 'pdf', content: c.text });
+        if (!r.item) return sendJSON(res, 400, r);
+        addMediaTurn(r.item.id, historyText(r.item), { via: 'text' });
+        broadcast('media', { item: publicItem(r.item), text: historyText(r.item) });
+        return sendJSON(res, 200, { ok: true, item: publicItem(r.item) });
+      } catch (e) {
+        log('canvas export failed', clip(e.message, 160));
+        return sendJSON(res, 500, { error: e.notConnected ? 'Connect Google in Settings first.' : 'That did not work just now.' });
+      }
+    }
+    return sendJSON(res, 405, { error: 'method' });
+  }
+
+  // Her projects (projects.js).
+  if (p === '/api/projects' && m === 'GET') return sendJSON(res, 200, listProjects());
+  if (p === '/api/projects' && m === 'POST') {
+    const b = await readBody(req, 8 * 1024);
+    const r = createProject({ name: String(b.name || ''), instructions: String(b.instructions || '') });
+    if (r.ok && b.open) openProject(r.project.id);
+    return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ...r, ...listProjects() } : r);
+  }
+  if (p === '/api/projects/leave' && m === 'POST') return sendJSON(res, 200, { ...openProject(null), ...listProjects() });
+  if ((mm = p.match(/^\/api\/projects\/(p[a-z0-9]{4,24})$/))) {
+    if (m === 'GET') {
+      const pr = getProject(mm[1]);
+      return pr ? sendJSON(res, 200, pr) : sendJSON(res, 404, { error: 'That project is gone.' });
+    }
+    if (m === 'POST') {
+      const b = await readBody(req, 8 * 1024);
+      let r;
+      if (b.action === 'open') r = openProject(mm[1]);
+      else if (b.action === 'delete') r = { ok: deleteProject(mm[1]) };
+      else r = updateProject(mm[1], { ...(b.name !== undefined ? { name: String(b.name) } : {}), ...(b.instructions !== undefined ? { instructions: String(b.instructions) } : {}) });
+      return sendJSON(res, r.ok ? 200 : 400, { ...r, ...listProjects() });
+    }
+  }
+
+  // His mode (modes.js) and her quiz cards (study.js).
+  if (p === '/api/mode' && m === 'GET') return sendJSON(res, 200, { mode: currentMode(), modes: Object.entries(MODES).map(([id, x]) => ({ id, name: x.name })) });
+  if (p === '/api/mode' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    const r = setMode({ mode: String(b.mode || 'normal') });
+    if (r.ok) broadcast('mode', { mode: currentMode() });
+    return sendJSON(res, r.ok ? 200 : 400, { ...r, mode: currentMode() });
+  }
+  if (p === '/api/study' && m === 'GET') return sendJSON(res, 200, { decks: decks(), due: dueCount() });
+  if (p === '/api/study/delete' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    return sendJSON(res, 200, { ...deleteDeck(String(b.deck || '')), decks: decks() });
   }
 
   // Lists he keeps for her (lists.js): the cards read and change them.

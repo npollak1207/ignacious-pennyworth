@@ -91,13 +91,14 @@ test('her documents are recognised by their bytes, kept, and read back as model 
     { name: 'notes.docx', data: word.toString('base64') },
     { name: 'list.csv', data: Buffer.from('name,qty\nmilk,2\n').toString('base64') },
   ]);
-  assert.deepEqual(saved.map((d) => d.kind), ['pdf', 'docx', 'text']);
+  // (a CSV is a table now: he works out numbers from it with analyse_data)
+  assert.deepEqual(saved.map((d) => d.kind), ['pdf', 'docx', 'data']);
   assert.equal(saved[1].text, '# Notes\nHello there');
   // A PDF goes to the model as itself; the others as their words.
   const p = docs.storedDocParts(saved[0].id);
   assert.equal(p[1].inlineData.mimeType, 'application/pdf');
   assert.equal(Buffer.from(p[1].inlineData.data, 'base64').toString().slice(0, 5), '%PDF-');
-  assert.match(docs.storedDocParts(saved[2].id)[0].text, /"list\.csv"[\s\S]*milk,2/);
+  assert.match(docs.storedDocParts(saved[2].id)[0].text, /"list\.csv"[\s\S]*name \| qty\nmilk \| 2[\s\S]*analyse_data/);
   assert.deepEqual(docs.herDoc(saved[1].id), { id: saved[1].id, name: 'notes.docx', kind: 'docx', text: '# Notes\nHello there' });
   assert.equal(docs.herDoc('mnotreal123'), null);
   assert.equal(media.publicItem(media.getMedia(saved[0].id)).docKind, 'pdf');

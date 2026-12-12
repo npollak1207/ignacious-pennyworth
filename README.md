@@ -145,15 +145,26 @@ whether the guard is active.
 | Noticing | `server/aware.js` | Every couple of minutes while the app is open and she is not busy, the page says how her phone is (battery) and how long she has been in the app; he may say one short thing: an event about to start, the battery low, still up very late, a long while in the app, or the weather turning. At most every 20 minutes, six a day. |
 | Showing up anywhere | `public/js/peek-ui.js`, `public/js/pip.js`, `public/sw.js` | A picture of him as he looks right now (outfit and all), cut out of his room: he peeks over the top of any open panel with what he says in a bubble, and his notifications show him instead of the app icon. On a phone the float button makes him a small live video (him plus his words) over her other apps (video Picture-in-Picture); on a computer it is the Document Picture-in-Picture window as before. |
 | Her lights and music | `server/home.js`, `public/js/home-ui.js` | `lights` (off, on, dim, brighter, a level, a colour, a room) always changes the lamps in his own room; with a Philips Hue bridge paired it changes hers too. `music` plays, pauses, skips and sets the volume on her Spotify. Both are set up in Settings > Home (see below). |
+| Tasks and watches | `server/tasks.js`, `server/errand.js`, `public/js/assist-ui.js` | Work he does for her later or again and again: once, daily, weekdays, weekly or monthly, at a time in her timezone. At that time he really does it in the background (search, read pages, her calendar, her email if connected) and leaves a report card with a notification. A watch ("tell me when the boots drop under $80") runs daily and stays quiet until what she is waiting for has happened, then tells her once and stops. Today > Tasks lists them with Run now, Pause and Delete. At most 25 at a time and 15 runs a day; runs missed while the Mac slept are skipped, not piled up. |
+| Morning briefing | `server/briefing.js` | Made before her good-morning time: the weather, her day (calendar, his reminders, the tasks that will run), emails waiting for an answer (when connected), a few news items picked for what she cares about with their sources, one thing he wondered about her, and quiz cards due. The good-morning notification opens it; Today > Briefing shows it; "Make a fresh one" redoes it. Switch in Settings > Ignacious's own. |
+| Email drafts | `server/google.js` | `emails_to_answer` finds the emails in her inbox that are waiting for her (no newsletters, no promotions) and `draft_email` writes a reply or a new email into her Gmail drafts. He never sends: the card says "In your Gmail, not sent" and has Open in Gmail. |
+| Google Drive | `server/drive.js` | Finds files in her Drive, reads Docs, Sheets (as a table), Slides, PDFs and Word files, and makes a new Google Doc or Sheet from what he wrote. He only ever changes files he made. |
+| Spreadsheets | `server/sheets.js`, `server/charts.js`, `server/docs.js` | She shares an Excel (`.xlsx`) or CSV file and he works on the real numbers: `analyse_data` runs code in the code sandbox with her sheets as `rows`, plus `sum`, `avg`, `groupBy` and `chart()`, so totals are computed, not guessed. Charts (bar, line, pie) are drawn as pictures in the chat. |
+| Canvas | `server/canvas.js`, `public/js/assist-ui.js` | A page they write on together (a letter, a toast, a plan). She types in it as she likes; she selects a part and asks for a change (Warmer, Shorter, Funnier… or her own words) and only that part is rewritten, highlighted afterwards. Every change can be undone; it saves as a PDF, a Word file or a Google Doc. On a computer it sits beside the chat. |
+| Projects | `server/projects.js`, `public/js/assist-ui.js` | Folders for the bigger things (a trip, a wedding, a course): while one is open, new chats, shared files, canvases and tasks go in it, he follows its own instructions, and he keeps short notes in it that he sees every time. Today > Projects; a chip in the chat shows which one is open. |
+| Modes and quizzes | `server/modes.js`, `server/study.js` | Modes she can ask for: cheeky, roast me (gentle), debate (he takes the other side), story (they make one up together) and study (he asks, she answers). A chip by his name shows the mode; a tap ends it, and it ends by itself after three quiet hours. Quiz cards come from a topic or a document she shares; cards she knows come back less and less often (1, 3, 7, 16, 35 days), cards she misses come back the same day. |
+| Web errands | `server/webagent.js` | For things a search cannot do (compare prices across shops, fill a basket, look something up behind a few clicks), he drives a hidden Chrome step by step, with a line by his name saying what he is doing. He stops and hands over before anything that pays, books, sends, signs in, signs up or asks for anything private, and he cannot reach addresses on the home network or download files. She gets a report card with what he found, screenshots and a link to carry on herself (her own sign-ins are not in his browser). At most six a day, one at a time, 20 steps, 4 minutes. |
 
 ## Her Google account (optional)
 
-For Gmail and Google Calendar he needs an OAuth client of your own (free):
+For Gmail, Google Calendar and Google Drive he needs an OAuth client of your own (free):
 
-1. In the Google Cloud Console, create a project and enable the Gmail API and the Google Calendar API.
+1. In the Google Cloud Console, create a project and enable the Gmail API, the Google Calendar API and the Google Drive API.
 2. Google Auth Platform: audience External, add her Google address as a test user, then publish the app to production (test-mode tokens expire after 7 days; an unverified app for one person is fine, she sees a warning once).
 3. Create an OAuth client of type Desktop app and put its id and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then restart the service.
 4. She signs in once, on the Mac itself at http://127.0.0.1:8787: Settings > Google account > Connect. The tokens stay in `data/google.json` (chmod 600); Remove in Settings revokes them.
+
+He asks for: reading her email, writing drafts (`gmail.compose`; he never sends), her calendar, reading her Drive and making his own files in it (`drive.file`). If she connected before drafts and Drive were added, Settings shows **Connect again** until she does.
 
 ## Her lights and music (optional)
 
@@ -168,6 +179,7 @@ For Gmail and Google Calendar he needs an OAuth client of your own (free):
 - **Budget**: a daily cap ($5) and a per-build cap ($2.50), both editable in Settings. Proactive extras (good mornings, ideas, outfits, repairs) stop when the day's budget runs low. Spending figures are estimates from token counts; Google's bill is the real number.
 - **Not pushy**: at most one check-in every three days and only after a few quiet days, one idea a week, nothing built without a yes. Every proactive behaviour has its own switch in Settings.
 - **Memory hygiene**: he refuses to store passwords, card numbers or keys.
+- **Hands off the last step**: emails are only ever drafts; web errands stop before paying, booking, sending, signing in or typing anything private, and hand over with a link; background tasks have their own daily cap and pause when the budget runs low.
 - **Her data survives changes**: no new version reaches her until it has shown, with a copy of what she saved, that it loads, shows it all and loses nothing; her data is never sent to a model.
 - **Doors stay shut**: a skill reads the internet, other skills' abilities or her memories only after she allows that exact thing for that skill; the self-repair doctor and quick tweaks test every change before it reaches her.
 
@@ -179,7 +191,8 @@ Everything lives in `data/` (git-ignored): `config.json`, `memory/`, `skills/<id
 `push.json` + `vapid.json` (notification keys), `tls/` (home certificate), `lessons.json`, `grants.json`, `starters.json`,
 `trivia.json`, `skill-rations.json`, `skill-speech.json` + `speech-cache/`, `signals.json` (anonymous app-use counts),
 `library/` + `library-state.json`, `prepared.json`, `art.json`, `timers.json`, `research.json` (reports per day), `version.json` (his version and what's new),
-`protocol.json`, `aware.json`, `home.json` (the Hue bridge key) + `spotify.json` (both chmod 600), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
+`protocol.json`, `aware.json`, `home.json` (the Hue bridge key) + `spotify.json` (both chmod 600), `tasks.json`, `briefing.json`, `canvas/`, `projects.json`, `mode.json`,
+`study.json` (quiz cards), `webagent.json` (errands per day), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
 
 ## Debugging
 

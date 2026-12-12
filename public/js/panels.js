@@ -241,6 +241,7 @@ export class Panels {
     const pr = st.proactive || {};
     f.pMorning.checked = pr.morning !== false;
     f.pMorningAt.value = pr.morningAt || '08:30';
+    if (f.pBriefing) f.pBriefing.checked = pr.briefing !== false;
     f.pCheckins.checked = pr.checkins !== false;
     f.pIdeas.checked = pr.ideas !== false;
     f.pOutfits.checked = pr.outfits !== false;
@@ -433,7 +434,7 @@ export class Panels {
       voice: f.voice.value,
       micMode: f.micMode.value,
       approval: f.approval.value,
-      proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked, bedtime: f.pBedtime.checked, bedtimeAt: f.pBedtimeAt.value || '22:30' },
+      proactive: { morning: f.pMorning.checked, morningAt: f.pMorningAt.value || '08:30', checkins: f.pCheckins.checked, ideas: f.pIdeas.checked, outfits: f.pOutfits.checked, bedtime: f.pBedtime.checked, bedtimeAt: f.pBedtimeAt.value || '22:30', ...(f.pBriefing ? { briefing: f.pBriefing.checked } : {}) },
       selfRepair: f.selfRepair.checked,
       ...(f.sketches ? { sketches: f.sketches.checked } : {}),
       units: f.units.value,

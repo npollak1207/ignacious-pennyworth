@@ -17,13 +17,14 @@ import { renderPdf, chromePath } from './harness.js';
 import { ai, record, textOf } from './gemini.js';
 import { config } from './config.js';
 import { clip, log } from './util.js';
+import { readTable, describeTable, isSheetName } from './sheets.js';
 
 export const MAX_DOCS = 3;
 const MAX_BYTES = 10 * 1024 * 1024; // a PDF goes to the model inline, and a request can carry about 20 MB
 export const MAX_AV_BYTES = 100 * 1024 * 1024; // a recording or a video
 const INLINE_AV = 14 * 1024 * 1024; // bigger ones go through Google's file upload
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|log|text|rtf|html?|xml|ics|vcf|srt|ya?ml)$/i;
-export const DOC_ACCEPT = '.pdf,.docx,.txt,.md,.csv,.tsv,.json,.html,.xml,.rtf,.log,.ics,.vcf,.srt,.yaml,.yml,application/pdf,text/*,audio/*,video/*';
+export const DOC_ACCEPT = '.pdf,.docx,.xlsx,.txt,.md,.csv,.tsv,.json,.html,.xml,.rtf,.log,.ics,.vcf,.srt,.yaml,.yml,application/pdf,text/*,audio/*,video/*';
 
 // A recording or a video, from its bytes: { kind: 'audio' | 'video', mime (for playing it), ext } or null.
 export function avKind(buf, name = '') {
@@ -62,10 +63,14 @@ export function docKind(buf, name = '') {
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
   if (buf[0] === 0x50 && buf[1] === 0x4b) {
     try {
-      if (readZip(buf).has('word/document.xml')) return 'docx';
+      const z = readZip(buf);
+      if (z.has('word/document.xml')) return 'docx';
+      if (z.has('xl/workbook.xml')) return 'data';
     } catch {}
     return null;
   }
+  // a table: CSV or TSV
+  if (/\.(csv|tsv)$/i.test(name) && !buf.includes(0)) return 'data';
   // Plain text: valid UTF-8 without NUL bytes.
   if (!buf.includes(0) && (TEXT_EXT.test(name) || !/\.\w{2,5}$/.test(name))) {
     const t = new TextDecoder('utf-8', { fatal: false }).decode(buf);
@@ -130,12 +135,26 @@ export function saveHerFile(rawName, buf) {
     const kind = docKind(buf, name);
     if (!kind) return null;
     let text = '';
+    let sheets = null;
     try {
       if (kind === 'docx') text = docxText(buf);
       if (kind === 'text') text = buf.toString('utf8').replace(/^\uFEFF/, '');
+      if (kind === 'data') {
+        sheets = readTable(buf, isSheetName(name) ? name : `${name}.xlsx`);
+        if (!sheets.length) throw new Error('no rows');
+        text = sheets.slice(0, 4).map((s) => describeTable(s)).join('\n\n') + (sheets.length > 4 ? `\n(${sheets.length - 4} more sheets: ${sheets.slice(4).map((s) => s.name).join(', ')})` : '');
+      }
     } catch (e) {
       log('document could not be read', name, e.message);
       return null;
+    }
+    if (kind === 'data') {
+      const xlsx = buf[0] === 0x50;
+      const item = saveMedia({ kind: 'doc', from: 'her', title: name, name, docKind: 'data', text, line: `[She shared a spreadsheet: ${name}]` }, [
+        { name: xlsx ? 'table.xlsx' : /\.tsv$/i.test(name) ? 'table.tsv' : 'table.csv', mime: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', buf },
+        { name: 'sheets.json', mime: 'application/json', buf: Buffer.from(JSON.stringify(sheets.map((s) => ({ name: s.name, rows: s.rows.slice(0, 20000) })))) },
+      ]);
+      return { id: item.id, name, kind, mime: 'text/csv', text };
     }
     const mime = kind === 'pdf' ? 'application/pdf' : kind === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain';
     const file = kind === 'pdf' ? 'document.pdf' : kind === 'docx' ? 'document.docx' : 'document.txt';
@@ -215,6 +234,7 @@ export function docParts(d) {
     return [{ text: `(She shared a ${avWord(d.kind)}, "${d.name}", but you could not ${d.kind === 'video' ? 'watch' : 'listen to'} it just now. Tell her.)` }];
   }
   if (d.kind === 'pdf' && d.data) return [{ text: `Document she shared, "${d.name}" (PDF):` }, { inlineData: { mimeType: 'application/pdf', data: d.data } }];
+  if (d.kind === 'data') return [{ text: `Spreadsheet she shared, "${d.name}" (id ${d.id}). What is in it:\n<<<\n${(d.text || '').slice(0, 20_000)}\n>>>\nFor any number from it (totals, averages, trends, comparisons) or a chart, call analyse_data with id "${d.id}": never work numbers out from the preview.` }];
   const t = d.text || '';
   return [{ text: `Document she shared, "${d.name}"${d.kind === 'docx' ? ' (Word)' : ''}${t.length > DOC_CHARS ? ', first part only' : ''}:\n<<<\n${t.slice(0, DOC_CHARS) || '(empty)'}\n>>>` }];
 }
@@ -229,7 +249,20 @@ export function storedDocParts(id) {
     if (!f) return [];
     return docParts({ kind: 'pdf', name: it.name, data: fs.readFileSync(f.file).toString('base64') });
   }
-  return docParts({ kind: it.docKind, name: it.name, text: it.text });
+  return docParts({ id, kind: it.docKind, name: it.name, text: it.text });
+}
+
+// The sheets of a spreadsheet she shared ([{ name, rows }]), or null.
+export function herSheets(id) {
+  const it = getMedia(id);
+  if (it?.kind !== 'doc' || it.docKind !== 'data') return null;
+  const f = mediaFile(id, 'sheets.json');
+  if (!f) return null;
+  try {
+    return JSON.parse(fs.readFileSync(f.file, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 // A document she shared, by id: { id, name, kind, text } (null if it is not one of hers).

@@ -4,9 +4,9 @@
 import { $, esc, api, toast, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
-const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon', call: 'phone' };
-const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime', call: 'Missed call' };
-const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy', call: 'curious' };
+const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon', call: 'phone', task: 'clock' };
+const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime', call: 'Missed call', task: 'Your task' };
+const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy', call: 'curious', task: 'proud' };
 
 export class Notices {
   constructor(app) {
@@ -47,6 +47,7 @@ export class Notices {
     if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
     if (it.kind === 'bedtime') btns.push(['talk', 'Yes, tell me one', 'primary']);
     if (a.type === 'open_media') btns.push(['media', 'Read it', 'primary']);
+    if (a.type === 'open_briefing') btns.push(['briefing', 'See my day', 'primary']);
     if (a.type === 'open_self') btns.push(['self', 'Show me', 'primary']);
     // With other choices on the card, "hear it" shrinks to a speaker icon so everything fits on one row.
     btns.push(['hear', btns.length ? '' : 'Hear it', 'ghost n-hear']);
@@ -86,6 +87,8 @@ export class Notices {
       if (k === 'no' && a.type === 'suggest') api(`/api/inbox/${it.id}/decline`, {}).catch(() => {});
       // Something he made for her (a research report): the conversation opens at it.
       if (k === 'media') this.app.talk?.open();
+      // His good morning, with the briefing he made overnight.
+      if (k === 'briefing') this.app.today?.open('brief');
       // Something he did to himself: what he changed, and whether it goes in.
       if (k === 'self') this.app.selfWork?.open(a.jobId);
       if (k === 'talk') {

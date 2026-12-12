@@ -28,13 +28,16 @@ async function renderGoogle() {
     return;
   }
   const g = google;
-  $('#googleConnect').classList.toggle('hidden', !g.configured || (g.connected && !g.broken) || !g.here);
-  $('#googleConnect').lastChild.textContent = g.broken ? 'Sign in again' : 'Connect Google';
+  $('#googleConnect').classList.toggle('hidden', !g.configured || (g.connected && !g.broken && !g.more) || !g.here);
+  $('#googleConnect').lastChild.textContent = g.broken ? 'Sign in again' : g.more ? 'Connect again' : 'Connect Google';
   $('#googleRemove').classList.toggle('hidden', !g.connected);
   if (!g.configured) info.textContent = 'Not set up yet: Google sign-in needs its client details in the computer’s settings file first.';
   else if (g.broken) info.textContent = `Google stopped letting him in${g.email ? ` to ${g.email}` : ''}. Sign in again${g.here ? '' : ' on the computer he lives on'}.`;
-  else if (!g.connected) info.textContent = g.here ? 'Sign in once and he can read your Gmail when you ask and put plans straight into your Google Calendar. You can disconnect any time.' : 'Open this page on the computer he lives on to connect it (Google only sends the sign-in back there).';
-  else info.textContent = `Connected${g.email ? ` as ${g.email}` : ''}${g.since ? ` ${ago(g.since)}` : ''}. ${[g.gmail && 'He can read your email when you ask', g.calendar && 'he puts plans straight into your calendar'].filter(Boolean).join('; ')}.`;
+  else if (!g.connected) info.textContent = g.here ? 'Sign in once and he can read your Gmail when you ask, write replies into your drafts (you send them), put plans straight into your Google Calendar, and find, read and make files in your Google Drive. You can disconnect any time.' : 'Open this page on the computer he lives on to connect it (Google only sends the sign-in back there).';
+  else {
+    info.textContent = `Connected${g.email ? ` as ${g.email}` : ''}${g.since ? ` ${ago(g.since)}` : ''}. ${[g.gmail && 'He can read your email when you ask', g.drafts && 'write replies into your drafts', g.calendar && 'put plans straight into your calendar', g.drive && 'find and make files in your Drive'].filter(Boolean).join('; ')}.`;
+    if (g.more) info.textContent += g.here ? ' Connect once more to let him write email drafts and use your Google Drive too.' : ' To let him write email drafts and use your Drive too, connect once more on the computer he lives on.';
+  }
   const cal = $('#calGroup');
   cal.classList.toggle('via-google', !!(g.connected && g.calendar && !g.broken));
 }

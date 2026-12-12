@@ -16,7 +16,8 @@ const load = () => readJSON(FILE, { since: null, chats: [] });
 const save = (st) => writeJSON(FILE, st);
 
 // Swappable in tests: the fast model's naming of a chat.
-export const chatHooks = { generate: (req) => ai.models.generateContent(req) };
+// project(): the project open now (projects.js), so a chat closed in it belongs to it.
+export const chatHooks = { generate: (req) => ai.models.generateContent(req), project: () => null };
 
 // When the current chat began (ISO), or null when there has never been a new chat.
 export const chatSince = () => load().since;
@@ -43,11 +44,11 @@ export function listChats() {
   const cur = h.filter((t) => inCurrent(t, st.since));
   const firstHers = cur.find((t) => t.role === 'user');
   return {
-    current: { id: 'current', start: st.since || cur[0]?.at || null, turns: cur.length, last: cur.at(-1)?.at || null, preview: firstHers ? clip(firstHers.typed || firstHers.text, 90) : '' },
+    current: { id: 'current', start: st.since || cur[0]?.at || null, turns: cur.length, last: cur.at(-1)?.at || null, preview: firstHers ? clip(firstHers.typed || firstHers.text, 90) : '', project: chatHooks.project?.() || null },
     chats: st.chats
       .slice()
       .reverse()
-      .map(({ id, title, summary, start, end, turns }) => ({ id, title, summary, start, end, turns })),
+      .map(({ id, title, summary, start, end, turns, project }) => ({ id, title, summary, start, end, turns, project: project || null })),
   };
 }
 
@@ -60,7 +61,8 @@ export function newChat() {
   let closed = null;
   if (cur.some((t) => t.role === 'user')) {
     const firstHers = cur.find((t) => t.role === 'user');
-    closed = { id: newId('c'), start: st.since || cur[0].at, end: now, turns: cur.length, title: clip((firstHers.typed || firstHers.text).replace(/\s+/g, ' '), 48), summary: '', named: false };
+    const project = chatHooks.project?.() || null;
+    closed = { id: newId('c'), start: st.since || cur[0].at, end: now, turns: cur.length, title: clip((firstHers.typed || firstHers.text).replace(/\s+/g, ' '), 48), summary: '', named: false, ...(project ? { project } : {}) };
     st.chats.push(closed);
     while (st.chats.length > MAX_CHATS) st.chats.shift();
   }
