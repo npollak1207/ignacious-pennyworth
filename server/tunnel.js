@@ -35,6 +35,11 @@ export const tunnelConfigured = () => {
   const e = env();
   return !!(e.host && e.team && e.aud);
 };
+// Is Cloudflare's sign-in (Access) in front of him? Without it, his own accounts are the way in (accounts.js).
+export const accessOn = () => {
+  const e = env();
+  return !!(e.team && e.aud);
+};
 
 // A request that came in through the tunnel (to its own port), however it looks otherwise.
 export function isTunnel(req) {
@@ -130,7 +135,7 @@ export function accessCheck(req) {
 // ---------- is it running? ----------
 let state = { running: false };
 export function tunnelState() {
-  return { configured: tunnelConfigured(), host: publicHost(), running: state.running };
+  return { configured: tunnelConfigured() || (!!publicHost() && !accessOn()), signIn: accessOn() ? 'cloudflare' : 'accounts', host: publicHost(), running: state.running };
 }
 function checkRunning() {
   execFile('/usr/bin/pgrep', ['-f', 'cloudflared.*tunnel.*run'], { timeout: 5000 }, (err, out) => {

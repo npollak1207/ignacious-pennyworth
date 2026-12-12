@@ -19,11 +19,11 @@ function creationOptions(o) {
   if (PublicKeyCredential.parseCreationOptionsFromJSON) return PublicKeyCredential.parseCreationOptionsFromJSON(o);
   return { ...o, challenge: toBuf(o.challenge), user: { ...o.user, id: toBuf(o.user.id) }, excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })) };
 }
-function requestOptions(o) {
+export function requestOptions(o) {
   if (PublicKeyCredential.parseRequestOptionsFromJSON) return PublicKeyCredential.parseRequestOptionsFromJSON(o);
   return { ...o, challenge: toBuf(o.challenge), allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })) };
 }
-function credentialJSON(cred) {
+export function credentialJSON(cred) {
   try {
     if (typeof cred.toJSON === 'function') return cred.toJSON();
   } catch {}

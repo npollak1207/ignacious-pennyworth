@@ -1265,6 +1265,11 @@ async function boot() {
   try {
     st = await api('/api/state');
   } catch (e) {
+    // (with accounts: signed out, or the session ran out; the address shows the welcome page again)
+    if (e.status === 401 && e.data?.accounts) {
+      forgetPocket();
+      return location.replace('/');
+    }
     if (e.status === 401) return showLock();
     // The Mac is off or out of reach: what her phone kept (pocket.js).
     if (e.offline) return showAway(app);

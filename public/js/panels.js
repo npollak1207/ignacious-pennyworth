@@ -9,6 +9,7 @@ import { renderPhone } from './phone-ui.js';
 import { renderWhere } from './where-ui.js';
 import { renderSetup, renderOffsite, renderOnThisDay } from './setup-ui.js';
 import { renderPasskeys } from './passkeys-ui.js';
+import { renderAccount } from './account-ui.js';
 import { renderShared } from './share-ui.js';
 import { renderKnows } from './knows-ui.js';
 
@@ -272,6 +273,7 @@ export class Panels {
     renderPhone(this.app);
     renderWhere();
     renderPasskeys(this.app);
+    renderAccount();
     renderSetup(this.app);
     renderOffsite();
     renderOnThisDay();

@@ -54,12 +54,14 @@ const WARM_IDLE_MS = 90_000;
 const SHARED_ID = /\(shared item (s[a-z0-9]+)\)/;
 
 // Accepts one server or several (plain HTTP on this computer, HTTPS for her phone on the home Wi-Fi).
-export function attachLive(servers, { isAuthed }) {
+// route(req, socket, head): true when the connection was passed on elsewhere (someone's own bear, bears.js).
+export function attachLive(servers, { isAuthed, route }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 6 * 1024 * 1024 });
   for (const server of [servers].flat()) {
     server.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url, 'http://x');
       if (url.pathname !== '/live') return socket.destroy();
+      if (route?.(req, socket, head)) return;
       if (!isAuthed(req)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         return socket.destroy();

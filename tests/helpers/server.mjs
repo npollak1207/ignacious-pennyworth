@@ -164,6 +164,9 @@ export function request(port, p, { method = 'GET', headers = {}, body, timeoutMs
       },
       (res) => {
         const chunks = [];
+        // (a response cut off partway, e.g. the server stopped while answering: an error, never a wait forever)
+        res.on('error', reject);
+        res.on('close', () => !res.complete && reject(new Error(`response cut off: ${method} ${p}`)));
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8');

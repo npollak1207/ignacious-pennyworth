@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#efe8dd">
+<meta name="description" content="Ignacious Pennyworth III: a teddy bear companion who talks with you, remembers what matters, and helps with the everyday. Private, by invitation.">
+<meta name="robots" content="noindex">
+<title>Ignacious Pennyworth III</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/css/welcome.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="top">
+  <a class="mark" href="/" aria-label="Ignacious Pennyworth III, home">
+    <span class="mark-dot" aria-hidden="true"></span>
+    <span>Ignacious <em>Pennyworth III</em></span>
+  </a>
+  <nav class="top-act" aria-label="Account">
+    <button type="button" class="link" data-open="signup">I have an invite</button>
+    <button type="button" class="btn btn-ink btn-sm" data-open="signin">Sign in</button>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">A teddy bear who’s really there</p>
+      <h1>Ignacious<br><span>Pennyworth III</span></h1>
+      <p class="lead">He talks with you out loud, remembers what matters to you, and quietly helps with the everyday: reminders, plans, messages and the little things in between.</p>
+      <div class="cta">
+        <button type="button" class="btn btn-ink" data-open="signin">Sign in</button>
+        <button type="button" class="btn btn-line" data-open="signup">I have an invite code</button>
+      </div>
+      <p class="fine"><span class="lock-ic" aria-hidden="true"></span>Accounts are by invitation only.</p>
+    </div>
+    <div class="hero-bear">
+      <div class="room" aria-hidden="true"></div>
+      <div class="bear" id="bear" role="img" aria-label="Ignacious, a teddy bear in a waistcoat, looking at you"></div>
+    </div>
+  </section>
+
+  <section class="features" aria-labelledby="whatHeading">
+    <h2 id="whatHeading">What he’s like</h2>
+    <ul class="cards">
+      <li class="card">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <h3>Talk, out loud or typed</h3>
+        <p>Speak to him like a friend. He listens, answers in his own voice, and waits his turn.</p>
+      </li>
+      <li class="card">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>
+        <h3>He remembers you</h3>
+        <p>Birthdays, plans, the people and things you love. He keeps them, and brings them up when they matter.</p>
+      </li>
+      <li class="card">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg>
+        <h3>Help with the everyday</h3>
+        <p>Timers and reminders, your calendar, places nearby, notes and lists, all in one conversation.</p>
+      </li>
+      <li class="card">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.7 6.3 3 3M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/></svg>
+        <h3>He keeps learning</h3>
+        <p>Ask for something he can’t do yet, and he can build himself a new skill to do it.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section class="own" aria-labelledby="ownHeading">
+    <div class="own-in">
+      <h2 id="ownHeading">A bear of your own</h2>
+      <p>Every account has its own Ignacious. Your chats, your memories and your settings are yours alone, and nobody else’s bear can see them.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>Ignacious Pennyworth III</span>
+  <span>Private, by invitation</span>
+</footer>
+
+<dialog class="auth" id="auth" aria-labelledby="authTitle">
+  <div class="auth-in">
+    <button type="button" class="x" id="authClose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="auth-bear" id="authBear" aria-hidden="true"></div>
+    <h2 id="authTitle">Welcome back</h2>
+    <div class="tabs" role="tablist" aria-label="Sign in or make an account">
+      <button type="button" role="tab" id="tabSignin" aria-controls="signinForm" aria-selected="true">Sign in</button>
+      <button type="button" role="tab" id="tabSignup" aria-controls="signupForm" aria-selected="false" tabindex="-1">I have an invite code</button>
+    </div>
+
+    <form id="signinForm" role="tabpanel" aria-labelledby="tabSignin" novalidate>
+      <label class="field"><span>Email</span><input id="siEmail" name="email" type="email" autocomplete="username" inputmode="email" required></label>
+      <label class="field"><span>Password</span>
+        <span class="pw"><input id="siPass" name="password" type="password" autocomplete="current-password" required><button type="button" class="show" aria-label="Show password" aria-pressed="false">Show</button></span>
+      </label>
+      <p class="msg" id="siMsg" role="alert"></p>
+      <button class="btn btn-ink btn-wide" type="submit">Sign in</button>
+      <button class="btn btn-line btn-wide" type="button" id="siPasskey" hidden>Sign in with a passkey</button>
+      <p class="fine">Forgot your password? Ask whoever invited you for a new-password code, and use it under “I have an invite code”.</p>
+    </form>
+
+    <form id="signupForm" role="tabpanel" aria-labelledby="tabSignup" novalidate hidden>
+      <label class="field"><span>Invite code</span><input id="suCode" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" maxlength="20" required></label>
+      <label class="field"><span>Your name</span><input id="suName" name="name" autocomplete="given-name" maxlength="40" required></label>
+      <label class="field"><span>Email</span><input id="suEmail" name="email" type="email" autocomplete="email" inputmode="email" required></label>
+      <label class="field"><span>Password</span>
+        <span class="pw"><input id="suPass" name="password" type="password" autocomplete="new-password" minlength="10" required aria-describedby="suPassHint"><button type="button" class="show" aria-label="Show password" aria-pressed="false">Show</button></span>
+        <small id="suPassHint">At least 10 characters.</small>
+      </label>
+      <p class="msg" id="suMsg" role="alert"></p>
+      <button class="btn btn-ink btn-wide" type="submit">Create my account</button>
+      <p class="fine">A new-password code works here too: enter it with your email and a new password.</p>
+    </form>
+  </div>
+</dialog>
+
+<script type="module" src="/js/welcome.js"></script>
+</body>
+</html>

@@ -155,7 +155,15 @@ export class Notices {
     const reg = await navigator.serviceWorker.ready;
     const key = this.app.state.pushKey;
     const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4));
-    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) }));
+    const appKey = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    // (a subscription made for another bear on this device, e.g. someone else's account before: replaced)
+    let sub = await reg.pushManager.getSubscription();
+    const had = sub?.options?.applicationServerKey;
+    if (sub && had && !(had.byteLength === appKey.byteLength && new Uint8Array(had).every((b, n) => b === appKey[n]))) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
     const label = /Android/.test(navigator.userAgent) ? 'Android phone' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'Computer';
     await api('/api/push/subscribe', { subscription: sub.toJSON(), label });
   }

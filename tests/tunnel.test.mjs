@@ -78,7 +78,7 @@ test('signed in with Cloudflare, it is still not this computer: the passphrase i
   const st = await via('/api/state', { ...h, cookie });
   assert.equal(st.status, 200);
   // (running: whether cloudflared runs on this computer, which this test does not decide)
-  assert.deepEqual({ ...st.json.tunnel, running: typeof st.json.tunnel.running }, { configured: true, host: 'bear.example.com', running: 'boolean' });
+  assert.deepEqual({ ...st.json.tunnel, running: typeof st.json.tunnel.running }, { configured: true, signIn: 'cloudflare', host: 'bear.example.com', running: 'boolean' });
   const g = await via('/api/google', { ...h, cookie });
   assert.equal(g.status, 200);
   assert.equal(g.json.here, false, 'never this computer');
@@ -94,12 +94,19 @@ test('his voice chat through the tunnel needs the Cloudflare sign-in too', async
   assert.doesNotMatch(without.statusLine, /101/);
 });
 
-test('without the Access settings on this side, the tunnel lets nobody in', async () => {
+test('without the Access settings on this side, the tunnel opens only his welcome page: nothing else without an account', async () => {
   const port = await freePort();
   const s = await startServer({ seed: { config: { bearName: 'Test Bear', herName: 'Sam' } }, env: { BEAR_PUBLIC_HOST: 'bear.example.com', BEAR_TUNNEL_PORT: String(port), BEAR_ACCESS_CERTS_FILE: certs } });
   try {
-    const r = await request(port, '/', { headers: { 'cf-access-jwt-assertion': jwt(), 'cf-ray': 'x' } });
-    assert.equal(r.status, 403);
+    const h = { 'cf-access-jwt-assertion': jwt(), 'cf-ray': 'x' };
+    const r = await request(port, '/', { headers: h });
+    assert.equal(r.status, 200);
+    assert.match(r.text, /welcome\.js/, 'the welcome page, not the app');
+    assert.equal((await request(port, '/api/state', { headers: h })).status, 401);
+    // (the passphrase opens nothing there)
+    const login = await request(port, '/api/login', { method: 'POST', headers: h, body: { passphrase: PASSPHRASE } });
+    assert.equal(login.status, 410);
+    assert.equal(login.headers['set-cookie'], undefined);
   } finally {
     await s.stop();
   }
