@@ -160,3 +160,8 @@ test('what he was doing on her screen: only known pastimes, recent ones, as one 
   assert.match(situation.situationLines({ doing: { kind: 'knit', ago: 5 } }).join('\n'), /knitting/);
   assert.doesNotMatch(situation.situationLines({}).join('\n'), /When she started talking/);
 });
+
+test('in a voice chat his voice is told never to be flat (typed replies have their own speech notes)', () => {
+  assert.match(brain.persona('live', {}), /# How you talk\n- Your voice is never flat\. [^\n]*pitch rises and falls with what you mean/);
+  assert.doesNotMatch(brain.persona('text', {}), /Your voice is never flat/);
+});
