@@ -15,7 +15,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function restart() {
   try {
-    execFileSync('launchctl', ['kickstart', '-k', `${domain}/${rec.label}`], { stdio: 'ignore' });
+    // (launchd on a Mac; systemd's user service on a Linux server)
+    if (rec.service === 'systemd') execFileSync('systemctl', ['--user', 'restart', rec.unit || 'ignacious.service'], { stdio: 'ignore' });
+    else execFileSync('launchctl', ['kickstart', '-k', `${domain}/${rec.label}`], { stdio: 'ignore' });
   } catch (e) {
     say('restart failed', e.message);
   }

@@ -17,8 +17,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-if (process.platform !== 'darwin') {
-  console.error('This sets the tunnel up with macOS launchd; elsewhere run `cloudflared tunnel --config <file> run` as a service.');
+// (kept running by launchd on a Mac, by systemd as your user's service on a Linux server)
+const LINUX = process.platform === 'linux';
+if (process.platform !== 'darwin' && !LINUX) {
+  console.error('This sets the tunnel up on macOS or Linux; elsewhere run `cloudflared tunnel --config <file> run` as a service.');
   process.exit(1);
 }
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,9 +29,18 @@ const LABEL = 'com.ignacious.tunnel';
 const DIR = path.join(os.homedir(), '.cloudflared');
 const CONFIG = path.join(DIR, `${NAME}.yml`);
 const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
+const UNIT = 'ignacious-tunnel.service';
+const UNIT_FILE = path.join(os.homedir(), '.config', 'systemd', 'user', UNIT);
+const sc = (...a) => {
+  try {
+    return execFileSync('systemctl', ['--user', ...a], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  } catch (e) {
+    return (e.stdout?.toString() || '') + (e.stderr?.toString() || e.message);
+  }
+};
 const LOG = path.join(ROOT, 'logs', 'tunnel.log');
 const domain = `gui/${process.getuid()}`;
-const CLI = ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared'].find((f) => fs.existsSync(f));
+const CLI = ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared', '/usr/bin/cloudflared'].find((f) => fs.existsSync(f));
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const lc = (...a) => {
   try {
@@ -55,15 +66,21 @@ const PORT = +dotenv().BEAR_TUNNEL_PORT || 8789;
 
 const cmd = process.argv[2] || 'on';
 if (cmd === 'off') {
-  lc('bootout', `${domain}/${LABEL}`);
-  fs.rmSync(PLIST, { force: true });
+  if (LINUX) {
+    sc('disable', '--now', UNIT);
+    fs.rmSync(UNIT_FILE, { force: true });
+    sc('daemon-reload');
+  } else {
+    lc('bootout', `${domain}/${LABEL}`);
+    fs.rmSync(PLIST, { force: true });
+  }
   console.log('The tunnel is stopped. `npm run tunnel` starts it again.');
   process.exit(0);
 }
 if (cmd === 'status') {
-  const out = lc('print', `${domain}/${LABEL}`);
   const host = dotenv().BEAR_PUBLIC_HOST;
-  console.log(/state = (\w+)/.exec(out)?.[0] || 'not installed');
+  if (LINUX) console.log(sc('is-active', UNIT).trim() || 'not installed');
+  else console.log(/state = (\w+)/.exec(lc('print', `${domain}/${LABEL}`))?.[0] || 'not installed');
   console.log(host ? `address: https://${host}` : 'no BEAR_PUBLIC_HOST in .env');
   console.log(`log: ${LOG}`);
   process.exit(0);
@@ -72,7 +89,7 @@ if (cmd === 'status') {
 const env = dotenv();
 const host = String(env.BEAR_PUBLIC_HOST || '').trim().toLowerCase();
 const problems = [];
-if (!CLI) problems.push('cloudflared is not installed: brew install cloudflared');
+if (!CLI) problems.push(`cloudflared is not installed: ${LINUX ? 'sudo bash scripts/server-setup.sh' : 'brew install cloudflared'}`);
 if (!host) problems.push('.env has no BEAR_PUBLIC_HOST (the address, e.g. bear.example.com)');
 if (!env.BEAR_PASSPHRASE) problems.push('.env has no BEAR_PASSPHRASE (npm run phone-setup sets one)');
 if (!env.BEAR_ACCESS_TEAM || !env.BEAR_ACCESS_AUD) problems.push('.env needs BEAR_ACCESS_TEAM and BEAR_ACCESS_AUD from the Cloudflare Access application (without them he lets nobody in this way)');
@@ -125,8 +142,35 @@ for (const h of hosts) {
   }
 }
 
-// Runs at every login, and again if it ever stops.
+// Runs at every login (every boot, on a server), and again if it ever stops.
 fs.mkdirSync(path.dirname(LOG), { recursive: true });
+if (LINUX) {
+  fs.mkdirSync(path.dirname(UNIT_FILE), { recursive: true });
+  fs.writeFileSync(
+    UNIT_FILE,
+    `# Made by npm run tunnel (scripts/tunnel.mjs)
+[Unit]
+Description=Ignacious: the Cloudflare tunnel to him
+After=network-online.target
+
+[Service]
+ExecStart=${CLI} tunnel --no-autoupdate --config ${CONFIG} run
+Restart=always
+RestartSec=10
+StandardOutput=append:${LOG}
+StandardError=append:${LOG}
+
+[Install]
+WantedBy=default.target
+`,
+  );
+  sc('daemon-reload');
+  const o = sc('enable', '--now', UNIT);
+  if (o.trim()) console.log(o.trim());
+  sc('restart', UNIT);
+  console.log(`The tunnel is on: https://${host} (restart him once so he opens his tunnel port: npm run server -- restart).`);
+  process.exit(0);
+}
 fs.mkdirSync(path.dirname(PLIST), { recursive: true });
 fs.writeFileSync(
   PLIST,

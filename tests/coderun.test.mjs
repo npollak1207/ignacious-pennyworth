@@ -1,4 +1,4 @@
-// The code runner (programs in many languages, in macOS's sandbox), the things he shows in the chat, and the
+// The code runner (programs in many languages, in macOS's sandbox or Linux's bubblewrap), the things he shows in the chat, and the
 // test bench's new code checks and error locations.
 import { isolate, load, QUIET_CONFIG } from './helpers/env.mjs';
 import { test, after } from 'node:test';
@@ -14,7 +14,8 @@ const { runCode, languages, resolveLanguage, _test: run } = await load('server/c
 const { codeChecks, locateError } = await load('server/harness.js');
 const media = await load('server/media.js');
 
-const mac = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec');
+// (a sandbox this computer has: macOS's own, or bubblewrap on Linux)
+const mac = (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) || (process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap'));
 const has = (id) => languages().some((l) => l.id === id);
 
 test('language names resolve to one id', () => {
@@ -25,7 +26,7 @@ test('language names resolve to one id', () => {
   assert.equal(resolveLanguage('klingon'), null);
 });
 
-test('the sandbox profile denies the network and writes outside the job folder', () => {
+test('the sandbox profile denies the network and writes outside the job folder', { skip: process.platform !== 'darwin' }, () => {
   const p = run.profile('/private/tmp/job-x', '/private/tmp/cache-x');
   assert.match(p, /\(deny default\)/);
   assert.match(p, /\(deny network\*\)/);
@@ -44,6 +45,7 @@ test('a program cannot read files outside its folder, use the network or write o
   // A file in this test's data folder stands for her data and the .env (the real home folder is closed the same way).
   const secret = path.join(process.env.BEAR_DATA_DIR, 'secret.txt');
   fs.writeFileSync(secret, 'private');
+  const escape = path.join(os.homedir(), `.bear-escape-${process.pid}`);
   try {
     const code = `
 import urllib.request
@@ -55,14 +57,15 @@ try:
     urllib.request.urlopen("https://example.com", timeout=3); out.append("net")
 except Exception: out.append("no-net")
 try:
-    open("/private/tmp/bear-escape-${process.pid}", "w").write("x"); out.append("wrote")
+    open(${JSON.stringify(escape)}, "w").write("x"); out.append("wrote")
 except Exception: out.append("no-write")
 print(" ".join(out))`;
     const r = await runCode({ language: 'python', code });
     assert.equal(r.stdout.trim(), 'no-read no-net no-write');
-    assert.equal(fs.existsSync(`/private/tmp/bear-escape-${process.pid}`), false);
+    assert.equal(fs.existsSync(escape), false);
   } finally {
     fs.rmSync(secret, { force: true });
+    fs.rmSync(escape, { force: true });
   }
 });
 

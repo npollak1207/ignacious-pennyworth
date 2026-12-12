@@ -53,6 +53,7 @@ import { whatToWatch, watchable, usesOf } from './usage.js';
 import { canOffer, recordOffer, recordAnswer, wasDeclined } from './offers.js';
 import { gaps } from './gaps.js';
 import { similarity } from './lessons.js';
+import { linuxBox, boxArgs, BWRAP, hostBridges, insideBridgeCmd, bridgeScript } from './linuxbox.js';
 
 const execFileP = promisify(execFile);
 const SANDBOX = '/usr/bin/sandbox-exec';
@@ -73,6 +74,12 @@ const PROTECTED = [
   'server/passkeys.js',
   'server/grants.js',
   'scripts/autostart.mjs',
+  'server/linuxbox.js',
+  'server/sandbox-bridge.mjs',
+  'server/tunnel.js',
+  'scripts/server.mjs',
+  'scripts/server-setup.sh',
+  'scripts/tunnel.mjs',
   'package.json',
   'package-lock.json',
   '.gitignore',
@@ -220,10 +227,21 @@ function sandboxEnv(j, extra = {}) {
   return { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, TMPDIR: `${tmp}/`, LANG: 'en_US.UTF-8', BEAR_IN_SANDBOX: '1', ...extra };
 }
 // Starts argv in the sandbox in his copy of the code. CPU time and open files are limited there too.
-function sandboxSpawn(j, argv, { env = {}, out = 'pipe', wt = j.wt } = {}) {
+// On Linux (bubblewrap, linuxbox.js): the same folders, and a network of its own; `bridge` joins the ports a test
+// copy needs ({ toHost: [the gatekeeper], fromHost: [the copy's own port] }) through sockets in its tmp folder.
+export const bridgeDir = (j) => path.join(j.dir, 'tmp', '.bridge');
+function sandboxSpawn(j, argv, { env = {}, out = 'pipe', wt = j.wt, bridge = null } = {}) {
+  const limits = 'ulimit -t 900 2>/dev/null; ulimit -n 512 2>/dev/null; ';
+  if (linuxBox()) {
+    const nodeHome = path.resolve(path.dirname(fs.realpathSync(process.execPath)), '..');
+    const ro = [nodeHome, fs.realpathSync(path.join(REPO, 'node_modules')), wt, j.dir, ...(bridge ? [bridgeScript()] : [])];
+    const rw = [path.join(j.dir, 'tmp'), path.join(j.dir, 'data')];
+    const guard = `${limits}${bridge ? insideBridgeCmd(bridgeDir(j), bridge) : ''}exec "$@"`;
+    return spawn(BWRAP, [...boxArgs({ ro, rw, cwd: wt }), '/bin/sh', '-c', guard, 'run', ...argv], { cwd: wt, env: sandboxEnv(j, env), detached: true, stdio: ['ignore', out, out] });
+  }
   const sb = path.join(j.dir, wt === j.wt ? 'sandbox.sb' : 'sandbox-base.sb');
   fs.writeFileSync(sb, profile(j, wt));
-  const guard = 'ulimit -t 900 2>/dev/null; ulimit -n 512 2>/dev/null; exec "$@"';
+  const guard = `${limits}exec "$@"`;
   return spawn(SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', ...argv], { cwd: wt, env: sandboxEnv(j, env), detached: true, stdio: ['ignore', out, out] });
 }
 function sandboxRun(j, argv, { timeoutSec = 120, env = {}, wt } = {}) {
@@ -527,12 +545,18 @@ async function startCopy(j, { name, token, wt = j.wt }) {
   });
   const port = await freePort();
   const logFile = path.join(j.dir, 'tmp', name === 'bear' ? 'test-copy.log' : `${name}-copy.log`);
-  const fd = fs.openSync(logFile, 'w');
+  // (never through a link the sandbox may have left in its own folder)
+  const fd = fs.openSync(logFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW);
+  // (Linux: the copy has a network of its own, so the gatekeeper's port and its own are joined across)
+  const bridge = linuxBox() ? { toHost: [gate.port], fromHost: [port] } : null;
+  const bridges = bridge ? await hostBridges(bridgeDir(j), bridge) : null;
   const child = sandboxSpawn(j, [process.execPath, 'server/index.js'], {
     env: { PORT: String(port), BEAR_DATA_DIR: data, GEMINI_API_KEY: token, GEMINI_BASE_URL: `http://127.0.0.1:${gate.port}` },
     out: fd,
     wt,
+    bridge,
   });
+  if (bridges) child.once('exit', () => bridges.close());
   fs.closeSync(fd);
   const t0 = Date.now();
   while (Date.now() - t0 < 25_000) {
@@ -553,7 +577,8 @@ async function browser(j) {
   const r = live.get(j.id);
   const exe = chromePath();
   if (!exe) throw new Error('Chrome is not installed on this computer, so you cannot look at yourself.');
-  r.browser ||= puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-first-run'] });
+  const gpu = process.platform === 'darwin' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : [];
+  r.browser ||= puppeteer.launch({ executablePath: exe, headless: 'new', args: [...gpu, '--no-first-run'] });
   return r.browser;
 }
 async function closeLive(j) {
@@ -1234,7 +1259,9 @@ export function privateWords() {
   const names = [c.herName, c.creatorName]
     .flatMap((n) => String(n || '').split(/\s+/))
     .filter((w) => w.length >= 3 && !/^(sam|her|you)$/i.test(w));
-  const machine = [os.userInfo().username, os.hostname().replace(/\.local$/, '')].filter((w) => w && w.length >= 4);
+  // (a server's generic account and machine names, like ubuntu or debian, are not private: they are everywhere)
+  const generic = /^(ubuntu|debian|admin|user|root|bear|server|linux|localhost|opc|ec2-user|instance-\d.*)$/i;
+  const machine = [os.userInfo().username, os.hostname().replace(/\.local$/, '')].filter((w) => w && w.length >= 4 && !generic.test(w));
   // (his web address is in .env, so it is caught whole; its name alone, without .com, too)
   const site = String(process.env.BEAR_PUBLIC_HOST || '').toLowerCase().split('.').slice(-2, -1).filter((w) => w.length >= 6 && w !== 'example');
   return { names, exact: [...machine, ...site, ...envValues(), ...(Array.isArray(c.privateWords) ? c.privateWords.map(String) : [])].filter((w) => w.length >= 3) };
@@ -2038,7 +2065,7 @@ RULES
 
 function canStart() {
   if (config().selfWork === false) return { ok: false, error: 'Working on myself is switched off in my settings.' };
-  if (!fs.existsSync(SANDBOX)) return { ok: false, error: 'Working on myself needs a Mac (its sandbox keeps the work safe).' };
+  if (!fs.existsSync(SANDBOX) && !linuxBox()) return { ok: false, error: 'Working on myself needs a sandbox to keep the work safe (a Mac, or Linux with bubblewrap).' };
   const busy = activeJob();
   if (busy) return { ok: false, busy: true, error: `I am already working on myself: ${clip(busy.goal, 120)}`, job: publicJob(busy) };
   return null;
@@ -2580,15 +2607,33 @@ export function resumePlans() {
 }
 // A change to the server needs a restart. The guard runs on its own (it outlives this process), restarts him,
 // and if he does not come back healthy it takes the change out again and restarts him as he was.
+// Which service keeps him running: launchd on a Mac, systemd (a user service, scripts/server.mjs) on a Linux server.
+export function serviceKind(env = process.env) {
+  if (env.XPC_SERVICE_NAME === LABEL) return 'launchd';
+  if (env.BEAR_SERVICE === 'systemd' && env.INVOCATION_ID) return 'systemd';
+  return null;
+}
 function restartMe(j, commit, why) {
-  if (process.env.XPC_SERVICE_NAME !== LABEL) {
+  const service = serviceKind();
+  if (!service) {
     j.restartNeeded = true;
     return { restart: 'manual', note: 'Restart me to finish (I am not running as the background service).' };
   }
   const rec = dataPath('self', 'guard.json');
-  writeJSON(rec, { id: j.id, commit, why, port: +process.env.PORT || 8787, label: LABEL, root: REPO, at: Date.now(), author: me() });
-  const out = fs.openSync(path.join(REPO, 'logs', 'self-guard.log'), 'a');
-  const child = spawn(process.execPath, [path.join(REPO, 'scripts', 'self-guard.mjs'), rec], { cwd: REPO, detached: true, stdio: ['ignore', out, out], env: { PATH: process.env.PATH, HOME: os.homedir() } });
+  const unit = process.env.BEAR_UNIT || 'ignacious.service';
+  writeJSON(rec, { id: j.id, commit, why, port: +process.env.PORT || 8787, label: LABEL, service, unit, root: REPO, at: Date.now(), author: me() });
+  const logFile = path.join(REPO, 'logs', 'self-guard.log');
+  const guard = [process.execPath, path.join(REPO, 'scripts', 'self-guard.mjs'), rec];
+  if (service === 'systemd') {
+    // (its own small job, outside his service: restarting him stops everything his service started)
+    const child = spawn('systemd-run', ['--user', '--collect', '--quiet', `--unit=ignacious-guard-${Date.now()}`, `--working-directory=${REPO}`, '-E', `PATH=${process.env.PATH}`, '-E', `HOME=${os.homedir()}`, '-p', `StandardOutput=append:${logFile}`, '-p', `StandardError=append:${logFile}`, ...guard], { stdio: 'ignore', detached: true });
+    child.on('error', (e) => log('self-guard could not start:', e.message));
+    child.unref();
+    j.restarting = Date.now();
+    return { restart: true };
+  }
+  const out = fs.openSync(logFile, 'a');
+  const child = spawn(guard[0], guard.slice(1), { cwd: REPO, detached: true, stdio: ['ignore', out, out], env: { PATH: process.env.PATH, HOME: os.homedir() } });
   child.unref();
   fs.closeSync(out);
   j.restarting = Date.now();

@@ -11,7 +11,8 @@
     "screenshots": "node --env-file-if-exists=.env scripts/screenshots.mjs",
     "autostart": "node scripts/autostart.mjs",
     "tailscale": "node scripts/tailscale.mjs",
-    "tunnel": "node scripts/tunnel.mjs"
+    "tunnel": "node scripts/tunnel.mjs",
+    "server": "node scripts/server.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -240,7 +240,7 @@ async function until(id, ms = 150_000) {
   }
 }
 const responses = (turn) => turn.parts.filter((p) => p.functionResponse).map((p) => p.functionResponse.response);
-const can = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec') && !!chromePath() && !process.env.BEAR_IN_SANDBOX;
+const can = ((process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) || (process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap'))) && !!chromePath() && !process.env.BEAR_IN_SANDBOX;
 
 test('paths stay inside his copy, and the files that keep him safe cannot be changed', () => {
   const j = { wt: fs.realpathSync(repo) };
@@ -252,6 +252,8 @@ test('paths stay inside his copy, and the files that keep him safe cannot be cha
   assert.throws(() => sw._test.inside(j, 'data/config.json', { write: true }), /keep you and her safe/);
   assert.throws(() => sw._test.inside(j, '.env', { write: true }), /keep you and her safe/);
   assert.ok(sw.isProtected('scripts/self-guard.mjs') && sw.isProtected('package.json') && !sw.isProtected('public/js/app.js'));
+  // (the Linux sandbox and the sign-in check for the tunnel keep him safe the same way)
+  for (const f of ['server/linuxbox.js', 'server/sandbox-bridge.mjs', 'server/tunnel.js', 'scripts/server.mjs']) assert.ok(sw.isProtected(f), f);
 });
 
 test('private words, keys, email addresses and home addresses are caught', () => {

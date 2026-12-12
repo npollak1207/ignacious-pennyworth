@@ -77,7 +77,8 @@ test('signed in with Cloudflare, it is still not this computer: the passphrase i
   assert.match(login.headers['set-cookie'][0], /; Secure/, 'the tunnel is HTTPS at Cloudflare');
   const st = await via('/api/state', { ...h, cookie });
   assert.equal(st.status, 200);
-  assert.deepEqual(st.json.tunnel, { configured: true, host: 'bear.example.com', running: false });
+  // (running: whether cloudflared runs on this computer, which this test does not decide)
+  assert.deepEqual({ ...st.json.tunnel, running: typeof st.json.tunnel.running }, { configured: true, host: 'bear.example.com', running: 'boolean' });
   const g = await via('/api/google', { ...h, cookie });
   assert.equal(g.status, 200);
   assert.equal(g.json.here, false, 'never this computer');

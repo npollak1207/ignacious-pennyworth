@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# One-time set-up of a fresh Ubuntu 24.04 server for him (docs/server.md). Run it once, with sudo, from his folder:
+#   sudo bash scripts/server-setup.sh
+# Then, as yourself (no sudo): npm ci, put .env and data/ in place, and `npm run server` to start him.
+# It installs: the sandbox (bubblewrap, and the one AppArmor rule that lets it work), git, Node 26, the languages
+# his code runner uses, Chromium for looking at himself, and cloudflared (for the tunnel, if you use one). It also
+# lets your user's services keep running when nobody is logged in.
+set -euo pipefail
+if [ "$(id -u)" != 0 ] || [ -z "${SUDO_USER:-}" ]; then echo "Run it with sudo, as your normal user: sudo bash scripts/server-setup.sh"; exit 1; fi
+ARCH=$(dpkg --print-architecture)   # arm64 or amd64
+NODE_MAJOR=26
+
+echo "== packages"
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  bubblewrap git ca-certificates curl xz-utils procps apparmor-utils \
+  python3 build-essential sqlite3 ruby perl php-cli lua5.4 tcl gawk zsh default-jdk-headless golang-go rustc
+
+echo "== Node ${NODE_MAJOR}"
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" != "$NODE_MAJOR" ]; then
+  NARCH=$([ "$ARCH" = amd64 ] && echo x64 || echo "$ARCH")
+  V=$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c "import json,sys;print([r['version'] for r in json.load(sys.stdin) if r['version'].startswith('v${NODE_MAJOR}.')][0])")
+  curl -fsSL "https://nodejs.org/dist/$V/node-$V-linux-$NARCH.tar.xz" | tar -xJ -C /opt
+  ln -sfn "/opt/node-$V-linux-$NARCH" /opt/node
+  for b in node npm npx; do ln -sf "/opt/node/bin/$b" "/usr/local/bin/$b"; done
+fi
+node --version
+
+echo "== the sandbox: AppArmor lets bubblewrap (only) make its sandboxes"
+cat > /etc/apparmor.d/ignacious-bwrap <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+# Ignacious: his sandbox (server/linuxbox.js) needs user namespaces, which Ubuntu allows per program.
+profile ignacious-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF
+apparmor_parser -r /etc/apparmor.d/ignacious-bwrap
+sudo -u "$SUDO_USER" bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --proc /proc --dev /dev --unshare-all -- /bin/true && echo "sandbox works"
+
+echo "== Chromium (for looking at himself and reading pages)"
+# (Google's Chrome has no Linux build for ARM; Playwright's Chromium does, for both.)
+sudo -u "$SUDO_USER" -H npx -y playwright@1 install chromium
+npx -y playwright@1 install-deps chromium
+CHROME=$(sudo -u "$SUDO_USER" -H bash -c 'ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | sort | tail -1')
+echo "Chromium: ${CHROME:-not found}  (put CHROME_PATH=$CHROME in .env)"
+
+echo "== cloudflared (only used if you reach him through a Cloudflare tunnel)"
+if ! command -v cloudflared >/dev/null; then
+  curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$ARCH.deb" -o /tmp/cloudflared.deb
+  dpkg -i /tmp/cloudflared.deb && rm /tmp/cloudflared.deb
+fi
+
+echo "== his services keep running when nobody is logged in"
+loginctl enable-linger "$SUDO_USER"
+
+echo "Done. Now, as $SUDO_USER: npm ci && npm run server"

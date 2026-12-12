@@ -103,6 +103,11 @@ awake for the address to answer. A new address counts as a new app to a phone: t
 "Add to Home screen" again, and turn notifications on again. To connect her Google account from that address, add
 `https://<the address>/api/google/callback` to the OAuth client's redirect URIs first.
 
+## On a server, so the Mac can be off
+
+He runs on a Linux server too (Ubuntu 24.04): the same sandbox rules through bubblewrap, kept running by systemd
+(`npm run server`). See [docs/server.md](docs/server.md).
+
 ## Keeping the Mac awake
 
 With **Keep awake** on (the default, in Settings), the bear runs macOS's `caffeinate -s` tied to his own process:

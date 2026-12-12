@@ -8,12 +8,14 @@
 //     with every process it started.
 // Files the program writes there (a picture, an SVG chart, a CSV, an HTML page) come back with the output, so
 // he can show them in the chat.
+// On a Linux server the same rules come from bubblewrap instead (linuxbox.js), with the compilers Linux has.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { log, clip } from './util.js';
+import { linuxBox, boxArgs, treeKb, BWRAP } from './linuxbox.js';
 
 const SANDBOX = '/usr/bin/sandbox-exec';
 const PATHS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
@@ -55,6 +57,16 @@ const LANGS = {
   awk: { names: ['awk'], file: 'main.awk', bin: 'awk', run: ['awk', '-f', 'main.awk'], version: ['awk', '--version'] },
 };
 
+// On Linux: gcc or clang without Apple's SDK, Rust's own linker, and no Objective-C or Swift.
+const ON_LINUX = process.platform === 'linux';
+if (ON_LINUX) {
+  LANGS.c = { ...LANGS.c, build: ['$CLANG', '-O2', '-std=c17', '-Wall', '-o', 'main', 'main.c', '-lm'], env: {} };
+  LANGS.cpp = { ...LANGS.cpp, build: ['$CLANGXX', '-O2', '-std=c++20', '-Wall', '-o', 'main', 'main.cpp'], env: {} };
+  LANGS.rust = { ...LANGS.rust, build: ['rustc', '-O', '-o', 'main', 'main.rs'], env: {} };
+  delete LANGS.objc;
+  delete LANGS.swift;
+}
+
 // Apple's /usr/bin/clang, swiftc and java are small launchers that look things up in places the sandbox keeps
 // closed, so the real compilers, the SDK and the Java runtime are found once, outside it, and called directly.
 let tc = null;
@@ -67,6 +79,12 @@ function toolchain() {
       return '';
     }
   };
+  if (ON_LINUX) {
+    const find = (...bins) => bins.map((b) => PATHS.map((d) => path.join(d, b)).find((p) => fs.existsSync(p))).find(Boolean) || '';
+    const javac = find('javac');
+    tc = { CLANG: find('clang', 'gcc'), CLANGXX: find('clang++', 'g++'), SWIFTC: '', SDK: '', JAVA_HOME: javac ? path.dirname(path.dirname(fs.realpathSync(javac))) : '' };
+    return tc;
+  }
   tc = { CLANG: ask('/usr/bin/xcrun', ['--find', 'clang']), CLANGXX: ask('/usr/bin/xcrun', ['--find', 'clang++']), SWIFTC: ask('/usr/bin/xcrun', ['--find', 'swiftc']), SDK: ask('/usr/bin/xcrun', ['--show-sdk-path']), JAVA_HOME: ask('/usr/libexec/java_home', []) };
   for (const k of Object.keys(tc)) if (tc[k] && !fs.existsSync(tc[k])) tc[k] = '';
   return tc;
@@ -86,8 +104,9 @@ const which = (bin) => {
 let detected = null;
 let detecting = null;
 const execFileP = promisify(execFile);
-// (Not from inside the sandbox where he checks changes to himself: macOS cannot start a sandbox inside another.)
-const usable = () => (process.platform === 'darwin' && fs.existsSync(SANDBOX) && !process.env.BEAR_IN_SANDBOX ? Object.entries(LANGS).filter(([id, L]) => which(L.bin)) : []);
+// (Not from inside the sandbox where he checks changes to himself: a sandbox cannot be started inside another.)
+const sandboxed = () => (process.platform === 'darwin' && fs.existsSync(SANDBOX)) || linuxBox();
+const usable = () => (sandboxed() && !process.env.BEAR_IN_SANDBOX ? Object.entries(LANGS).filter(([id, L]) => which(L.bin)) : []);
 const row = (id, L, version = '') => ({ id, names: L.names, file: L.file, version: clip(String(version).replace(/^info:\s*/, '').replace(/\s+/g, ' '), 80), compiled: !!L.build });
 
 // The languages this computer can run now. The version check runs in the background (a JVM or R takes a few
@@ -163,7 +182,8 @@ function step(job, argv, { stdin = '', timeoutSec, cpuSec, env }) {
       procs = execFileSync('/bin/ps', ['-U', String(process.getuid()), '-o', 'pid='], { encoding: 'utf8', timeout: 1000 }).trim().split('\n').length + 64;
     } catch {}
     const guard = `ulimit -t ${cpuSec} 2>/dev/null; ulimit -f 131072 2>/dev/null; ulimit -n 256 2>/dev/null; ulimit -u ${procs} 2>/dev/null; exec "$@"`;
-    const child = spawn(SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', bin, ...argv.slice(1)], { cwd: job, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const box = linuxBox() ? [BWRAP, [...boxArgs({ rw: [job, CACHE()], cwd: job }), '/bin/sh', '-c', guard, 'run', bin, ...argv.slice(1)]] : [SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', bin, ...argv.slice(1)]];
+    const child = spawn(box[0], box[1], { cwd: job, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let killed = '';
@@ -184,7 +204,12 @@ function step(job, argv, { stdin = '', timeoutSec, cpuSec, env }) {
     child.stdin.end(stdin);
     const timer = setTimeout(() => stop('time'), timeoutSec * 1000);
     // Memory: macOS has no hard per-process memory limit, so the group's memory is checked while it runs.
+    // (On Linux the sandbox's processes are in a session of their own: counted by who started whom.)
     const mem = setInterval(() => {
+      if (linuxBox()) {
+        if (treeKb(child.pid) > MAX_MEM_MB * 1024) stop('memory');
+        return;
+      }
       try {
         const rows = execFileSync('/bin/ps', ['-o', 'pgid=,rss=', '-A'], { encoding: 'utf8', timeout: 1000 });
         let kb = 0;
@@ -215,7 +240,7 @@ const tidy = (s, job) => String(s || '').split(job + '/').join('').split(job).jo
 export async function runCode({ language, code, stdin = '', files = {}, timeoutSec = 20 }) {
   const id = resolveLanguage(language);
   const have = languages();
-  if (!have.length) return { ok: false, error: 'Running programs needs macOS with its sandbox; this computer cannot do it.' };
+  if (!have.length) return { ok: false, error: 'Running programs needs a sandbox (macOS, or Linux with bubblewrap); this computer cannot do it.' };
   const lang = have.find((l) => l.id === id);
   if (!lang) return { ok: false, error: `${language} is not installed on this computer. It can run: ${have.map((l) => l.id).join(', ')}.` };
   const L = LANGS[id];
@@ -226,7 +251,7 @@ export async function runCode({ language, code, stdin = '', files = {}, timeoutS
   const started = Date.now();
   try {
     const cache = CACHE();
-    fs.writeFileSync(path.join(job, '.sandbox.sb'), profile(job, cache));
+    if (!linuxBox()) fs.writeFileSync(path.join(job, '.sandbox.sb'), profile(job, cache));
     fs.writeFileSync(path.join(job, L.file), src);
     for (const [name, text] of Object.entries(files || {}).slice(0, 10)) {
       const safe = path.basename(String(name)).replace(/[^\w.-]/g, '_');
