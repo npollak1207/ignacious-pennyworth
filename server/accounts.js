@@ -53,6 +53,8 @@ function edit(fn) {
 
 const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, bear: u.bear, created: u.created, lastLogin: u.lastLogin || null });
 export const accountsOn = () => load().users.length > 0;
+// (an invite code not used yet: before the first account, making one is choosing accounts as the way in)
+export const invitesOpen = () => load().invites.some((i) => !i.usedAt && i.expires > Date.now());
 export const users = () => load().users.map(publicUser);
 export function userById(id) {
   const u = load().users.find((x) => x.id === id);

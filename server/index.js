@@ -33,7 +33,7 @@ import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
 import { TUNNEL_PORT, isTunnel, accessCheck, accessOn, refreshKeys, publicHost, startTunnelWatch, tunnelState } from './tunnel.js';
-import { accountsOn, accountOf, accountRoutes, sessionCookie, loginWait as accountLoginWait, loginFailed as accountLoginFailed, users as accountUsers, touch as touchAccount } from './accounts.js';
+import { accountsOn, invitesOpen, accountOf, accountRoutes, sessionCookie, loginWait as accountLoginWait, loginFailed as accountLoginFailed, users as accountUsers, touch as touchAccount } from './accounts.js';
 import { proxy as proxyToBear, proxyUpgrade, fromRouter, sync as syncBears, stopAll as stopBears, archive as archiveBear, running as runningBears } from './bears.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
 import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
@@ -128,9 +128,10 @@ function isAuthed(req) {
   return !!c && safeEqual(c, sign(`ok:${PASS}`));
 }
 // Is signing in with an account (and the welcome page) the way in here? Once there are accounts, everywhere;
-// before, on the internet without Cloudflare's sign-in (where the first account is made with an invite code).
+// before, wherever an invite code waits to be used (made on this computer: `npm run accounts -- invite`), and on
+// the internet without Cloudflare's sign-in. (Through the tunnel, Cloudflare's sign-in still comes first when used.)
 function accountsMode(req) {
-  return !INSTANCE && (accountsOn() || (isTunnel(req) && !accessOn()));
+  return !INSTANCE && (accountsOn() || invitesOpen() || (isTunnel(req) && !accessOn()));
 }
 // Where a request comes from, for counting wrong passwords (through the tunnel, Cloudflare says who it is).
 function clientIp(req) {

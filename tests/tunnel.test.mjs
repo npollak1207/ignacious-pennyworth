@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { startServer, freePort, request, rawUpgrade, PASSPHRASE } from './helpers/server.mjs';
+import { REPO } from './helpers/env.mjs';
 
 const TEAM = 'example-team.cloudflareaccess.com';
 const AUD = 'aud-0123456789abcdef';
@@ -110,4 +112,25 @@ test('without the Access settings on this side, the tunnel opens only his welcom
   } finally {
     await s.stop();
   }
+});
+
+test('with Cloudflare sign-in still on: an invite made on the computer opens sign-up behind it (Cloudflare first, always)', async () => {
+  const h = { 'cf-access-jwt-assertion': jwt() };
+  // no code yet: accounts are not used here
+  assert.equal((await via('/api/account/signup', h, { method: 'POST', body: { code: 'ABCD-EFGH-JKLM', name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } })).status, 404);
+  const out = execFileSync(process.execPath, ['scripts/accounts.mjs', 'invite'], { cwd: REPO, env: { ...process.env, BEAR_DATA_DIR: srv.data } }).toString();
+  const code = /Invite code: ([A-Z0-9-]+)/.exec(out)[1];
+  // without Cloudflare's sign-in, still nothing
+  assert.equal((await via('/welcome.html')).status, 403);
+  assert.equal((await via('/api/account/signup', {}, { method: 'POST', body: { code, name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } })).status, 403);
+  // with it: the welcome page, and the code makes the account
+  assert.match((await via('/welcome.html', h)).text, /welcome\.js/);
+  assert.match((await via('/', h)).text, /welcome\.js/, 'not signed in: the welcome page');
+  const r = await via('/api/account/signup', h, { method: 'POST', body: { code, name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.user.bear, 'original');
+  const cookie = r.headers['set-cookie'][0].split(';')[0];
+  assert.equal((await via('/api/state', { ...h, cookie })).status, 200);
+  assert.equal((await via('/api/state', { cookie })).status, 403, 'the account alone does not get past Cloudflare');
+  assert.equal((await via('/api/login', h, { method: 'POST', body: { passphrase: PASSPHRASE } })).status, 410, 'the passphrase opens nothing now');
 });
