@@ -3,7 +3,7 @@
 // Google Drive (a folder he made there, "Ignacious backups"; he can only see files he made) and/or a USB drive.
 // The seven newest are kept in each place.
 //
-// Never in the copy: sign-in tokens (Google, Spotify, the lights), the HTTPS certificate keys, the cookie secret
+// Never in the copy: sign-in tokens (Google, the lights), the HTTPS certificate keys, the cookie secret
 // and this file's own key: after a restore those are made again or connected again. Nobody can open a copy
 // without the password; the Mac keeps only the key made from it (data/offsite.json, which is never copied),
 // so a forgotten password cannot be read back, only replaced (older copies then still need the old one).

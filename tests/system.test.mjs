@@ -291,43 +291,6 @@ test('lights: his own room always follows; her Hue lights once the bridge is pai
   assert.equal(home.homeStatus().hue.connected, false);
 });
 
-test('music: not connected says so; Spotify sign-in with PKCE; play finds something and wakes a device', async () => {
-  assert.equal((await home.music({ action: 'play', query: 'calm' })).not_connected, true);
-  home.homeHooks.clientId = () => 'client-123';
-  const url = new URL(home.spotifyConnectUrl());
-  assert.equal(url.origin, 'https://accounts.spotify.com');
-  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
-  assert.equal(url.searchParams.get('redirect_uri'), 'http://127.0.0.1:8787/api/home/spotify/callback');
-  assert.ok(url.searchParams.get('code_challenge').length >= 43);
-  assert.equal(url.searchParams.get('client_secret'), null, 'no secret anywhere');
-  const state = url.searchParams.get('state');
-  assert.equal((await home.spotifyCallback({ code: 'c', state: 'not-ours' })).ok, false);
-  const calls = [];
-  let active = false;
-  home.homeHooks.fetch = async (u, o = {}) => {
-    calls.push([o.method || 'GET', u, o.body || null]);
-    const res = (status, v) => ({ ok: status < 300, status, json: async () => v, text: async () => (v ? JSON.stringify(v) : '') });
-    if (u === 'https://accounts.spotify.com/api/token') return res(200, { access_token: 'AT', refresh_token: 'RT', expires_in: 3600 });
-    if (u.startsWith('https://api.spotify.com/v1/search')) return res(200, { playlists: { items: [null, { name: 'Calm Evening', uri: 'spotify:playlist:1' }] }, tracks: { items: [{ name: 'Song', uri: 'spotify:track:9', artists: [{ name: 'A' }] }] } });
-    if (u === 'https://api.spotify.com/v1/me/player/play' && !active) return res(404, { error: { status: 404, message: 'Player command failed: No active device found', reason: 'NO_ACTIVE_DEVICE' } });
-    if (u === 'https://api.spotify.com/v1/me/player/devices') return res(200, { devices: [{ id: 'dev1', is_restricted: false }] });
-    if (u.startsWith('https://api.spotify.com/v1/me/player/play?device_id=dev1')) return (active = true), res(204, null);
-    if (u.startsWith('https://api.spotify.com/v1/me/player/pause')) return res(403, { error: { message: 'Premium required' } });
-    return res(204, null);
-  };
-  assert.deepEqual(await home.spotifyCallback({ code: 'c', state }), { ok: true });
-  const tokenBody = new URLSearchParams(calls[0][2]);
-  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
-  assert.ok(tokenBody.get('code_verifier'));
-  assert.equal(home.homeStatus().spotify.connected, true);
-  const r = await home.music({ action: 'play', query: 'something calm' });
-  assert.deepEqual(r, { ok: true, playing: 'the playlist "Calm Evening"' });
-  assert.equal(JSON.parse(calls.findLast((c) => c[1].includes('device_id=dev1'))[2]).context_uri, 'spotify:playlist:1');
-  assert.match((await home.music({ action: 'pause' })).note, /Premium/);
-  home.forgetSpotify();
-  assert.equal(home.homeStatus().spotify.connected, false);
-});
-
 test('his tools send the lines through for real (calendar, and the lights reaching his room)', async () => {
   const brain = await load('server/brain.js');
   const fx = [];

@@ -426,7 +426,7 @@ function baseDeclarations(mode) {
 
 // Off in the public demo (BEAR_DEMO, codes.js): anything that reaches the real world, costs a lot or takes the
 // server's whole attention, changes him, or keeps what a visitor says for the next one.
-export const DEMO_OFF = new Set(['improve_myself', 'improve_ideas', 'self_ideas', 'rename_myself', 'build_skill', 'prepare_build', 'change_skill', 'tweak_skill', 'undo_tweak', 'approve_skill', 'allow_skill_access', 'discard_skill', 'skill_ideas', 'do_on_web', 'research', 'make_song', 'make_video', 'compose_message', 'add_to_calendar', 'calendar', 'lights', 'music', 'place_reminders', 'remind_at_place', 'save_place', 'remember', 'schedule_moment', 'add_task', 'change_task']);
+export const DEMO_OFF = new Set(['improve_myself', 'improve_ideas', 'self_ideas', 'rename_myself', 'build_skill', 'prepare_build', 'change_skill', 'tweak_skill', 'undo_tweak', 'approve_skill', 'allow_skill_access', 'discard_skill', 'skill_ideas', 'do_on_web', 'research', 'make_song', 'make_video', 'compose_message', 'add_to_calendar', 'calendar', 'lights', 'place_reminders', 'remind_at_place', 'save_place', 'remember', 'schedule_moment', 'add_task', 'change_task']);
 const isDemo = () => process.env.BEAR_DEMO === '1';
 
 export function tools(mode = 'live', { search = true } = {}) {

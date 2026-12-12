@@ -78,7 +78,7 @@ export function startBear(user) {
       BEAR_ROUTER_TOKEN: TOKEN,
       BEAR_INSTANCE: user.id,
       BEAR_DEMO: user.role === 'demo' ? '1' : '',
-      // (where Google and Spotify send their sign-ins back: this computer through the original's port, or his address)
+      // (where Google sends its sign-ins back: this computer through the original's port, or his address)
       BEAR_MAIN_PORT: String(+process.env.PORT || 8787),
       BEAR_OAUTH_HOST: process.env.BEAR_PUBLIC_HOST || '',
       // (only on this computer, never its own way in from outside, and no service of its own to restart)

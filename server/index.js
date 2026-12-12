@@ -63,7 +63,7 @@ import { initSystem, systemStatus, changelog, checkVersion } from './system.js';
 import { protocol, protocolCheck } from './protocol.js';
 import { initPresence, presence, devicesList } from './presence.js';
 import { aware } from './aware.js';
-import { homeStatus, findBridges, pairBridge, forgetBridge, spotifyConnectUrl, spotifyCallback, forgetSpotify } from './home.js';
+import { homeStatus, findBridges, pairBridge, forgetBridge } from './home.js';
 import { initTasks, listTasks, changeTask } from './tasks.js';
 import { initLocation, locationStatus, locationSettings, notePosition, notePhoneOnLan, addPlace, removePlace, cancelPlaceReminder } from './location.js';
 import { initBirthdays, birthdayStatus, birthdaySettings, importContacts } from './birthdays.js';
@@ -114,7 +114,7 @@ function isLocal(req) {
   if (INSTANCE) return fromRouter(req) && req.headers['x-bear-here'] === '1';
   return isLoopback(req) && !isProxied(req) && !isTunnel(req);
 }
-// Where Google and Spotify send each person back after they sign in there, so everyone connects their own
+// Where Google sends each person back after they sign in there, so everyone connects their own
 // accounts to their own bear: this computer (http://127.0.0.1:<port>, the original's port, as registered for a
 // computer app), or, through his address on the internet, https://<that address> (registered there too: README).
 // Null: neither (then connecting is done on the computer he lives on).
@@ -868,27 +868,11 @@ async function api(req, res, url, p, m) {
     const battery = b.battery && typeof b.battery === 'object' ? { level: +b.battery.level, charging: !!b.battery.charging } : null;
     return sendJSON(res, 200, await aware({ battery, sessionMs: Math.max(0, Math.min(86400_000, +b.sessionMs || 0)) }));
   }
-  // Her lights and music (home.js).
-  if (p === '/api/home' && m === 'GET') return sendJSON(res, 200, { ...homeStatus(), here: !!oauthBase(req) });
+  // Her lights (home.js).
+  if (p === '/api/home' && m === 'GET') return sendJSON(res, 200, homeStatus());
   if (p === '/api/home/hue/find' && m === 'POST') return sendJSON(res, 200, await findBridges());
   if (p === '/api/home/hue/pair' && m === 'POST') return sendJSON(res, 200, await pairBridge((await readBody(req, 512)).ip));
   if (p === '/api/home/hue' && m === 'DELETE') return sendJSON(res, 200, forgetBridge());
-  if (p === '/api/home/spotify/connect' && m === 'GET') {
-    const base = oauthBase(req);
-    if (!base) return sendJSON(res, 403, { error: 'Connect Spotify on the computer he lives on, or through his address.' });
-    const to = spotifyConnectUrl(`${base}/api/home/spotify/callback`);
-    if (!to) return sendJSON(res, 400, { error: 'Spotify is not set up on this computer yet.' });
-    res.writeHead(302, { location: to, 'cache-control': 'no-store' });
-    return res.end();
-  }
-  if (p === '/api/home/spotify/callback' && m === 'GET') {
-    // (the sign-in this bear started, back with its own state; the code signed in, as for every /api/ request)
-    const r = await spotifyCallback({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
-    if (!r.ok) log('spotify sign-in failed', clip(r.error || '', 160));
-    res.writeHead(302, { location: `/?spotify=${r.ok ? 'connected' : 'failed'}`, 'cache-control': 'no-store' });
-    return res.end();
-  }
-  if (p === '/api/home/spotify' && m === 'DELETE') return sendJSON(res, 200, forgetSpotify());
   // Something he did on her screen has ended (a pastime, a visit to his furniture): his own life moves on.
   if (p === '/api/hisday/did' && m === 'POST') {
     const b = await readBody(req, 4096);
@@ -1355,6 +1339,12 @@ if (publicHost() && !INSTANCE) {
   else {
     if (!accessOn() && !strongPass()) log('Anywhere: without Cloudflare Access the address needs a code made for the internet (npm run code, then restart). Until then it opens nothing.');
     const tunnel = http.createServer(async (req, res) => {
+      // One address: www. sends everyone on to the bare one, so the code's cookie and the way back from Google's
+      // sign-in are always in the same place.
+      if (String(req.headers.host || '').toLowerCase().split(':')[0] === `www.${publicHost()}`) {
+        res.writeHead(308, { location: `https://${publicHost()}${req.url}`, 'cache-control': 'no-store' });
+        return res.end();
+      }
       if (accessOn()) {
         let a = accessCheck(req);
         if (!a.ok && a.why === 'unknown key') {

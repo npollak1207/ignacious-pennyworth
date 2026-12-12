@@ -42,7 +42,6 @@ const LABELS = {
   wear_outfit: () => 'Changing my outfit',
   improve_myself: () => 'Planning an improvement to myself',
   lights: (a) => (a.action === 'off' ? 'Turning the lights off' : a.action === 'dim' ? 'Dimming the lights' : 'Adjusting the lights'),
-  music: (a) => (a.action === 'pause' ? 'Pausing the music' : a.action === 'next' ? 'Skipping ahead' : a.query ? `Putting on ${q(a.query, 30)}` : 'Putting the music on'),
   bedtime: () => 'Getting a story ready',
   rename_myself: () => 'Changing my name',
   skill_ideas: () => 'Thinking up ideas',

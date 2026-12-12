@@ -32,5 +32,6 @@ Codes (README, "Or with codes: a bear for each person") are made on the server: 
 `npm run server -- restart`. Everyone's bear is a process of its own (about 80 MB each), so on a 2 GB server keep
 it to a few.
 
-Connecting her Google account or Spotify is allowed only from "this computer": on a server, open an SSH tunnel
-(`ssh -L 8787:127.0.0.1:8787 <server>`) and use http://127.0.0.1:8787 in your browser.
+Each person connects their own Google account in their own bear, through his address (with a Web application
+client whose redirect URIs include `https://<his address>/api/google/callback`, see the README) or on "this
+computer" (an SSH tunnel, `ssh -L 8787:127.0.0.1:8787 <server>`, then http://127.0.0.1:8787 in your browser).
