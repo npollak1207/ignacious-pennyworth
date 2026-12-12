@@ -1,6 +1,6 @@
 // Opening night: the little show the first time she opens the app. The photos, his recorded lines and the music
-// come from server/opening.js, behind the login, and never live in public/. About 97 seconds in four acts, each
-// starting on one of the music's bar lines (scripts/opening-score.mjs):
+// come from server/opening.js, behind the login, and never live in public/. About two minutes: four acts, each
+// starting on one of the music's bar lines (scripts/opening-score.mjs), and a curtain call:
 //   the pre-show   a theatre ticket with her name on it; she tears off the stub to come in (that touch is also
 //                  what lets the browser play sound)
 //   I    0 - 18    the overture: the house lights go down, a spotlight finds the red curtain, the titles, curtain up
@@ -8,9 +8,12 @@
 //   III 45 - 81    the magic lantern: their eight photos dissolving one into the next in a beam of light, while he
 //                  watches with her from the front row
 //   IV  81 - 97    the last photo flies into a small brass frame on his shelf, where it stays; welcome home
+//   V   then       the curtain call: the curtain closes to applause and opens again for his bows; she can throw
+//                  roses onto the stage; a card from the one who made him; then the theatre goes and it is his room
 // It plays by itself once on each device while the server says it is due, and again from a long press on the
 // frame. ?opening plays it and changes nothing; &t=45 starts there; &still holds that moment (for screenshots).
 import { $, api } from './ui.js';
+import * as SFX from './opening-sfx.js';
 
 // When their song (if there is one) comes in: as the lights go down for the lantern.
 const SONG_IN = 43.0;
@@ -41,6 +44,18 @@ const CUE = {
 // when each line would like to start (later if the one before it is still being said)
 const LINE_AT = { wake: 21.0, hello: 24.6, intro: 27.6, made: 32.0, lights: 38.2, memA: 63.0, memB: 72.0, frame: 85.6, welcome: 90.0 };
 const SEEN = 'ig-opening-seen';
+// a long-stemmed rose (thrown onto the stage at the curtain call)
+const ROSE = `<svg viewBox="0 0 40 64" aria-hidden="true">
+  <path d="M20 25 C19 37 22 49 21 63" stroke="#3f6a2c" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  <path d="M20.5 43 C27 37 33 39 34 41 C29 45 24 46 20.5 43Z" fill="#4f7d35"/>
+  <path d="M20 39 C14 34 9 36 8 38 C12 42 17 43 20 39Z" fill="#456f30"/>
+  <path d="M9 13 C9 24 15 28 20 28 C25 28 31 24 31 13 C27 17 24 18 20 17 C16 18 13 17 9 13Z" fill="#8e0c20"/>
+  <path d="M12 11 C12 4 18 2 20 6 C22 2 28 4 28 11 C25 15 15 15 12 11Z" fill="#c41d34"/>
+  <path d="M15 12 C16 8 19 8 20 10 C21 8 24 8 25 12 C22 15 18 15 15 12Z" fill="#e2364d"/>
+  <path d="M10 15 C13 23 18 25 20 25 C16 21 13 18 10 15Z" fill="#a8142b"/>
+  <path d="M30 15 C27 23 22 25 20 25 C24 21 27 18 30 15Z" fill="#a8142b"/>
+  <path d="M13 23 C16 27 24 27 27 23 L24 29 L16 29Z" fill="#3f6a2c"/>
+</svg>`;
 const DISSOLVE = 1.2;
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -52,6 +67,77 @@ const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // a little smooth wobble for the lantern's flicker
 const noise = (t, k) => Math.sin(t * 1.7 + k) * 0.5 + Math.sin(t * 3.1 + k * 2.3) * 0.3 + Math.sin(t * 7.9 + k * 0.7) * 0.2;
+
+// the show's (and the programme's) stylesheet, once
+function styles() {
+  if (document.querySelector('link[data-opening]')) return;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = '/css/opening.css';
+  l.dataset.opening = '1';
+  document.head.append(l);
+}
+
+// The programme from opening night, kept: a tap on the brass frame in his room opens it. replay: plays the show
+// again (from its button).
+export async function openProgramme(app, { replay } = {}) {
+  if (document.querySelector('.op-prog') || app.opening?.active) return;
+  styles();
+  let d;
+  try {
+    d = await api('/api/opening/show');
+  } catch {
+    return;
+  }
+  if (!d) return;
+  const when = d.framedAt ? new Date(d.framedAt) : new Date();
+  const date = when.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const finale = d.photos?.[d.photos.length - 1];
+  const w = document.createElement('div');
+  w.className = 'op-prog';
+  w.setAttribute('role', 'dialog');
+  w.setAttribute('aria-modal', 'true');
+  w.setAttribute('aria-label', 'The programme from opening night');
+  w.innerHTML = `
+    <div class="op-pg">
+      <p class="op-pg-house">The Pennyworth Theatre</p>
+      <p class="op-pg-kind">Programme</p>
+      <h2 class="op-pg-title">Opening Night</h2>
+      <p class="op-pg-date">${esc(date)}</p>
+      ${finale ? `<div class="op-pg-photo"><img src="${esc(finale.url)}" alt=""></div>` : ''}
+      <div class="op-pg-cast">
+        <p><small>Starring</small><b>Ignacious Pennyworth III</b><i>as himself, in his first performance</i></p>
+        <p><small>In the front row</small><b>${esc(d.her || 'You')}</b></p>
+        <p><small>Produced</small><b>${d.maker ? `by ${esc(d.maker)}, with love` : 'with love'}</b></p>
+      </div>
+      <p class="op-pg-rule">The scenes</p>
+      <ol class="op-pg-scenes">
+        <li><span>I</span>The Overture</li>
+        <li><span>II</span>He Wakes</li>
+        <li><span>III</span>The Magic Lantern</li>
+        <li><span>IV</span>Welcome Home</li>
+        <li><span>V</span>The Curtain Call</li>
+      </ol>
+      <div class="op-pg-acts">
+        ${replay ? '<button type="button" class="op-pg-again">Watch it again</button>' : ''}
+        <button type="button" class="op-pg-close">Close</button>
+      </div>
+    </div>`;
+  document.body.append(w);
+  const shut = () => {
+    removeEventListener('keydown', key);
+    w.classList.remove('on');
+    setTimeout(() => w.remove(), 420);
+  };
+  const key = (e) => e.key === 'Escape' && shut();
+  addEventListener('keydown', key);
+  w.addEventListener('click', (e) => e.target === w && shut());
+  w.querySelector('.op-pg-close').onclick = shut;
+  const again = w.querySelector('.op-pg-again');
+  if (again) again.onclick = () => (shut(), replay());
+  requestAnimationFrame(() => requestAnimationFrame(() => w.classList.add('on')));
+  w.querySelector('.op-pg-close').focus({ preventScroll: true });
+}
 
 // Should the show play now? 'preview' (from the address), 'auto' (first time on this device), or null.
 export function openingWanted(st) {
@@ -93,13 +179,7 @@ class Show {
 
   // ------------------------------------------------------------------------------------------------ building
   mount() {
-    if (!document.querySelector('link[data-opening]')) {
-      const l = document.createElement('link');
-      l.rel = 'stylesheet';
-      l.href = '/css/opening.css';
-      l.dataset.opening = '1';
-      document.head.append(l);
-    }
+    styles();
     const o = document.createElement('div');
     o.id = 'opening';
     o.setAttribute('role', 'dialog');
@@ -111,6 +191,7 @@ class Show {
       <canvas class="op-motes"></canvas>
       <div class="op-slides"></div>
       <div class="op-glow"></div>
+      <div class="op-roses"></div>
       <div class="op-cur l"></div><div class="op-cur r"></div>
       <div class="op-cspot"></div>
       <div class="op-val"><i></i></div>
@@ -122,6 +203,8 @@ class Show {
         <p class="op-t4"><i>and, in the front row,</i><br><span class="op-her"></span></p>
       </div>
       <p class="op-sur" aria-live="polite"></p>
+      <p class="op-card" aria-live="polite"></p>
+      <p class="op-rosehint">Tap to throw a rose</p>
       <div class="op-pre">
         <div class="op-ticket" role="button" tabindex="0" aria-label="Your ticket. Tear off the stub to come in.">
           <div class="op-tk-main">
@@ -143,6 +226,13 @@ class Show {
     document.body.classList.add('opening');
     this.q('.op-tk-date').textContent = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     this.q('.op-skip').onclick = () => this.skip();
+    // at the curtain call a tap anywhere throws him a rose
+    o.addEventListener('pointerdown', (e) => {
+      const C = this.cc;
+      if (!C || !this.begun || this.still || !this.active || e.target.closest('.op-skip, .op-from, .op-ticket')) return;
+      if (this.t < C.open + 0.5 || this.t > C.card - 0.2) return;
+      this.throwRose(e.clientX, true);
+    });
     this.layout();
     this.onResize = () => this.layout();
     addEventListener('resize', this.onResize);
@@ -163,6 +253,8 @@ class Show {
     const d = await api('/api/opening/show');
     this.data = d;
     for (const e of this.el.querySelectorAll('.op-her')) e.textContent = d.her || 'you';
+    // the last card on the curtain: from the one who made him
+    this.q('.op-card').textContent = d.card || 'Made for you, with love';
     this.photos = d.photos;
     this.finale = d.photos[d.photos.length - 1];
     this.plan();
@@ -211,6 +303,27 @@ class Show {
     this.song = song;
     this.lines.forEach((l, i) => (l.buf = voices[i]));
     this.timeLines();
+    // the theatre's own sounds (opening-sfx.js), made here, a little at a time so the ticket stays smooth
+    if (AC) {
+      try {
+        const oc = new AC(2, 1, 48000);
+        const C = this.cc;
+        const S = {};
+        for (const [k, make] of [
+          ['murmur', () => SFX.murmur(oc, 4.4)],
+          ['motor', () => SFX.motor(oc, 4)],
+          ['clunk', () => SFX.clunk(oc)],
+          ['whoosh', () => SFX.whoosh(oc)],
+          ['applause', () => SFX.applause(oc, C.card + 1.4 - (C.close - 0.3))],
+        ]) {
+          await new Promise((r) => setTimeout(r, 0));
+          S[k] = make();
+        }
+        this.sfx = S;
+      } catch (e) {
+        console.error('opening sounds', e);
+      }
+    }
   }
 
   // What the lantern shows, in order, and when: the photos with the film (if there is one) after its photo,
@@ -245,15 +358,28 @@ class Show {
     this.L = L;
     // the lights go down as soon as he has asked for them; the ending waits for his last word
     this.dark = clamp((L.lights ? L.lights.at + L.lights.dur : 41) - 0.2, 40.2, 42.6);
-    this.outro = Math.max(CUE.outro, L.welcome ? L.welcome.at + L.welcome.dur + 0.4 : 0);
-    this.end = Math.max(CUE.end, this.outro + 3.3);
+    // the curtain call, after his last word: the curtain closes to applause, opens again for his bows (and her
+    // roses), a card, and then the whole theatre goes and it is his room
+    const wEnd = L.welcome ? L.welcome.at + L.welcome.dur : CUE.outro - 0.4;
+    const close = wEnd + 0.8;
+    const C = { close, open: close + 3.2, bow: close + 4.3, wave: close + 7.4, bow2: close + 9.6, card: close + 11.6, rise: close + 14.6 };
+    let last = C.rise + 4.3;
     // their song: where in it the lantern starts (its `land` moment arrives as the photo lands in the frame),
-    // and the show lasts until its `end` (a few seconds more at most), so the music finishes, not stops
+    // and the curtain call stretches a little (up to 8 s) so the music finishes rather than stops
     const sg = this.data?.song;
     if (sg) {
       this.songAt = Number.isFinite(sg.land) ? Math.max(0, sg.land - (CUE.land - SONG_IN)) : sg.from || 0;
-      if (Number.isFinite(sg.end)) this.end = clamp(SONG_IN + (sg.end - this.songAt), this.end, this.end + 10);
+      if (Number.isFinite(sg.end)) {
+        const d = clamp(SONG_IN + (sg.end - this.songAt) - last, 0, 8);
+        C.bow2 += d * 0.3;
+        C.card += d * 0.6;
+        C.rise += d;
+        last += d;
+      }
     }
+    this.cc = C;
+    this.outro = C.rise + 1.0;
+    this.end = last;
   }
 
   // Where a line would like to start. The two about the photos follow the slides: the first as the second
@@ -575,6 +701,89 @@ class Show {
       this.app.audio.sources?.add(src);
       src.onended = () => this.app.audio.sources?.delete(src);
     }
+    this.theatreSounds(ctx, from, fadeAt);
+  }
+
+  // The house before the lights go down, the curtain, the projector and the applause: a little of the hall's
+  // echo on all of it.
+  theatreSounds(ctx, from, fadeAt) {
+    const S = this.sfx;
+    if (!S) return;
+    const t0 = this.t0;
+    const C = this.cc;
+    const fx = ctx.createGain();
+    fx.gain.value = 1;
+    fx.connect(ctx.destination);
+    try {
+      // (a convolver's buffer has to be at the context's own rate, so this one is made now)
+      const cv = ctx.createConvolver();
+      cv.buffer = SFX.hall(ctx, 1.6);
+      const wet = ctx.createGain();
+      wet.gain.value = 0.28;
+      fx.connect(cv).connect(wet).connect(ctx.destination);
+    } catch {}
+    this.fx = fx;
+    // a sound at show time `at` (if that has passed, from where it would be now)
+    const play = (buf, at, { gain = 1, rate = 1, loop = false, until = null } = {}) => {
+      if (!buf) return null;
+      const stop = until ?? at + buf.duration / rate;
+      if (stop <= from) return null;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      src.loop = loop;
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      src.connect(g).connect(fx);
+      const start = Math.max(at, from);
+      const off = (start - at) * rate;
+      src.start(t0 + start, loop ? off % buf.duration : off);
+      if (until !== null) src.stop(t0 + until);
+      this.sources.push(src);
+      return g;
+    };
+    // the house murmuring, and hushing as the lights go down
+    const m = play(S.murmur, -0.3, { gain: 0.5, until: 3.8 });
+    if (m) fadeAt(m.gain, 0.5, 3.6, 0.5, 0);
+    // the curtain, each time it moves
+    for (const at of [CUE.curtain, C.close, C.open, C.card - 0.3, C.rise]) play(S.whoosh, at, { gain: 0.3, rate: 0.42 });
+    // the projector: its motor while the lantern is lit, the carrier dropping each slide into place
+    const mo = play(S.motor, CUE.beam - 0.2, { gain: 0, loop: true, until: CUE.lift + 0.8 });
+    if (mo) {
+      fadeAt(mo.gain, CUE.beam - 0.2, CUE.beam + 0.6, 0, 0.07);
+      fadeAt(mo.gain, CUE.lift - 0.4, CUE.lift + 0.7, 0.07, 0);
+    }
+    play(S.clunk, CUE.beam - 0.3, { gain: 0.2, rate: 1.5 });
+    for (const o of this.order || []) play(S.clunk, o.at - 0.12, { gain: 0.3 });
+    // the applause: as the curtain closes, swelling for each bow, dying away before the last curtain
+    const a = play(S.applause, C.close - 0.3, { gain: 0.55 });
+    if (a) {
+      for (const b of [C.bow, C.bow2]) {
+        fadeAt(a.gain, b - 0.2, b + 0.5, 0.55, 0.75);
+        fadeAt(a.gain, b + 1.8, b + 3.0, 0.75, 0.55);
+      }
+    }
+  }
+
+  // One of the theatre's sounds, now (a rose thrown).
+  blip(buf, gain = 0.2, rate = 1) {
+    const ctx = this.ctx;
+    if (!buf || !ctx || !this.fx) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this.fx);
+    src.start();
+  }
+
+  // A little tap on her phone at the big moments (where the phone can).
+  buzz(p) {
+    if (this.still) return;
+    try {
+      navigator.vibrate?.(p);
+    } catch {}
   }
 
   runAt(from) {
@@ -610,7 +819,10 @@ class Show {
     const mood = (m, hold = 7000) => () => b()?.setMood(m, hold);
     const at = (id, d = 0) => (L[id] ? L[id].at + d : null);
     const end = (id, d = 0) => (L[id] ? L[id].at + L[id].dur + d : null);
+    const C = this.cc || {};
     const list = [
+      [CUE.curtain + 0.3, 'z-curtain', () => this.buzz([14, 70, 14])],
+      [CUE.beam, 'z-beam', () => this.buzz([6, 60, 6, 60, 12])],
       [CUE.stir, 'stir', () => b()?.act('yawn')],
       [CUE.wake, 'wake', () => ((this.mode = 'idle'), b()?.setMode('idle'), b()?.setMood('surprised', 2600), this.look(0, -0.05))],
       [at('wake'), 'l-wake', mood('surprised', 3000)],
@@ -635,14 +847,22 @@ class Show {
       [end('memB', 0.2), 'l-memB2', () => (this.gaze = 'screen')],
       [CUE.lift, 'lift', () => ((this.gaze = 'frame'), document.body.classList.remove('op-lantern'), this.room?.setOpeningFrame?.(this.frameData(), { hidden: true }))],
       [CUE.land - 0.25, 'land0', () => this.room?.showOpeningFrame?.()],
-      [CUE.land, 'land', () => (this.landed(), b()?.setMood('proud', 4000), b()?.burst?.('sparkle', 10))],
+      [CUE.land, 'land', () => (this.landed(), this.buzz([30, 60, 50]), b()?.setMood('proud', 4000), b()?.burst?.('sparkle', 10))],
       [at('frame', 1.4), 'l-frame', () => (this.gaze = 'her')],
       [at('welcome'), 'l-welcome', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
       [at('welcome', 1.3), 'l-hug', () => b()?.act('hug')],
       [at('welcome', 2.6), 'l-hearts', () => b()?.burst?.('heart', 8)],
+      // the curtain call: bows, a wave, roses from the stalls, a paw on his heart for her
+      [C.close ?? null, 'cc-close', () => ((this.gaze = 'her'), b()?.setMood('happy', 6000))],
+      [C.bow ?? null, 'cc-bow', () => (b()?.act('bow'), this.buzz(18))],
+      [C.bow != null ? C.bow + 0.7 : null, 'cc-roses', () => this.audienceRoses(3)],
+      [C.wave ?? null, 'cc-wave', () => (b()?.act('wave'), b()?.setMood('excited', 3000))],
+      [C.bow2 ?? null, 'cc-bow2', () => (b()?.act('bow'), this.buzz(18))],
+      [C.bow2 != null ? C.bow2 + 0.5 : null, 'cc-roses2', () => this.audienceRoses(2)],
+      [C.bow2 != null ? C.bow2 + 2.8 : null, 'cc-heart', () => (b()?.setMood('love', 5000), b()?.act('heart'))],
       [this.outro || CUE.outro, 'outro', () => this.outroNow()],
       [(this.end || CUE.end) - 1.2, 'rest', () => ((this.gaze = null), b()?.setMood('happy', 5000), b()?.lookAt?.(null))],
-    ].filter((e) => e[0] !== null);
+    ].filter((e) => e[0] !== null && e[0] !== undefined);
     // the lines, each on its own clock (the bear's mouth follows the sound by itself)
     for (const l of this.lines || []) list.push([l.at, `say-${l.id}`, () => this.say(l)]);
     if (this.L) this._events = list.sort((a, b2) => a[0] - b2[0]);
@@ -716,11 +936,16 @@ class Show {
     const st = this.app.world?.stage;
     st?.wake?.(1500);
 
-    // the curtain: closed, then gathered to the sides; as the lights come up at the end the whole theatre
-    // melts away and it is just his room
-    const c = ease(smooth(CUE.curtain, CUE.open, t));
-    const out = smooth(CUE.lightsUp, CUE.lightsUp + 2.8, t);
-    const gather = 1 - 0.86 * c;
+    // the curtain: closed, then gathered to the sides; it closes again for the curtain call and opens for his
+    // bows, closes a last time for the card, and then the whole theatre melts away and it is just his room
+    const C = this.cc || {};
+    const shut = Math.max(
+      1 - ease(smooth(CUE.curtain, CUE.open, t)),
+      C.close ? ease(smooth(C.close, C.close + 2.4, t)) * (1 - ease(smooth(C.open, C.open + 2.2, t))) : 0,
+      C.card ? ease(smooth(C.card - 0.3, C.card + 2.0, t)) * (1 - ease(smooth(C.rise, C.rise + 2.4, t))) : 0,
+    );
+    const out = C.rise ? smooth(C.rise + 0.3, C.rise + 3.2, t) : smooth(CUE.lightsUp, CUE.lightsUp + 2.8, t);
+    const gather = 1 - 0.86 * (1 - shut);
     this.set(q('.op-cur.l'), 'transform|l', `translateX(${(-out * 30).toFixed(2)}%) scaleX(${gather.toFixed(4)})`);
     this.set(q('.op-cur.r'), 'transform|r', `translateX(${(out * 30).toFixed(2)}%) scaleX(${gather.toFixed(4)})`);
     this.set(q('.op-val'), 'transform|v', `translateY(${(-out * 150).toFixed(1)}%)`);
@@ -748,16 +973,18 @@ class Show {
       fx += (fr.x + fr.w / 2 - fx) * la;
       fy += (fr.y + fr.h / 2 - fy) * la;
     }
-    const darkA = t < CUE.lightsUp ? 1 : 1 - smooth(CUE.lightsUp, CUE.lightsUp + 4, t);
+    // (for the curtain call the stage is a stage again: the edges dark, a wide warm light on him)
+    const cc = C.close ? smooth(C.close + 1.0, C.open, t) * (1 - smooth(C.rise, C.rise + 2.6, t)) : 0;
+    const darkA = Math.max(t < CUE.lightsUp ? 1 : 1 - smooth(CUE.lightsUp, CUE.lightsUp + 4, t), 0.62 * cc);
     this.set(q('.op-dark'), 'opacity|d', darkA.toFixed(3));
     this.set(q('.op-dark'), 'transform|d', `translate(${Math.round(fx - this.S / 2)}px, ${Math.round(fy - this.S / 2)}px)`);
-    const lantern = smooth(this.dark || 41, (this.dark || 41) + 2.2, t);
-    const hole = Math.max(60, box.width * (0.62 - 0.22 * lantern));
+    const lantern = smooth(this.dark || 41, (this.dark || 41) + 2.2, t) * (1 - cc);
+    const hole = Math.max(60, box.width * (0.62 - 0.22 * lantern + 0.12 * cc));
     this.set(q('.op-dark'), '--h1', `${Math.round(hole * 0.5)}px`);
     this.set(q('.op-dark'), '--h2', `${Math.round(hole * 1.25)}px`);
     this.set(q('.op-dark'), '--ha', (0.05 + 0.4 * lantern).toFixed(3));
-    // the follow spot's warm pool on him, while he is on his own on stage
-    const follow = smooth(CUE.open - 0.6, CUE.open + 0.8, t) * (1 - smooth(this.dark || 41, (this.dark || 41) + 1.4, t));
+    // the follow spot's warm pool on him, while he is on his own on stage, and for his bows
+    const follow = Math.min(1, smooth(CUE.open - 0.6, CUE.open + 0.8, t) * (1 - smooth(this.dark || 41, (this.dark || 41) + 1.4, t)) + 0.9 * cc);
     this.set(q('.op-pool'), 'opacity|f', follow.toFixed(3));
     if (follow > 0) {
       const d = Math.round(hole * 2.7);
@@ -782,7 +1009,79 @@ class Show {
         if (p) b?.lookAtPoint?.(p.x + p.w / 2, p.y + p.h / 2);
       }
     }
+    // the curtain call's card, the hint about the roses, and the roses going with the theatre
+    if (C.card) {
+      q('.op-card').classList.toggle('on', t >= C.card + 1.2 && t < C.rise + 0.4);
+      q('.op-rosehint').classList.toggle('on', t >= C.open + 1.4 && t < C.card - 0.6 && !this.herRoses);
+      this.set(q('.op-roses'), 'opacity|ro', (1 - out).toFixed(3));
+    }
     this.set(q('.op-skip'), 'opacity|sk', t > 1.5 && t < this.outro && !this.still ? '1' : '0');
+  }
+
+  // ------------------------------------------------------------------------------------------------ roses
+  // A rose thrown from the stalls (at screen x) onto the stage at his feet. hers: she threw it (a tap).
+  throwRose(x, hers = false) {
+    if (!this.active) return;
+    const box = $('#bearBox').getBoundingClientRect();
+    const W = innerWidth;
+    const H = innerHeight;
+    const cx = box.left + box.width / 2;
+    const floor = box.top + box.height * 0.97;
+    const spread = Math.max(90, box.width * 0.8);
+    const lx = clamp(cx + (x - cx) * 0.3 + (Math.random() - 0.5) * spread, 30, W - 30);
+    const ly = floor + (Math.random() - 0.35) * Math.min(44, box.height * 0.09);
+    const sx = clamp(x + (Math.random() - 0.5) * 80, 0, W);
+    const sy = H + 60;
+    // a high arc (a quadratic curve through its control point)
+    const apex = Math.min(ly, sy) - (0.16 + Math.random() * 0.14) * H;
+    const qx = (sx + lx) / 2;
+    const qy = 2 * apex - (sy + ly) / 2;
+    const scale = clamp((box.height * 0.3) / 64, 0.5, 1.7);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const lie = side * (72 + Math.random() * 30);
+    const spin = lie + side * 360 * (1 + Math.round(Math.random()));
+    const el = document.createElement('i');
+    el.className = 'op-rose';
+    el.innerHTML = ROSE;
+    this.q('.op-roses').append(el);
+    const frames = [];
+    for (let i = 0; i <= 14; i++) {
+      const u = i / 14;
+      const px = (1 - u) ** 2 * sx + 2 * u * (1 - u) * qx + u * u * lx;
+      const py = (1 - u) ** 2 * sy + 2 * u * (1 - u) * qy + u * u * ly;
+      const r = -side * 20 + (spin + side * 20) * u;
+      const s = scale * (1.5 - 0.5 * u);
+      frames.push({ transform: `translate(${(px - 20).toFixed(1)}px, ${(py - 26).toFixed(1)}px) rotate(${r.toFixed(1)}deg) scale(${s.toFixed(3)})` });
+    }
+    // a little bounce as it lands
+    const end = (dy, r) => `translate(${(lx - 20).toFixed(1)}px, ${(ly - 26 + dy).toFixed(1)}px) rotate(${(lie + r).toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+    frames.push({ transform: end(-7, side * 6) }, { transform: end(0, 0) });
+    const dur = 950 + Math.random() * 250;
+    el.animate(frames, { duration: dur, easing: 'linear', fill: 'forwards' });
+    this.blip(this.sfx?.whoosh, hers ? 0.2 : 0.1, 0.85 + Math.random() * 0.35);
+    setTimeout(() => this.roseLanded(hers), dur * 0.9);
+    // (not too many on the stage)
+    const all = this.q('.op-roses').children;
+    if (all.length > 30) all[0].remove();
+  }
+
+  roseLanded(hers) {
+    if (!this.active || !hers) return;
+    this.buzz(8);
+    const b = this.bear;
+    this.herRoses = (this.herRoses || 0) + 1;
+    const now = performance.now();
+    if (this.herRoses === 1) {
+      b?.setMood?.('love', 5000);
+      b?.burst?.('heart', 6);
+    } else if (now - (this.roseAt || 0) > 1200) b?.burst?.('heart', 2);
+    this.roseAt = now;
+  }
+
+  // the rest of the audience throwing theirs
+  audienceRoses(n) {
+    if (this.still) return;
+    for (let i = 0; i < n; i++) setTimeout(() => this.throwRose(innerWidth * (0.12 + 0.76 * Math.random())), i * 280 + Math.random() * 160);
   }
 
   lanternFrame(t) {

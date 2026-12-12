@@ -7,7 +7,7 @@ import { sanitizeSvg } from './svgsafe.js';
 import { icon, guessIcon } from './icons.js';
 import { DecorUI } from './decor-ui.js';
 import { LOOKS } from './world/room/looks.js';
-import { startOpening } from './opening.js';
+import { startOpening, openProgramme } from './opening.js';
 
 const SHADOW = '<ellipse cx="60" cy="112" rx="30" ry="4.5" fill="#3b2614" opacity=".14"/>';
 const DECOR = {
@@ -93,7 +93,7 @@ export class Room {
       t = setTimeout(() => this.render(), 150);
     });
     $('#btnWardrobe').onclick = () => this.showWardrobe();
-    // the flat room's opening-night frame: a tap says what it is, a long press plays the show again
+    // the flat room's opening-night frame: a tap opens the programme, a long press plays the show again
     let hold;
     $('#keepsakes').addEventListener('pointerdown', (e) => {
       if (!e.target.closest('[data-opening]')) return;
@@ -103,8 +103,7 @@ export class Room {
       if (!hold || !e.target.closest('[data-opening]')) return;
       clearTimeout(hold);
       hold = null;
-      this.app.bear.setMood('love', 3000);
-      toast('Opening night. Press and hold it to watch it again.', 3200);
+      this.openProgramme();
     });
     $('#keepsakes').addEventListener('pointercancel', () => clearTimeout(hold));
     $('#outfitForm').onsubmit = (e) => {
@@ -225,7 +224,13 @@ export class Room {
   photoKeepsake() {
     const f = this.openingFrame;
     if (!f || this.three) return '';
-    return `<span class="ks ks-photo${this.openingHidden ? ' ks-wait' : ''}" data-opening title="Opening night" role="img" aria-label="Opening night"><img src="${esc(f.url)}" alt=""></span>`;
+    return `<span class="ks ks-photo${this.openingHidden ? ' ks-wait' : ''}" data-opening title="Opening night" role="img" aria-label="Opening night"><i class="ks-stub"></i><img src="${esc(f.url)}" alt=""></span>`;
+  }
+
+  // the programme from opening night (opening.js)
+  openProgramme() {
+    this.app.bear.setMood('love', 3000);
+    openProgramme(this.app, { replay: () => this.replayOpening() });
   }
 
   replayOpening() {
@@ -297,8 +302,7 @@ export class Room {
     }
     else if (hit.type === 'keepsake' && hit.id === 'opening') {
       if (long) return this.replayOpening();
-      this.app.bear.setMood('love', 3000);
-      toast('Opening night. Press and hold it to watch it again.', 3200);
+      this.openProgramme();
     } else if (hit.type === 'keepsake') {
       const k = KEEPSAKE[hit.id];
       const at = this.milestones.find((m) => m.id === hit.id)?.at;

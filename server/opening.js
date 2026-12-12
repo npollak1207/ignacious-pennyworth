@@ -4,7 +4,9 @@
 //
 // Everything personal lives in data/opening/ (never in the repo, never in public/), and is only served behind the
 // login like any other /api route:
-//   memories.json            the photos (id, file, aspect, focalPoint, warmTint) and two lines about them
+//   memories.json            the photos (id, file, aspect, focalPoint, warmTint) and two lines about them;
+//                            optional: film, song, and `card` (the curtain call's last card) and `maker` (the
+//                            programme's "Produced by")
 //   memories/<id>.webp       the photos themselves
 //   score.m4a (or .wav)      the music (scripts/opening-score.mjs makes it)
 //   voice/<line>.wav         his lines, recorded in his own voice (made here once Google can speak)
@@ -204,9 +206,15 @@ export function openingShow() {
     score: score ? `/api/opening/${score.name}?v=${v(score.file)}` : null,
     film: fm ? { ...fm, url: `/api/opening/memories/film.mp4?v=${v(at('memories', 'film.mp4'))}` } : null,
     song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, ...songTimes(memories()?.song) } : null,
+    card: words(memories()?.card, 120),
+    maker: words(memories()?.maker, 40),
     framed: !!state().framedAt,
+    framedAt: state().framedAt || null,
   };
 }
+
+// a short line of plain words from memories.json (or '')
+const words = (s, n) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 
 // The brass frame in his room, once the show has put it there.
 export function openingFrame() {

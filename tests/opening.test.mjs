@@ -195,3 +195,27 @@ test('labels, a few seconds of film and their song: in the show only when there,
   for (const p of ['/api/opening/memories/film.mp4', '/api/opening/song.m4a']) assert.equal((await get(p, { auth: false })).status, 401, p);
   for (const p of ['/api/opening/film.mp4', '/api/opening/song.mp3', '/api/opening/memories/film.mov']) assert.equal((await get(p)).status, 404, p);
 });
+
+test('the curtain call card, the programme credit and the song times: plain words, numbers only', async () => {
+  const dir = path.join(srv.data, 'opening');
+  const mem = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
+  let show = json(await get('/api/opening/show'));
+  assert.equal(show.card, '');
+  assert.equal(show.maker, '');
+  assert.ok('framedAt' in show);
+  mem.card = '  Made   for you,\nwith love  ';
+  mem.maker = 'Someone '.repeat(20);
+  mem.song = { land: 146, end: 181, from: 'soon' };
+  fs.writeFileSync(path.join(dir, 'memories.json'), JSON.stringify(mem));
+  show = json(await get('/api/opening/show'));
+  assert.equal(show.card, 'Made for you, with love');
+  assert.ok(show.maker.length <= 40);
+  if (show.song) {
+    assert.equal(show.song.land, 146);
+    assert.equal(show.song.end, 181);
+    assert.equal(show.song.from, 0, 'a time that is not a number is not used');
+  }
+  mem.card = { not: 'words' };
+  fs.writeFileSync(path.join(dir, 'memories.json'), JSON.stringify(mem));
+  assert.equal(json(await get('/api/opening/show')).card, '');
+});

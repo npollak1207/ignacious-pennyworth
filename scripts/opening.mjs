@@ -33,6 +33,8 @@ try {
     const sg = show?.song;
     const when = sg ? (sg.land != null ? `${sg.land} s into it arrives as the photo lands` : `from ${sg.from} s into it`) + (sg.end != null ? `, finishing at ${sg.end} s` : '') : '';
     console.log(`your song: ${sg ? `yes, from the lantern to the end (${when})` : 'none (song.m4a, .mp3 or .wav; "song": { "land" or "from", "end" } in memories.json)'}`);
+    console.log(`curtain call card: ${show?.card ? `"${show.card}"` : 'the default ("Made for you, with love"; "card" in memories.json)'}`);
+    console.log(`programme credit: ${show?.maker ? `"Produced by ${show.maker}, with love"` : '"Produced with love" ("maker" in memories.json)'}`);
     const rec = show ? show.lines.filter((l) => l.url).length : 0;
     console.log(`his lines recorded: ${rec} of ${show ? show.lines.length : 0}${rec < (show?.lines.length || 0) ? ' (until then the show has surtitles only)' : ''}`);
     const waits = s.armed && !s.withoutVoice && !voiced() ? ', once his lines are recorded' : '';

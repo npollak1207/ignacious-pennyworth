@@ -61,7 +61,8 @@ Same public API as the SVG bear in `public/js/bear.js`, which the app already ca
   `svg` is a sanitized drawing for viewBox 0 0 120 120 (or null); `more` = how many did not fit.
 - `setBedtime(on)`: lamplight, dimmer room.
 - `windowAnchor()`: an Object3D at the top-left corner of the window opening (the app puts the temperature there).
-- `setOpeningFrame({ url, aspect } | null, { hidden })`: the opening-night photo in a small brass frame on the shelf,
+- `setOpeningFrame({ url, aspect } | null, { hidden })`: the opening-night photo in a small brass frame on the shelf
+  (her ticket stub tucked in behind its corner),
   next to the plant (the texture comes from a login-guarded `/api/opening/…` URL; never bundle it). `hidden` keeps it
   out of sight until `showOpeningFrame()`, so the show can fly the photo in first. `openingPhoto()` returns the
   photo's mesh (the show projects its corners to land the flying photo exactly on it).

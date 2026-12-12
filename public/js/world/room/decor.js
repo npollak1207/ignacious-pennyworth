@@ -376,8 +376,8 @@ export function framedCard(M, cardMat) {
 }
 
 // A small brass frame standing on the shelf (an easel strut behind it), a cream mount and a photograph: the last
-// photo of the opening-night show (server/opening.js). The photo's material gets its picture when it has loaded
-// (userData.photo); until then it is a warm blank.
+// photo of the opening-night show (server/opening.js), with the stub of her ticket tucked in behind its corner.
+// The photo's material gets its picture when it has loaded (userData.photo); until then it is a warm blank.
 export function brassPhotoFrame(M, aspect = 0.75) {
   const g = new THREE.Group();
   g.name = 'photo-frame';
@@ -412,8 +412,13 @@ export function brassPhotoFrame(M, aspect = 0.75) {
   const photo = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshStandardMaterial({ color: 0xd9c3a0, roughness: 0.86, metalness: 0, envMapIntensity: 0.35 }));
   photo.position.set(0, H / 2, -0.0011);
   photo.name = 'opening-photo';
+  // the ticket stub she tore to come in, tucked in behind the top corner
+  const stub = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.0225), new THREE.MeshStandardMaterial({ map: stubTexture(), alphaTest: 0.5, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
+  stub.position.set(W / 2 - 0.004, H - 0.005, -0.0046);
+  stub.rotation.z = -0.5;
+  stub.name = 'ticket-stub';
   const lean = new THREE.Group();
-  lean.add(frame, bead, back, mount, photo);
+  lean.add(frame, bead, back, mount, photo, stub);
   lean.rotation.x = -0.1;
   lean.position.z = -0.006;
   // the easel strut
@@ -426,6 +431,46 @@ export function brassPhotoFrame(M, aspect = 0.75) {
   g.userData.width = W;
   g.userData.photo = photo;
   return g;
+}
+
+// The stub: cream card, a red border, "Admit one", its number, and the perforations it tore along.
+let stubTex = null;
+function stubTexture() {
+  if (stubTex) return stubTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f2e4c4';
+  x.fillRect(0, 0, 256, 160);
+  // a little age
+  const r = rng(17);
+  for (let i = 0; i < 260; i++) {
+    x.fillStyle = `rgba(150, 110, 60, ${(0.02 + r() * 0.05).toFixed(3)})`;
+    x.fillRect(r() * 256, r() * 160, 1 + r() * 3, 1 + r() * 3);
+  }
+  x.strokeStyle = '#9a1f27';
+  x.lineWidth = 4;
+  x.strokeRect(14, 12, 220, 136);
+  x.lineWidth = 1.5;
+  x.strokeRect(22, 20, 204, 120);
+  x.fillStyle = '#8e1b23';
+  x.textAlign = 'center';
+  x.font = '600 34px Georgia, "Times New Roman", serif';
+  x.fillText('ADMIT ONE', 124, 76);
+  x.font = 'italic 22px Georgia, "Times New Roman", serif';
+  x.fillText('No. 0001', 124, 112);
+  // the torn edge: half-holes along the left where the perforations were
+  x.globalCompositeOperation = 'destination-out';
+  for (let y = 4; y < 160; y += 14) {
+    x.beginPath();
+    x.arc(0, y + r() * 2, 5.5, 0, Math.PI * 2);
+    x.fill();
+  }
+  stubTex = new THREE.CanvasTexture(c);
+  stubTex.colorSpace = THREE.SRGBColorSpace;
+  stubTex.anisotropy = 4;
+  return stubTex;
 }
 
 export function brassTag(M, tagMat) {

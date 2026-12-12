@@ -149,7 +149,9 @@ export function setupSystem(app) {
   }
 
   let upgrading = false;
-  const freeForShow = () => !app.session?.on && !app.replying && !document.hidden && !document.body.classList.contains('bedtime');
+  // (and not during the opening-night show, or the quiet minutes after it)
+  const freeForShow = () =>
+    !app.session?.on && !app.replying && !document.hidden && !document.body.classList.contains('bedtime') && !app.opening?.active && !(performance.now() < (app.quietUntil || 0));
   async function upgrade(entry) {
     if (!entry?.version || upgrading) return;
     if (localStorage.getItem(SEEN_V) === entry.version) return;
