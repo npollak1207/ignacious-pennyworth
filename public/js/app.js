@@ -24,6 +24,7 @@ import { plainText, spokenText } from './speech-text.js';
 import { speechPieces } from './speech-pieces.js';
 import { energyAt } from './energy.js';
 import { setupHello } from './hello-ui.js';
+import { openingWanted, startOpening } from './opening.js';
 import { setupSystem } from './system-ui.js';
 import { setupPresence } from './presence-ui.js';
 import { startWhere } from './where-ui.js';
@@ -510,7 +511,7 @@ function onLive(m) {
       goSleepy();
       break;
     case 'error':
-      toast(m.message || 'Something went wrong');
+      toast(m.message || 'Something went wrong', m.kind === 'credit' ? 6000 : undefined);
       break;
   }
 }
@@ -791,6 +792,7 @@ app.send = async (text, { redo = null, kept = [] } = {}) => {
       else if (ev === 'error') {
         if (d.kind === 'budget') goSleepy();
         else if (d.kind === 'redo') toast('There is nothing to ask again');
+        else if (d.kind === 'credit') toast('He can’t think right now: his Google AI account is out of credit and needs topping up', 6000);
         else toast(d.kind === 'busy' ? 'I\'m a little busy, try again in a moment' : 'Something went wrong');
       } else if (ev === 'done') replied = true;
     }, { signal: stop.signal });
@@ -1162,8 +1164,9 @@ function tick() {
   app.bear.herVoice?.(hearing);
   if (!app.awaiting) app.awaitSince = 0;
   else app.awaitSince ||= now;
+  // (during the opening-night show the show says how he is: asleep under his nightcap, then awake)
   app.bear.setMode(
-    pickMode({
+    app.opening?.active && app.opening.mode ? app.opening.mode : pickMode({
       sleepy: app.sleepy,
       playing: app.audio.playing,
       building: app.building,
@@ -1283,6 +1286,10 @@ async function boot() {
     }
   }
   cardOptions.maps = !!st.maps;
+  // Opening night (opening.js): the first time on this device, a little show plays over everything while the
+  // rest starts up behind the curtain.
+  const opening = openingWanted(st);
+  if (opening) startOpening(app, opening);
   app.bear = await makeBear();
   timeOfDay();
   app.skills = new Skills(app);
@@ -1346,6 +1353,10 @@ async function boot() {
     app.bear.setMood('proud', 4000);
   });
   events.addEventListener('decor', (e) => app.room.setDecor?.(JSON.parse(e.data)));
+  // the opening night's photo went into its frame on another device
+  events.addEventListener('opening', (e) => {
+    if (!app.opening?.active) app.room.setOpeningFrame(JSON.parse(e.data).frame);
+  });
   events.addEventListener('room', (e) => {
     const r = JSON.parse(e.data);
     app.room.setObject(r.skill, r.object);
@@ -1545,7 +1556,7 @@ async function boot() {
   app.hello = setupHello(app);
   // Hands-free: "Hey Ignacious" heard on this device starts a conversation.
   app.wake = new Wake(app, () => {
-    if (app.session.on || app.sleepy) return;
+    if (app.session.on || app.sleepy || app.opening?.active) return;
     app.bear.setMood('curious', 2500);
     app.bear.lookAt(0, 0);
     startVoice();

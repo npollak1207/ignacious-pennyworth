@@ -35,3 +35,8 @@ it to a few.
 Each person connects their own Google account in their own bear, through his address (with a Web application
 client whose redirect URIs include `https://<his address>/api/google/callback`, see the README) or on "this
 computer" (an SSH tunnel, `ssh -L 8787:127.0.0.1:8787 <server>`, then http://127.0.0.1:8787 in your browser).
+
+The opening-night show (README, "Opening night") reads `data/opening/` on the computer he runs on. After making it
+on the Mac, copy that folder over (`scp -r data/opening <server>:<his folder>/data/`), then on the server
+`chmod 700` the folders and `chmod 600` the files in it. `node scripts/opening.mjs status` there says whether it is
+all in place; no restart is needed. He records his lines there by himself, once Gemini can speak.

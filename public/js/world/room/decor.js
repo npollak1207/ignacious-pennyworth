@@ -375,6 +375,59 @@ export function framedCard(M, cardMat) {
   return g;
 }
 
+// A small brass frame standing on the shelf (an easel strut behind it), a cream mount and a photograph: the last
+// photo of the opening-night show (server/opening.js). The photo's material gets its picture when it has loaded
+// (userData.photo); until then it is a warm blank.
+export function brassPhotoFrame(M, aspect = 0.75) {
+  const g = new THREE.Group();
+  g.name = 'photo-frame';
+  const PH = 0.086;
+  const PW = PH * Math.min(1.5, Math.max(0.6, aspect));
+  const mat = 0.006;
+  const f = 0.0085;
+  const d = 0.0095;
+  const W = PW + 2 * mat + 2 * f;
+  const H = PH + 2 * mat + 2 * f;
+  const rails = merge([
+    box(W, f, d, 0, f / 2, 0, { round: 0.0028, seg: 3 }),
+    box(W, f, d, 0, H - f / 2, 0, { round: 0.0028, seg: 3 }),
+    box(f, H - 2 * f + 0.001, d, -W / 2 + f / 2, H / 2, 0, { round: 0.0028, seg: 3 }),
+    box(f, H - 2 * f + 0.001, d, W / 2 - f / 2, H / 2, 0, { round: 0.0028, seg: 3 }),
+  ]);
+  const frame = new THREE.Mesh(rails, M.brass);
+  frame.castShadow = true;
+  // a thin darker bead just inside the rails
+  const bead = new THREE.Mesh(
+    merge([
+      box(W - 2 * f, 0.0014, 0.0035, 0, f + 0.0007, 0.001),
+      box(W - 2 * f, 0.0014, 0.0035, 0, H - f - 0.0007, 0.001),
+      box(0.0014, H - 2 * f, 0.0035, -W / 2 + f + 0.0007, H / 2, 0.001),
+      box(0.0014, H - 2 * f, 0.0035, W / 2 - f - 0.0007, H / 2, 0.001),
+    ]),
+    M.brassDark,
+  );
+  const back = new THREE.Mesh(box(W - f, H - f, 0.0016, 0, H / 2, -0.003), M.oakDark);
+  const mount = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * f + 0.0004, H - 2 * f + 0.0004), M.pages);
+  mount.position.set(0, H / 2, -0.0016);
+  const photo = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshStandardMaterial({ color: 0xd9c3a0, roughness: 0.42, metalness: 0 }));
+  photo.position.set(0, H / 2, -0.0011);
+  photo.name = 'opening-photo';
+  const lean = new THREE.Group();
+  lean.add(frame, bead, back, mount, photo);
+  lean.rotation.x = -0.1;
+  lean.position.z = -0.006;
+  // the easel strut
+  const strut = new THREE.Group();
+  const leg = new THREE.Mesh(box(0.008, H * 0.74, 0.003, 0, (H * 0.74) / 2, 0, { round: 0.001 }), M.oakDark);
+  strut.add(leg);
+  strut.position.set(0, 0, -0.05);
+  strut.rotation.x = 0.42;
+  g.add(lean, strut);
+  g.userData.width = W;
+  g.userData.photo = photo;
+  return g;
+}
+
 export function brassTag(M, tagMat) {
   const g = new THREE.Group();
   g.name = 'tag';

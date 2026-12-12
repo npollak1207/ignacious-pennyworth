@@ -141,6 +141,9 @@ export class BearFacade {
   setFur(on) {
     this.b.setFur?.(on);
   }
+  setOnStage(on) {
+    this.b.setOnStage?.(on);
+  }
   burst(kind, n) {
     this.b.burst?.(kind, n);
   }

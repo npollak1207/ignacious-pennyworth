@@ -42,6 +42,8 @@ Same public API as the SVG bear in `public/js/bear.js`, which the app already ca
   Older outfits that only have SVG `head/neck/body/back` strings are ignored (he wears his scarf).
 - `setFur(on)`: false = no fur shells (fast path).  `burst(kind, n)`: heart, sparkle, note, z, dot, confetti.
 - `headAnchor()`: an Object3D at the middle of his face (used to aim his gaze at a screen point).
+- `setOnStage(on)`: while true he stays home on his rug and does nothing by himself (no idle acts, no pastimes,
+  no walking to his furniture); the opening-night show directs him.
 - `dispose()`.
 
 ## Room3D (`export class Room3D`, constructor `({ stage })`, kind `'room'`)
@@ -55,8 +57,12 @@ Same public API as the SVG bear in `public/js/bear.js`, which the app already ca
   `svg` is a sanitized drawing for viewBox 0 0 120 120 (or null); `more` = how many did not fit.
 - `setBedtime(on)`: lamplight, dimmer room.
 - `windowAnchor()`: an Object3D at the top-left corner of the window opening (the app puts the temperature there).
+- `setOpeningFrame({ url, aspect } | null, { hidden })`: the opening-night photo in a small brass frame on the shelf,
+  next to the plant (the texture comes from a login-guarded `/api/opening/…` URL; never bundle it). `hidden` keeps it
+  out of sight until `showOpeningFrame()`, so the show can fly the photo in first. `openingPhoto()` returns the
+  photo's mesh (the show projects its corners to land the flying photo exactly on it).
 - Pickable things carry `userData.pick`: `{ type: 'skill', id }`, `{ type: 'more' }`, `{ type: 'decor', id }`,
-  `{ type: 'wardrobe' }`, `{ type: 'keepsake', id }`. `stage.pick(x, y)` returns the payload.
+  `{ type: 'wardrobe' }`, `{ type: 'keepsake', id }` (`id: 'opening'` for the opening-night frame). `stage.pick(x, y)` returns the payload.
 - The room owns its lights and may set `stage.renderer.toneMappingExposure`, `stage.scene.environmentIntensity`
   and `stage.bloom` (if present) per time of day. When the room is hidden the stage's studio rig lights the bear.
 

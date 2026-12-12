@@ -7,6 +7,7 @@ import { sanitizeSvg } from './svgsafe.js';
 import { icon, guessIcon } from './icons.js';
 import { DecorUI } from './decor-ui.js';
 import { LOOKS } from './world/room/looks.js';
+import { startOpening } from './opening.js';
 
 const SHADOW = '<ellipse cx="60" cy="112" rx="30" ry="4.5" fill="#3b2614" opacity=".14"/>';
 const DECOR = {
@@ -92,6 +93,20 @@ export class Room {
       t = setTimeout(() => this.render(), 150);
     });
     $('#btnWardrobe').onclick = () => this.showWardrobe();
+    // the flat room's opening-night frame: a tap says what it is, a long press plays the show again
+    let hold;
+    $('#keepsakes').addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('[data-opening]')) return;
+      hold = setTimeout(() => ((hold = null), this.replayOpening()), 600);
+    });
+    $('#keepsakes').addEventListener('pointerup', (e) => {
+      if (!hold || !e.target.closest('[data-opening]')) return;
+      clearTimeout(hold);
+      hold = null;
+      this.app.bear.setMood('love', 3000);
+      toast('Opening night. Press and hold it to watch it again.', 3200);
+    });
+    $('#keepsakes').addEventListener('pointercancel', () => clearTimeout(hold));
     $('#outfitForm').onsubmit = (e) => {
       e.preventDefault();
       this.designOutfit();
@@ -129,6 +144,9 @@ export class Room {
       this.objects = r.objects || {};
       this.season = r.season || null;
       this.milestones = r.milestones || [];
+      // (while the show is on it puts the frame there itself)
+      if (!this.app.opening?.active) this.openingFrame = r.openingFrame || null;
+      this.three?.setOpeningFrame?.(this.openingFrame, { hidden: !!this.app.opening?.active });
     } catch {}
     this.render();
     this.renderSeason();
@@ -185,7 +203,35 @@ export class Room {
         const when = at ? ` (${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })})` : '';
         return `<span class="ks ${k.cls}" title="${esc(k.title + when)}" role="img" aria-label="${esc(k.title)}">${k.svg}</span>`;
       })
-      .join('');
+      .join('') + this.photoKeepsake();
+  }
+
+  // The opening night's last photo in a small brass frame on his shelf (server/opening.js), or null to take it
+  // away. hidden: it has its place but waits for the show to land the photo there (showOpeningFrame).
+  setOpeningFrame(f, { hidden = false } = {}) {
+    this.openingFrame = f || null;
+    this.openingHidden = !!(f && hidden);
+    this.three?.setOpeningFrame?.(this.openingFrame, { hidden });
+    this.renderKeepsakes();
+  }
+
+  showOpeningFrame() {
+    this.openingHidden = false;
+    this.three?.showOpeningFrame?.();
+    this.renderKeepsakes();
+  }
+
+  // (the flat room has it on the wall with the other keepsakes)
+  photoKeepsake() {
+    const f = this.openingFrame;
+    if (!f || this.three) return '';
+    return `<span class="ks ks-photo${this.openingHidden ? ' ks-wait' : ''}" data-opening title="Opening night" role="img" aria-label="Opening night"><img src="${esc(f.url)}" alt=""></span>`;
+  }
+
+  replayOpening() {
+    if (this.app.opening?.active || !this.openingFrame) return;
+    this.app.bear.setMood('excited', 2500);
+    setTimeout(() => startOpening(this.app, { replay: true }), 500);
   }
 
   // ---------- the shelf ----------
@@ -249,7 +295,11 @@ export class Room {
       this.app.bear.act(Math.random() < 0.5 ? 'giggle' : 'nod');
       if (long) this.decorUI.open('pieces');
     }
-    else if (hit.type === 'keepsake') {
+    else if (hit.type === 'keepsake' && hit.id === 'opening') {
+      if (long) return this.replayOpening();
+      this.app.bear.setMood('love', 3000);
+      toast('Opening night. Press and hold it to watch it again.', 3200);
+    } else if (hit.type === 'keepsake') {
       const k = KEEPSAKE[hit.id];
       const at = this.milestones.find((m) => m.id === hit.id)?.at;
       if (k) toast(at ? `${k.title}, ${new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}` : k.title);

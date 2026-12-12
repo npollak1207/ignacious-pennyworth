@@ -461,6 +461,15 @@ export class Bear3D {
     return this.pastimes.name;
   }
 
+  // On stage (the opening-night show, public/js/opening.js): at home on his rug, no pastimes, walks or idle
+  // gestures of his own; the show directs him.
+  setOnStage(on) {
+    this.onStage = !!on;
+    if (!on) return;
+    this.walker.snapHome();
+    this.pastimes.stop(this.time, true);
+  }
+
   // Something happened (her voice, a touch, a new mode): whatever he was doing on his own ends gracefully.
   interrupt() {
     this.lastInteract = this.time;
@@ -806,7 +815,7 @@ export class Bear3D {
     T.rRaise += noise1(t * 0.2, 6) * 0.03;
     const busyTouch = this.touchPlay.active;
     if (this.pastimes.active || this.walker.active || busyTouch) this.nextIdle = Math.max(this.nextIdle, t + rnd(6, 12));
-    if (!still && this.mode === 'idle' && !this.talking && t > this.nextIdle && !this.actions.length) {
+    if (!still && !this.onStage && this.mode === 'idle' && !this.talking && t > this.nextIdle && !this.actions.length) {
       this.nextIdle = t + rnd(9, 20) / (0.55 + 0.45 * Math.min(1, en));
       // sleepy: mostly yawns and slow nods; bright: peeks, giggles and the odd wave
       const pool = en < 0.5 ? ['yawn', 'nod', 'yawn', 'peek', 'shrug'] : en > 0.92 ? ['peek', 'giggle', 'nod', 'giggle', 'shrug', 'wave'] : null;
@@ -821,7 +830,7 @@ export class Bear3D {
     S.cross = 0;
     let acting = false;
     for (const a of this.actions) if (!a.fn) acting = true;
-    const free = !still && this.mode === 'idle' && !this.bedtime && !this.talking && !busyTouch;
+    const free = !still && !this.onStage && this.mode === 'idle' && !this.bedtime && !this.talking && !busyTouch;
     const quiet = free && t - this.lastInteract > 20 && !acting;
     if (this.pastimes.cur?.name === 'window') this.windowDir();
     const walking = this.walker.active;

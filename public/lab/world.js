@@ -50,6 +50,8 @@ lab.ready = (async () => {
   room?.setWeather?.(q.get('wx') || null, { temp: +(q.get('temp') || 40), units: 'F' });
   room?.setSeason?.(q.get('season') || null);
   room?.setKeepsakes?.(q.get('keepsakes') === 'all' ? ['one-week', 'one-month', 'hundred-days', 'one-year', 'fifty-memories'] : (q.get('keepsakes') || '').split(',').filter(Boolean));
+  // ?photo=<url>: the opening night's brass frame on the shelf with that picture
+  if (q.get('photo')) room?.setOpeningFrame?.({ url: q.get('photo'), aspect: +(q.get('aspect') || 0.75) });
   room?.setShelf?.(demoShelf(), 0);
   if (q.get('bedtime')) {
     room?.setBedtime?.(true);

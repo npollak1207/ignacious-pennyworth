@@ -1,0 +1,822 @@
+// Opening night: the little show the first time she opens the app. The photos, his recorded lines and the music
+// come from server/opening.js, behind the login, and never live in public/. About 97 seconds in four acts, each
+// starting on one of the music's bar lines (scripts/opening-score.mjs):
+//   the pre-show   a theatre ticket with her name on it; she tears off the stub to come in (that touch is also
+//                  what lets the browser play sound)
+//   I    0 - 18    the overture: the house lights go down, a spotlight finds the red curtain, the titles, curtain up
+//   II  18 - 45    he wakes up on stage (his own room), introduces himself, and asks for the lights
+//   III 45 - 81    the magic lantern: their eight photos dissolving one into the next in a beam of light, while he
+//                  watches with her from the front row
+//   IV  81 - 97    the last photo flies into a small brass frame on his shelf, where it stays; welcome home
+// It plays by itself once on each device while the server says it is due, and again from a long press on the
+// frame. ?opening plays it and changes nothing; &t=45 starts there; &still holds that moment (for screenshots).
+import { $, api } from './ui.js';
+
+const CUE = {
+  spot: 3.0,
+  presents: 4.5,
+  title: 6.0,
+  starring: 8.5,
+  front: 11.0,
+  titlesOut: 13.6,
+  curtain: 15.75,
+  open: 18.6,
+  stir: 19.0,
+  wake: 20.2,
+  beam: 43.6,
+  slides: 45.0,
+  slide: 4.5,
+  lift: 81.0,
+  fly: 82.0,
+  land: 84.375,
+  lightsUp: 82.4,
+  outro: 93.4,
+  end: 96.75,
+};
+// when each line would like to start (later if the one before it is still being said)
+const LINE_AT = { wake: 21.0, hello: 24.6, intro: 27.6, made: 32.0, lights: 38.2, memA: 63.0, memB: 72.0, frame: 85.6, welcome: 90.0 };
+const SEEN = 'ig-opening-seen';
+const DISSOLVE = 1.2;
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, t) => {
+  const x = clamp((t - a) / (b - a));
+  return x * x * (3 - 2 * x);
+};
+const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// a little smooth wobble for the lantern's flicker
+const noise = (t, k) => Math.sin(t * 1.7 + k) * 0.5 + Math.sin(t * 3.1 + k * 2.3) * 0.3 + Math.sin(t * 7.9 + k * 0.7) * 0.2;
+
+// Should the show play now? 'preview' (from the address), 'auto' (first time on this device), or null.
+export function openingWanted(st) {
+  const q = new URLSearchParams(location.search);
+  if (q.has('opening') && st.opening?.ready) return { preview: true, seek: q.has('t') ? +q.get('t') || 0 : null, still: q.has('still') };
+  if (st.demo || !st.opening?.due) return null;
+  try {
+    if (localStorage.getItem(SEEN)) return null;
+  } catch {}
+  return { preview: false };
+}
+
+export function startOpening(app, opts = {}) {
+  if (app.opening?.active) return app.opening;
+  const show = new Show(app, opts);
+  app.opening = show;
+  show.mount();
+  return show;
+}
+
+class Show {
+  constructor(app, { preview = false, seek = null, still = false, replay = false } = {}) {
+    this.app = app;
+    this.preview = preview;
+    this.replay = replay;
+    this.seekTo = seek;
+    this.still = still;
+    this.active = true;
+    this.t = -1;
+    this.fired = new Set();
+    this.sources = [];
+    this.clock = null;
+    this.gaze = null;
+    this.gazeAt = 0;
+    this.lastKey = {};
+    // how he is while the show is on (the app's own loop asks): asleep until the curtain is up
+    this.mode = 'sleepy';
+  }
+
+  // ------------------------------------------------------------------------------------------------ building
+  mount() {
+    if (!document.querySelector('link[data-opening]')) {
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = '/css/opening.css';
+      l.dataset.opening = '1';
+      document.head.append(l);
+    }
+    const o = document.createElement('div');
+    o.id = 'opening';
+    o.setAttribute('role', 'dialog');
+    o.setAttribute('aria-label', 'Opening night');
+    o.innerHTML = `
+      <div class="op-dark"></div>
+      <div class="op-follow"></div>
+      <div class="op-beam"></div>
+      <canvas class="op-motes"></canvas>
+      <div class="op-slides"></div>
+      <div class="op-cur l"></div><div class="op-cur r"></div>
+      <div class="op-cspot"></div>
+      <div class="op-val"><i></i></div>
+      <div class="op-foot"></div>
+      <div class="op-titles" aria-hidden="true">
+        <p class="op-t1">The Pennyworth Theatre presents</p>
+        <h1 class="op-t2">Opening Night</h1>
+        <p class="op-t3"><i>starring</i><br>Ignacious Pennyworth III</p>
+        <p class="op-t4"><i>and, in the front row,</i><br><span class="op-her"></span></p>
+      </div>
+      <p class="op-sur" aria-live="polite"></p>
+      <div class="op-pre">
+        <div class="op-ticket" role="button" tabindex="0" aria-label="Your ticket. Tear off the stub to come in.">
+          <div class="op-tk-main">
+            <p class="op-tk-house">The Pennyworth Theatre</p>
+            <p class="op-tk-presents">presents</p>
+            <p class="op-tk-title">Opening Night</p>
+            <p class="op-tk-star">starring<b>Ignacious Pennyworth III</b><span>in his first performance</span></p>
+            <div class="op-tk-seat"><div><small>Row</small>A</div><div><small>Seat</small>1</div><div><small>Date</small><span class="op-tk-date"></span></div></div>
+            <p class="op-tk-for">Reserved for <b class="op-her"></b></p>
+          </div>
+          <div class="op-tk-stub"><b>Admit one</b><small>No. 0001</small></div>
+        </div>
+        <p class="op-hint">Tear off the stub to come in</p>
+      </div>
+      <button type="button" class="op-skip">Skip</button>`;
+    document.body.append(o);
+    this.el = o;
+    this.q = (s) => o.querySelector(s);
+    document.body.classList.add('opening');
+    this.q('.op-tk-date').textContent = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    this.q('.op-skip').onclick = () => this.skip();
+    this.layout();
+    this.onResize = () => this.layout();
+    addEventListener('resize', this.onResize);
+    this.loaded = this.load().catch((e) => {
+      console.error('opening night could not load', e);
+      this.close(true);
+    });
+    window.__opening = this;
+    if (this.seekTo !== null) {
+      this.el.classList.add('op-started');
+      if (this.still) this.loaded.then(() => this.whenReady()).then(() => this.runAt(this.seekTo));
+      else this.startPrompt();
+    } else this.ticket();
+  }
+
+  // the photos, the lines, the music (as bytes; decoded before she tears the ticket, so it starts at once)
+  async load() {
+    const d = await api('/api/opening/show');
+    this.data = d;
+    for (const e of this.el.querySelectorAll('.op-her')) e.textContent = d.her || 'you';
+    this.photos = d.photos;
+    this.finale = d.photos[d.photos.length - 1];
+    await Promise.all(
+      d.photos.map(
+        (p) =>
+          new Promise((res) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.onload = img.onerror = () => res();
+            img.src = p.url;
+            p.img = img;
+          }),
+      ),
+    );
+    this.buildSlides();
+    this.timeLines();
+    if (this.still) return;
+    const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const decode = async (url) => {
+      if (!url || !AC) return null;
+      try {
+        const buf = await (await fetch(url)).arrayBuffer();
+        return await new AC(2, 1, 48000).decodeAudioData(buf);
+      } catch {
+        return null;
+      }
+    };
+    const [score, ...voices] = await Promise.all([decode(d.score), ...this.lines.map((l) => decode(l.url))]);
+    this.score = score;
+    this.lines.forEach((l, i) => (l.buf = voices[i]));
+    this.timeLines();
+  }
+
+  // When each line is said: its own spot, or after the one before (with a breath), never two at once.
+  timeLines() {
+    const lines = (this.data?.lines || []).map((l) => ({ ...l, buf: this.lines?.find((x) => x.id === l.id)?.buf || null }));
+    let end = 0;
+    for (const l of lines) {
+      const dur = l.buf ? l.buf.duration : l.seconds || clamp(0.07 * l.text.length + 0.9, 1.8, 6.5);
+      l.at = Math.max(LINE_AT[l.id] ?? end + 0.3, end + 0.3);
+      l.dur = dur;
+      end = l.at + dur;
+    }
+    this.lines = lines;
+    this._events = null;
+    const L = Object.fromEntries(lines.map((l) => [l.id, l]));
+    this.L = L;
+    // the lights go down as soon as he has asked for them; the ending waits for his last word
+    this.dark = clamp((L.lights ? L.lights.at + L.lights.dur : 41) - 0.2, 40.2, 42.6);
+    this.outro = Math.max(CUE.outro, L.welcome ? L.welcome.at + L.welcome.dur + 0.4 : 0);
+    this.end = Math.max(CUE.end, this.outro + 3.3);
+  }
+
+  buildSlides() {
+    const box = this.q('.op-slides');
+    box.innerHTML = '';
+    this.slides = this.photos.map((p, i) => {
+      const s = document.createElement('div');
+      s.className = 'op-slide';
+      s.style.setProperty('--tint', p.tint);
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = p.url;
+      img.style.transformOrigin = `${(p.focal.x * 100).toFixed(1)}% ${(p.focal.y * 100).toFixed(1)}%`;
+      s.append(img);
+      box.append(s);
+      return { el: s, img, p, at: CUE.slides + i * CUE.slide, last: i === this.photos.length - 1 };
+    });
+    this.placeSlides();
+  }
+
+  // Where things go on this screen: the lantern's picture area, where the bear sits to watch, where the
+  // projector's lens is. A tall phone has the pictures above and him below; a wide screen has him on the left.
+  layout() {
+    const W = innerWidth;
+    const H = innerHeight;
+    this.W = W;
+    this.H = H;
+    this.tall = W / H < 0.85;
+    this.region = this.tall ? { x: W * 0.06, y: H * 0.115, w: W * 0.88, h: H * 0.5 } : { x: W * 0.34, y: H * 0.11, w: W * 0.6, h: H * 0.72 };
+    // the projector is in the booth, off to the right behind her, so the beam passes beside him
+    this.lens = this.tall ? { x: W * 1.02, y: H * 0.99 } : { x: W * 0.99, y: H * 1.04 };
+    const S = Math.ceil(Math.max(W, H) * 3);
+    this.el.style.setProperty('--S', `${S}px`);
+    this.S = S;
+    // where the bear goes for the lantern (his box, moved and made smaller with a transform)
+    const box = $('#bearBox');
+    const hadLantern = document.body.classList.contains('op-lantern');
+    document.body.classList.remove('op-lantern');
+    const r = box.getBoundingClientRect();
+    if (hadLantern) document.body.classList.add('op-lantern');
+    if (r.width) {
+      const want = this.tall ? { x: W * 0.25, y: H * 0.835, h: H * 0.27 } : { x: W * 0.17, y: H * 0.7, h: H * 0.5 };
+      const s = clamp(want.h / r.height, 0.3, 1);
+      document.body.style.setProperty('--op-tx', `${Math.round(want.x - (r.left + r.width / 2))}px`);
+      document.body.style.setProperty('--op-ty', `${Math.round(want.y - (r.top + r.height / 2))}px`);
+      document.body.style.setProperty('--op-s', s.toFixed(3));
+    }
+    if (this.slides) this.placeSlides();
+    const c = this.q('.op-motes');
+    c.width = Math.round(W);
+    c.height = Math.round(H);
+    this.lastKey = {};
+  }
+
+  aperture(aspect) {
+    const R = this.region;
+    let w = R.w;
+    let h = w / aspect;
+    if (h > R.h) {
+      h = R.h;
+      w = h * aspect;
+    }
+    return { x: R.x + (R.w - w) / 2, y: R.y + (R.h - h) / 2, w, h };
+  }
+
+  placeSlides() {
+    for (const s of this.slides) {
+      const a = this.aperture(s.p.aspect);
+      s.rect = a;
+      Object.assign(s.el.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.w}px`, height: `${a.h}px` });
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ the ticket
+  ticket() {
+    const tk = this.q('.op-ticket');
+    const stub = this.q('.op-tk-stub');
+    let drag = null;
+    let gone = false;
+    const tear = () => {
+      if (gone) return;
+      gone = true;
+      this.begin();
+      navigator.vibrate?.([16, 40, 26]);
+      stub.style.transform = '';
+      tk.classList.add('torn');
+      this.tearSound();
+    };
+    stub.addEventListener('pointerdown', (e) => {
+      if (gone) return;
+      stub.setPointerCapture(e.pointerId);
+      drag = { y: e.clientY, x: e.clientX, last: 0 };
+      tk.classList.add('pulling');
+    });
+    stub.addEventListener('pointermove', (e) => {
+      if (!drag || gone) return;
+      const dy = Math.max(0, e.clientY - drag.y);
+      const dx = e.clientX - drag.x;
+      // the perforations give one by one
+      if (dy - drag.last > 11) {
+        drag.last = dy;
+        navigator.vibrate?.(5);
+      }
+      stub.style.transform = `translate(${dx * 0.25}px, ${dy * 0.55}px) rotate(${clamp(dx * 0.05 + dy * 0.06, -12, 12)}deg)`;
+      if (dy > 78) tear();
+    });
+    const up = () => {
+      if (!drag || gone) return;
+      drag = null;
+      tk.classList.remove('pulling');
+      stub.style.transform = '';
+    };
+    stub.addEventListener('pointerup', up);
+    stub.addEventListener('pointercancel', up);
+    // a tap anywhere on the ticket (or Enter) tears it too
+    tk.addEventListener('click', () => tear());
+    tk.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        tear();
+      }
+    });
+    setTimeout(() => this.el.classList.add('op-hinting'), 2200);
+    requestAnimationFrame(() => this.el.classList.add('op-ticket-in'));
+  }
+
+  // For ?opening&t=…: a tap to start there (the browser needs one for sound).
+  startPrompt() {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'op-from';
+    b.textContent = `Start at ${Math.floor(this.seekTo / 60)}:${String(Math.floor(this.seekTo % 60)).padStart(2, '0')}`;
+    b.onclick = () => (b.remove(), this.begin(this.seekTo));
+    this.el.append(b);
+  }
+
+  tearSound() {
+    const ctx = this.app.audio?.ctx;
+    if (!ctx) return;
+    const len = 0.42;
+    const buf = ctx.createBuffer(1, Math.round(ctx.sampleRate * len), ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let gate = 0;
+    for (let i = 0; i < d.length; i++) {
+      if (Math.random() < 0.004) gate = 0.4 + Math.random() * 0.6;
+      gate *= 0.9993;
+      const env = Math.min(1, i / (ctx.sampleRate * 0.02)) * (1 - i / d.length) ** 1.5;
+      d[i] = (Math.random() * 2 - 1) * (0.25 + gate) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2600;
+    bp.Q.value = 0.7;
+    const g = ctx.createGain();
+    g.gain.value = 0.35;
+    src.connect(bp).connect(g).connect(ctx.destination);
+    src.start();
+  }
+
+  // ------------------------------------------------------------------------------------------------ playing
+  async begin(from = 0) {
+    if (this.begun) return;
+    this.begun = true;
+    this.el.classList.add('op-started');
+    let ctx = null;
+    try {
+      ctx = await this.app.audio.ensure();
+    } catch {}
+    // the stub falls away while the last of it loads
+    const wait = new Promise((r) => setTimeout(r, from ? 0 : 900));
+    const tuning = setTimeout(() => this.el.classList.add('op-tuning'), 2200);
+    try {
+      await Promise.race([this.loaded, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
+    } catch {}
+    await wait;
+    clearTimeout(tuning);
+    this.el.classList.remove('op-tuning');
+    if (!this.data) return this.close();
+    await this.whenReady();
+    if (ctx && ctx.state === 'running' && !this.still) this.playAudio(ctx, from);
+    else {
+      const t0 = performance.now() / 1000 - from;
+      this.clock = () => (document.hidden ? this.t : performance.now() / 1000 - t0);
+    }
+    this.runAt(from);
+  }
+
+  // the room and the bear have to be there (the app is still starting up behind the curtain)
+  async whenReady() {
+    for (let i = 0; i < 200 && !(this.app.bear && this.app.room); i++) await new Promise((r) => setTimeout(r, 50));
+    this.bear = this.app.bear;
+    this.room = this.app.room;
+    // no pastimes or wandering off to his furniture in the middle of his own show
+    this.bear?.setOnStage?.(true);
+    // on a second showing the frame is already there: it waits for the photo to arrive again
+    this.room?.setOpeningFrame?.(this.frameData(), { hidden: true });
+    this.bear?.interrupt?.();
+  }
+
+  frameData() {
+    return this.finale ? { url: this.finale.url, aspect: this.finale.aspect } : null;
+  }
+
+  playAudio(ctx, from) {
+    const t0 = ctx.currentTime + 0.12 - from;
+    this.t0 = t0;
+    this.ctx = ctx;
+    this.clock = () => ctx.currentTime - t0;
+    if (this.score) {
+      const g = ctx.createGain();
+      g.gain.value = 0.9;
+      g.connect(ctx.destination);
+      const src = ctx.createBufferSource();
+      src.buffer = this.score;
+      src.connect(g);
+      src.start(t0 + Math.max(0, from), Math.max(0, from));
+      this.sources.push(src);
+      this.scoreGain = g;
+      // the music steps back while he talks
+      for (const l of this.lines) {
+        if (!l.buf || l.at < from) continue;
+        const a = t0 + l.at;
+        g.gain.setTargetAtTime(0.42, a - 0.3, 0.12);
+        g.gain.setTargetAtTime(0.9, a + l.dur + 0.15, 0.35);
+      }
+    }
+    for (const l of this.lines) {
+      if (!l.buf || l.at < from) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = l.buf;
+      src.connect(this.app.audio.out);
+      src.start(t0 + l.at);
+      this.sources.push(src);
+      this.app.audio.sources?.add(src);
+      src.onended = () => this.app.audio.sources?.delete(src);
+    }
+  }
+
+  runAt(from) {
+    // everything before `from` has happened already: no flurry of gestures, just the state of things then
+    for (const [t, id] of this.events()) if (t < from) this.fired.add(id);
+    this.settle(from);
+    if (this.still) {
+      this.t = from;
+      this.frame(from);
+      // a few frames, so the bear and the room catch up
+      let n = 0;
+      const again = () => (this.frame(from), ++n < 90 && requestAnimationFrame(again));
+      requestAnimationFrame(again);
+      return;
+    }
+    const loop = () => {
+      if (!this.active) return;
+      this.raf = requestAnimationFrame(loop);
+      const t = this.clock();
+      this.t = t;
+      this.frame(t);
+      if (t >= this.end) this.close();
+    };
+    loop();
+  }
+
+  // ------------------------------------------------------------------------------------------------ the bear
+  // [time, id, what happens]
+  events() {
+    if (this._events) return this._events;
+    const L = this.L || {};
+    const b = () => this.bear;
+    const mood = (m, hold = 7000) => () => b()?.setMood(m, hold);
+    const at = (id, d = 0) => (L[id] ? L[id].at + d : null);
+    const end = (id, d = 0) => (L[id] ? L[id].at + L[id].dur + d : null);
+    const list = [
+      [CUE.stir, 'stir', () => b()?.act('yawn')],
+      [CUE.wake, 'wake', () => ((this.mode = 'idle'), b()?.setMode('idle'), b()?.setMood('surprised', 2600), this.look(0, -0.05))],
+      [at('wake'), 'l-wake', mood('surprised', 3000)],
+      [at('hello'), 'l-hello', () => (b()?.setMood('happy', 4000), b()?.act('wave'))],
+      [at('intro', 0.5), 'l-intro', () => (b()?.setMood('proud', 4500), b()?.act('nod'))],
+      [at('intro', 1.6), 'l-intro2', () => b()?.burst?.('sparkle', 8)],
+      [at('made'), 'l-made', mood('love', 0)],
+      [at('made', 1.8), 'l-made2', () => b()?.burst?.('heart', 5)],
+      [at('lights'), 'l-lights', mood('excited', 5000)],
+      [end('lights', -0.9), 'l-clap', () => b()?.act('clap')],
+      // once the follow spot has gone, he moves to the front row to watch with her
+      [(this.dark || 41) + 0.9, 'up', () => ((this.gaze = 'screen'), document.body.classList.add('op-lantern'), b()?.setMood('curious', 3000))],
+      [CUE.slides + 1.2, 's1', mood('love', 4000)],
+      [CUE.slides + CUE.slide * 2 + 1.6, 's3', () => (b()?.act('giggle'), b()?.setMood('happy', 4000))],
+      [at('memA'), 'l-memA', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
+      [end('memA', 0.2), 'l-memA2', () => (this.gaze = 'screen')],
+      [CUE.slides + CUE.slide * 5 + 1.0, 's6', () => b()?.act('nod')],
+      [at('memB'), 'l-memB', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
+      [end('memB', 0.2), 'l-memB2', () => (this.gaze = 'screen')],
+      [CUE.lift, 'lift', () => ((this.gaze = 'frame'), document.body.classList.remove('op-lantern'), this.room?.setOpeningFrame?.(this.frameData(), { hidden: true }))],
+      [CUE.land - 0.25, 'land0', () => this.room?.showOpeningFrame?.()],
+      [CUE.land, 'land', () => (this.landed(), b()?.setMood('proud', 4000), b()?.burst?.('sparkle', 10))],
+      [at('frame', 1.4), 'l-frame', () => (this.gaze = 'her')],
+      [at('welcome'), 'l-welcome', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
+      [at('welcome', 1.3), 'l-hug', () => b()?.act('hug')],
+      [at('welcome', 2.6), 'l-hearts', () => b()?.burst?.('heart', 8)],
+      [this.outro || CUE.outro, 'outro', () => this.outroNow()],
+      [(this.end || CUE.end) - 1.2, 'rest', () => ((this.gaze = null), b()?.setMood('happy', 5000), b()?.lookAt?.(null))],
+    ].filter((e) => e[0] !== null);
+    // the lines, each on its own clock (the bear's mouth follows the sound by itself)
+    for (const l of this.lines || []) list.push([l.at, `say-${l.id}`, () => this.say(l)]);
+    if (this.L) this._events = list.sort((a, b2) => a[0] - b2[0]);
+    return list;
+  }
+
+  // The state of the bear at time t without replaying every gesture (for starting part-way through).
+  settle(t) {
+    const b = this.bear;
+    if (!b) return;
+    this.mode = t < CUE.wake ? 'sleepy' : 'idle';
+    b.setMode(this.mode);
+    if (t >= (this.dark || 41) + 0.9 && t < CUE.lift) {
+      this.gaze = 'screen';
+      document.body.classList.add('op-lantern');
+    }
+    if (t >= CUE.lift) this.gaze = t >= CUE.land ? 'her' : 'frame';
+    if (t >= CUE.land - 0.25) this.room?.showOpeningFrame?.();
+    if (t >= this.outro) this.outroNow();
+    const l = (this.lines || []).find((x) => t >= x.at && t < x.at + x.dur);
+    if (l) this.say({ ...l, dur: l.at + l.dur - t, buf: null });
+  }
+
+  look(x, y) {
+    this.bear?.lookAt?.(x, y);
+  }
+
+  say(l) {
+    const sur = this.q('.op-sur');
+    sur.textContent = l.text;
+    sur.classList.add('on');
+    clearTimeout(this.surT);
+    if (!this.still) this.surT = setTimeout(() => sur.classList.remove('on'), Math.max(1200, l.dur * 1000 + 350));
+    // while a line plays, the app's own loop moves his mouth with it (audio.js counts it as playing)
+    if (l.buf && this.ctx && this.app.audio) this.app.audio.nextTime = Math.max(this.app.audio.nextTime || 0, this.t0 + l.at + l.dur);
+  }
+
+  // Once the photo is in its frame it stays there, here and on her other devices.
+  landed() {
+    this.sparkle();
+    if (this.preview) return;
+    try {
+      localStorage.setItem(SEEN, new Date().toISOString());
+    } catch {}
+    api('/api/opening/framed', {}).catch(() => {});
+  }
+
+  // ------------------------------------------------------------------------------------------------ drawing
+  // a style, only when it changed (key: 'property|which')
+  set(el, key, value) {
+    if (this.lastKey[key] === value) return;
+    this.lastKey[key] = value;
+    el.style.setProperty(key.split('|')[0], value);
+  }
+
+  frame(t) {
+    const q = this.q;
+    // (read before anything is written this frame)
+    const box = $('#bearBox').getBoundingClientRect();
+    // what happens now
+    for (const [at, id, fn] of this.events()) {
+      if (at > t) break;
+      if (this.fired.has(id)) continue;
+      this.fired.add(id);
+      try {
+        fn();
+      } catch (e) {
+        console.error('opening', id, e);
+      }
+    }
+    const st = this.app.world?.stage;
+    st?.wake?.(1500);
+
+    // the curtain: closed, then gathered to the sides; as the lights come up at the end the whole theatre
+    // melts away and it is just his room
+    const c = ease(smooth(CUE.curtain, CUE.open, t));
+    const out = smooth(CUE.lightsUp, CUE.lightsUp + 2.8, t);
+    const gather = 1 - 0.86 * c;
+    this.set(q('.op-cur.l'), 'transform|l', `translateX(${(-out * 30).toFixed(2)}%) scaleX(${gather.toFixed(4)})`);
+    this.set(q('.op-cur.r'), 'transform|r', `translateX(${(out * 30).toFixed(2)}%) scaleX(${gather.toFixed(4)})`);
+    this.set(q('.op-val'), 'transform|v', `translateY(${(-out * 150).toFixed(1)}%)`);
+    // the house lights go down; a spotlight on the curtain for the titles
+    const wash = t < 0 ? 1 : 1 - 0.8 * smooth(0, 2.6, t);
+    this.set(this.el, '--wash', wash.toFixed(3));
+    const spot = smooth(CUE.spot, CUE.spot + 1.0, t) * (1 - smooth(CUE.curtain + 0.4, CUE.open, t));
+    this.set(q('.op-cspot'), 'opacity|cs', spot.toFixed(3));
+    const foot = t < 0 ? 0.5 : (0.5 + 0.5 * smooth(0, 2, t)) * (1 - 0.6 * smooth(this.dark || 41, (this.dark || 41) + 1.5, t)) * (1 - 0.5 * smooth(CUE.slides, CUE.slides + 2, t)) * (1 + 0.8 * smooth(CUE.lightsUp, CUE.lightsUp + 3, t)) * (1 - out);
+    this.set(q('.op-foot'), 'opacity|ft', clamp(foot, 0, 1).toFixed(3));
+    // the titles
+    const tOn = (id, a) => q(id).classList.toggle('on', t >= a && t < CUE.titlesOut);
+    tOn('.op-t1', CUE.presents);
+    tOn('.op-t2', CUE.title);
+    tOn('.op-t3', CUE.starring);
+    tOn('.op-t4', CUE.front);
+
+    // the stage: dark but for a spotlight on him; darker for the lantern; the room lights up at the end
+    const fx = box.left + box.width / 2;
+    const fy = box.top + box.height * 0.42;
+    const darkA = t < CUE.lightsUp ? 1 : 1 - smooth(CUE.lightsUp, CUE.lightsUp + 4, t);
+    this.set(q('.op-dark'), 'opacity|d', darkA.toFixed(3));
+    this.set(q('.op-dark'), 'transform|d', `translate(${Math.round(fx - this.S / 2)}px, ${Math.round(fy - this.S / 2)}px)`);
+    const lantern = smooth(this.dark || 41, (this.dark || 41) + 2.2, t);
+    const hole = Math.max(60, box.width * (0.62 - 0.22 * lantern));
+    this.set(q('.op-dark'), '--h1', `${Math.round(hole * 0.5)}px`);
+    this.set(q('.op-dark'), '--h2', `${Math.round(hole * 1.25)}px`);
+    this.set(q('.op-dark'), '--ha', (0.05 + 0.4 * lantern).toFixed(3));
+    // the follow spot from above, while he is on his own on stage
+    const follow = smooth(CUE.open - 0.6, CUE.open + 0.8, t) * (1 - smooth(this.dark || 41, (this.dark || 41) + 1.4, t));
+    this.set(q('.op-follow'), 'opacity|f', follow.toFixed(3));
+    if (follow > 0) {
+      const w = box.width * 0.5;
+      const top = this.tall ? 0.5 : 0.42;
+      this.set(q('.op-follow'), 'clip-path|f', `polygon(${(this.W * top - 18).toFixed(0)}px -10px, ${(this.W * top + 18).toFixed(0)}px -10px, ${(fx + w).toFixed(0)}px ${(box.bottom - box.height * 0.05).toFixed(0)}px, ${(fx - w).toFixed(0)}px ${(box.bottom - box.height * 0.05).toFixed(0)}px)`);
+    }
+
+    // the magic lantern
+    this.lanternFrame(t);
+
+    // his eyes: on the pictures with her, on her when he talks to her, on the frame when it arrives
+    if (this.gaze && performance.now() - this.gazeAt > 1300) {
+      this.gazeAt = performance.now();
+      const b = this.bear;
+      if (this.gaze === 'her') b?.lookAt?.(0, -0.05);
+      else {
+        const p = this.gaze === 'frame' ? this.frameRect() : this.current?.rect;
+        if (p) b?.lookAtPoint?.(p.x + p.w / 2, p.y + p.h / 2);
+      }
+    }
+    this.set(q('.op-skip'), 'opacity|sk', t > 1.5 && t < this.outro && !this.still ? '1' : '0');
+  }
+
+  lanternFrame(t) {
+    const q = this.q;
+    if (!this.slides) return;
+    // the beam: it stutters on with the projector, and goes out as the last photo lifts away
+    let beam = smooth(CUE.beam, CUE.beam + 0.25, t) * (1 - smooth(CUE.lift, CUE.lift + 0.8, t));
+    if (t > CUE.beam && t < CUE.beam + 0.9) beam *= 0.55 + 0.45 * Math.sign(Math.sin(t * 47));
+    const flick = 0.93 + 0.07 * noise(t * 6, 1);
+    this.set(q('.op-beam'), 'opacity|b', (beam * flick).toFixed(3));
+    // which slide is showing (the one fading in counts once it is half there)
+    let cur = null;
+    for (const s of this.slides) {
+      const next = this.slides[this.slides.indexOf(s) + 1];
+      const vin = smooth(s.at - 0.2, s.at + DISSOLVE, t);
+      const vout = s.last ? 0 : smooth(next.at - 0.2, next.at + DISSOLVE, t);
+      let o = vin * (1 - vout);
+      if (o > 0.5 || (!cur && o > 0)) cur = s;
+      const life = clamp((t - s.at) / (CUE.slide + DISSOLVE + (s.last ? 4 : 0)));
+      const zoom = 1.03 + 0.09 * life;
+      let tf = `scale(${zoom.toFixed(4)})`;
+      let boxTf = `translate(${(0.6 * noise(t * 5, 3)).toFixed(2)}px, ${(0.6 * noise(t * 5, 7)).toFixed(2)}px)`;
+      let radius = '12px';
+      if (s.last && t >= CUE.fly) {
+        // the last photo lifts out of the beam and flies to its frame
+        const target = this.frameRect();
+        const k = ease(smooth(CUE.fly, CUE.land, t));
+        if (target) {
+          const a = s.rect;
+          const x = a.x + (target.x - a.x) * k;
+          const y = a.y + (target.y - a.y) * k - Math.sin(Math.PI * k) * this.H * 0.06;
+          const sx = (a.w + (target.w - a.w) * k) / a.w;
+          const sy = (a.h + (target.h - a.h) * k) / a.h;
+          boxTf = `translate(${(x - a.x).toFixed(1)}px, ${(y - a.y).toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+          tf = `scale(${(zoom + (1 - zoom) * k).toFixed(4)})`;
+          radius = `${(12 / Math.max(0.05, sx)).toFixed(1)}px`;
+        }
+        o = 1 - smooth(CUE.land, CUE.land + 0.45, t);
+      }
+      this.set(s.el, `opacity|o${s.p.id}`, o.toFixed(3));
+      if (o > 0) {
+        this.set(s.el, `transform|t${s.p.id}`, boxTf);
+        this.set(s.img, `transform|i${s.p.id}`, tf);
+        this.set(s.el, `border-radius|r${s.p.id}`, radius);
+        this.set(s.el, `--lit|${s.p.id}`, (s.last && t >= CUE.lift ? 1 : flick).toFixed(3));
+      }
+    }
+    this.current = cur;
+    // the beam's shape follows the picture (and moves with it as one dissolves into the next)
+    if (beam > 0 && cur) {
+      const r = cur.rect;
+      const L = this.lens;
+      const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`;
+      if (key !== this.beamKey) {
+        this.beamKey = key;
+        this.set(q('.op-beam'), 'clip-path|b', `polygon(${L.x - 7}px ${L.y}px, ${r.x}px ${r.y + r.h}px, ${r.x}px ${r.y}px, ${r.x + r.w}px ${r.y}px, ${r.x + r.w}px ${r.y + r.h}px, ${L.x + 7}px ${L.y}px)`);
+      }
+      this.motes(t, r, beam);
+    } else if (this.motesOn) this.motes(t, null, 0);
+  }
+
+  // Dust in the beam.
+  motes(t, r, k) {
+    const c = this.q('.op-motes');
+    const x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    this.motesOn = k > 0;
+    if (!r || k <= 0) return;
+    const L = this.lens;
+    this.dust ||= Array.from({ length: 46 }, (_, i) => ({ u: Math.random(), v: Math.random(), s: 0.6 + Math.random() * 1.6, p: Math.random() * 7, w: 0.004 + Math.random() * 0.012, i }));
+    x.globalCompositeOperation = 'lighter';
+    for (const d of this.dust) {
+      // somewhere along the beam (v: 0 at the lens, 1 at the picture), drifting slowly
+      const v = (d.v + t * d.w) % 1;
+      const u = (d.u + 0.04 * Math.sin(t * 0.3 + d.p)) % 1;
+      const vv = 0.18 + 0.78 * v;
+      const px = L.x + (r.x + u * r.w - L.x) * vv;
+      const py = L.y + (r.y + r.h * (0.15 + 0.85 * u) - L.y) * vv;
+      const a = k * (0.25 + 0.35 * Math.max(0, Math.sin(t * 1.3 + d.p))) * (1 - Math.abs(v - 0.5) * 1.4);
+      if (a <= 0.01) continue;
+      x.fillStyle = `rgba(255,232,190,${a.toFixed(3)})`;
+      x.beginPath();
+      x.arc(px, py, d.s, 0, Math.PI * 2);
+      x.fill();
+    }
+  }
+
+  // Where the frame on his shelf is on screen right now (the photo's own surface).
+  frameRect() {
+    const w = this.app.world;
+    const ph = w?.room?.openingPhoto?.();
+    if (ph && w.stage) {
+      const g = ph.geometry.parameters;
+      const xs = [];
+      const ys = [];
+      for (const [a, b] of [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]) {
+        const v = ph.localToWorld(new ph.position.constructor((a * g.width) / 2, (b * g.height) / 2, 0));
+        const p = w.stage.project(v);
+        xs.push(p.x);
+        ys.push(p.y);
+      }
+      return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    }
+    const img = document.querySelector('#keepsakes .ks-photo img');
+    const r = img?.getBoundingClientRect();
+    return r?.width ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+  }
+
+  sparkle() {
+    const r = this.frameRect();
+    if (!r) return;
+    for (let i = 0; i < 14; i++) {
+      const s = document.createElement('i');
+      s.className = 'op-spark';
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.4;
+      const d = 30 + Math.random() * 46;
+      s.style.left = `${r.x + r.w / 2}px`;
+      s.style.top = `${r.y + r.h / 2}px`;
+      s.style.setProperty('--dx', `${Math.cos(a) * d}px`);
+      s.style.setProperty('--dy', `${Math.sin(a) * d}px`);
+      s.style.animationDelay = `${Math.random() * 0.12}s`;
+      this.el.append(s);
+      setTimeout(() => s.remove(), 1600);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ ending
+  outroNow() {
+    this.el.classList.add('op-outro');
+    this.restoreUI();
+  }
+
+  restoreUI() {
+    if (this.uiBack) return;
+    this.uiBack = true;
+    document.body.classList.remove('op-lantern');
+    document.body.classList.add('op-fadein');
+    document.body.classList.remove('opening');
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add('op-go')));
+    setTimeout(() => document.body.classList.remove('op-fadein', 'op-go'), 1800);
+  }
+
+  skip() {
+    if (!this.active) return;
+    this.room?.setOpeningFrame?.(this.frameData(), { hidden: true });
+    this.room?.showOpeningFrame?.();
+    if (!this.fired.has('land')) {
+      this.fired.add('land');
+      this.landed();
+    }
+    this.mode = null;
+    this.bear?.setMood?.('happy', 4000);
+    this.close(true);
+  }
+
+  close(quick = false) {
+    if (!this.active) return;
+    this.active = false;
+    cancelAnimationFrame(this.raf);
+    for (const s of this.sources) {
+      try {
+        s.stop();
+      } catch {}
+    }
+    if (this.app.audio && this.ctx) this.app.audio.nextTime = this.ctx.currentTime;
+    removeEventListener('resize', this.onResize);
+    this.restoreUI();
+    this.el.classList.add('op-closing');
+    setTimeout(() => this.el.remove(), quick ? 700 : 400);
+    this.bear?.lookAt?.(null);
+    this.bear?.setOnStage?.(false);
+    if (this.app.opening === this) this.app.opening = null;
+    if (window.__opening === this) window.__opening = null;
+  }
+}

@@ -1,0 +1,170 @@
+/* Opening night (public/js/opening.js): a little theatre over the app. Velvet, gold and lamplight. */
+#opening {
+  position: fixed; inset: 0; z-index: 9000; overflow: hidden; contain: strict;
+  --op-ease: cubic-bezier(.45, 0, .2, 1);
+  --velvet-0: #32050a; --velvet-1: #5f0d14; --velvet-2: #8d1b23; --velvet-3: #b3323a;
+  --gold-0: #9b7334; --gold-1: #d6ad62; --gold-2: #f4dc9f;
+  --wash: 1;
+  font-family: var(--serif); color: #f6e7c8;
+  -webkit-user-select: none; user-select: none; touch-action: none;
+}
+#opening.op-outro { pointer-events: none; }
+#opening.op-closing { opacity: 0; transition: opacity .6s ease; pointer-events: none; }
+
+/* the stage around him: dark, with a pool of light where he sits */
+.op-dark {
+  position: absolute; left: 0; top: 0; width: var(--S, 300vmax); height: var(--S, 300vmax); will-change: transform, opacity;
+  --h1: 120px; --h2: 300px; --ha: .05;
+  background: radial-gradient(circle at 50% 50%, rgba(7, 4, 3, var(--ha)) 0, rgba(7, 4, 3, var(--ha)) var(--h1), rgba(7, 4, 3, .965) var(--h2));
+}
+/* the follow spot from the gallery */
+.op-follow { position: absolute; inset: 0; opacity: 0; mix-blend-mode: screen; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 238, 200, .02), rgba(255, 232, 186, .17) 85%, rgba(255, 232, 186, .08)); }
+
+/* the curtain: two halves of deep velvet, light falling on them from the front */
+.op-cur {
+  position: absolute; top: 0; bottom: 0; width: 51%; will-change: transform;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, .3), rgba(0, 0, 0, 0) 24%, rgba(0, 0, 0, 0) 68%, rgba(0, 0, 0, .55)),
+    repeating-linear-gradient(90deg, var(--velvet-0) 0, var(--velvet-1) 10px, var(--velvet-2) 19px, var(--velvet-3) 23px, var(--velvet-2) 27px, var(--velvet-1) 36px, var(--velvet-0) 46px);
+}
+.op-cur.l { left: 0; transform-origin: 0 50%; }
+.op-cur.r { right: 0; transform-origin: 100% 50%; }
+.op-cur::before { content: ''; position: absolute; inset: 0; pointer-events: none; }
+.op-cur.l::before { background: linear-gradient(90deg, rgba(0, 0, 0, 0) 80%, rgba(0, 0, 0, .5)); }
+.op-cur.r::before { background: linear-gradient(270deg, rgba(0, 0, 0, 0) 80%, rgba(0, 0, 0, .5)); }
+/* the house lights on the velvet (they go down when the show starts) */
+.op-cur::after { content: ''; position: absolute; inset: 0; opacity: var(--wash); pointer-events: none; mix-blend-mode: screen;
+  background: radial-gradient(ellipse 120% 70% at 50% 100%, rgba(255, 170, 110, .28), rgba(255, 170, 110, 0) 70%); }
+.op-cur.l::after { background: radial-gradient(ellipse 140% 80% at 100% 85%, rgba(255, 176, 112, .3), rgba(255, 170, 110, 0) 70%); }
+.op-cur.r::after { background: radial-gradient(ellipse 140% 80% at 0% 85%, rgba(255, 176, 112, .3), rgba(255, 170, 110, 0) 70%); }
+/* a spotlight on the curtain for the titles */
+.op-cspot { position: absolute; left: 50%; top: 47%; width: min(118vw, 900px); height: min(96vh, 760px); transform: translate(-50%, -50%);
+  opacity: 0; pointer-events: none; mix-blend-mode: screen;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255, 228, 176, .5), rgba(255, 214, 150, .22) 45%, rgba(255, 210, 140, 0) 72%); }
+
+/* the valance: a swagged pelmet with a gold braid and fringe */
+.op-val { position: absolute; left: -2%; right: -2%; top: 0; height: clamp(52px, 9.5vh, 104px); will-change: transform; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, .35), rgba(0, 0, 0, 0) 40%, rgba(255, 200, 140, .08) 82%, rgba(0, 0, 0, .25)),
+    repeating-linear-gradient(90deg, var(--velvet-0) 0, var(--velvet-1) 6px, var(--velvet-2) 11px, var(--velvet-3) 13px, var(--velvet-2) 15px, var(--velvet-1) 20px, var(--velvet-0) 26px);
+  -webkit-mask: linear-gradient(#000, #000) top / 100% calc(100% - 16px) no-repeat, radial-gradient(ellipse 50% 16px at 50% 0, #000 98%, transparent 100%) bottom / 25% 16px repeat-x;
+  mask: linear-gradient(#000, #000) top / 100% calc(100% - 16px) no-repeat, radial-gradient(ellipse 50% 16px at 50% 0, #000 98%, transparent 100%) bottom / 25% 16px repeat-x;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .55)); }
+.op-val i { position: absolute; left: 0; right: 0; bottom: 14px; height: 3px;
+  background: linear-gradient(90deg, var(--gold-0), var(--gold-2) 20%, var(--gold-1) 40%, var(--gold-2) 60%, var(--gold-1) 80%, var(--gold-0)); }
+
+/* footlights */
+.op-foot { position: absolute; left: 0; right: 0; bottom: 0; height: 22vh; opacity: .5; pointer-events: none; mix-blend-mode: screen;
+  background:
+    radial-gradient(circle 2.5px at 50% calc(100% - 7px), #ffe6b3, rgba(255, 214, 150, 0) 100%) 0 0 / 11vw 100% repeat-x,
+    radial-gradient(ellipse 80% 100% at 50% 110%, rgba(255, 184, 112, .38), rgba(255, 184, 112, 0) 70%); }
+
+/* the titles in the spotlight */
+.op-titles { position: absolute; left: 6vw; right: 6vw; top: 50%; transform: translateY(-58%); text-align: center; pointer-events: none; }
+.op-titles > * { margin: 0; opacity: 0; transform: translateY(10px); transition: opacity 1.3s ease, transform 1.8s var(--op-ease); }
+.op-titles > .on { opacity: 1; transform: none; }
+.op-t1 { font: 500 11.5px/1.5 var(--serif); letter-spacing: .3em; text-transform: uppercase; color: #ecd39c; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
+.op-t2 { margin-top: 12px !important; padding: 0 .08em .08em; font: italic 600 clamp(46px, 13.5vw, 96px)/1.05 var(--serif); letter-spacing: -.01em;
+  background: linear-gradient(100deg, #a77b37 0%, #f3d99a 30%, #fff6d8 42%, #e9c57a 56%, #b98a3f 78%, #f0d593 100%); background-size: 240% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: op-shine 7s linear infinite;
+  filter: drop-shadow(0 3px 12px rgba(0, 0, 0, .55)); }
+@keyframes op-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+.op-t3, .op-t4 { margin-top: 26px !important; font: 600 clamp(17px, 4.8vw, 25px)/1.35 var(--serif); letter-spacing: .07em; font-variant: small-caps; color: #f7e6c0; text-shadow: 0 2px 10px rgba(0, 0, 0, .7); }
+.op-t3 i, .op-t4 i { font-weight: 400; font-variant: normal; letter-spacing: .01em; font-size: .78em; color: #e5cb93; }
+.op-t4 { margin-top: 18px !important; }
+
+/* what he says, as surtitles */
+.op-sur { position: absolute; left: 4vw; right: 4vw; bottom: calc(3.5vh + var(--safe-b, 0px)); margin: 0; padding: 12px 4vw; text-align: center; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(16, 8, 4, .55), rgba(16, 8, 4, .3) 60%, rgba(16, 8, 4, 0));
+  font: italic 500 clamp(17px, 4.8vw, 25px)/1.38 var(--serif); color: #fdf2da; text-wrap: balance;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, .9), 0 0 3px rgba(0, 0, 0, .9); opacity: 0; transform: translateY(6px); transition: opacity .45s ease, transform .6s var(--op-ease); }
+.op-sur.on { opacity: 1; transform: none; }
+
+/* the magic lantern: a beam from the projector behind the seats, the pictures dissolving into each other */
+.op-beam { position: absolute; inset: 0; opacity: 0; pointer-events: none; mix-blend-mode: screen; will-change: opacity;
+  background: linear-gradient(0deg, rgba(255, 238, 200, .46), rgba(255, 226, 172, .13) 62%, rgba(255, 226, 172, .07)); }
+.op-motes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.op-slides { position: absolute; inset: 0; pointer-events: none; }
+.op-slide { position: absolute; overflow: hidden; border-radius: 12px; opacity: 0; transform-origin: 0 0; will-change: transform, opacity; background: #1c130c;
+  box-shadow: 0 0 60px 8px rgba(255, 214, 150, calc(.22 * var(--lit, 1))), 0 0 0 1px rgba(255, 230, 190, .12); }
+.op-slide img { display: block; width: 100%; height: 100%; object-fit: cover; will-change: transform; }
+.op-slide::before { content: ''; position: absolute; inset: 0; z-index: 1; background: var(--tint, #e8c49a); mix-blend-mode: soft-light; opacity: .3; }
+.op-slide::after { content: ''; position: absolute; inset: 0; z-index: 2;
+  background: radial-gradient(ellipse 75% 70% at 50% 48%, rgba(20, 10, 4, 0) 55%, rgba(20, 10, 4, .42) 100%);
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, .35); }
+
+/* the photo landing in its frame */
+.op-spark { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle, #fff6dc 0 18%, rgba(255, 220, 150, .8) 30%, rgba(255, 210, 130, 0) 70%);
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation: op-spark 1.3s var(--op-ease) forwards; }
+@keyframes op-spark { 0% { opacity: 0; transform: translate(0, 0) scale(.4) rotate(0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.2) rotate(90deg); } }
+
+/* the pre-show: her ticket */
+.op-pre { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity .9s ease; }
+#opening.op-started .op-pre { opacity: 0; pointer-events: none; transition-delay: .55s; }
+.op-ticket { position: relative; width: min(76vw, 320px); cursor: grab; outline: none;
+  transform: translateY(30px) rotate(-3deg) scale(.96); opacity: 0;
+  transition: transform 1.1s var(--op-ease), opacity .9s ease; filter: drop-shadow(0 22px 30px rgba(0, 0, 0, .6)); }
+#opening.op-ticket-in .op-ticket { transform: rotate(-2deg); opacity: 1; }
+.op-ticket:focus-visible .op-tk-main { box-shadow: 0 0 0 3px rgba(244, 220, 159, .8); }
+.op-tk-main, .op-tk-stub { position: relative; color: #3b2a1c; text-align: center;
+  background:
+    radial-gradient(rgba(120, 88, 48, .07) 1px, transparent 1.6px) 0 0 / 7px 7px,
+    radial-gradient(rgba(255, 255, 255, .45) 1px, transparent 1.6px) 3px 4px / 9px 9px,
+    linear-gradient(165deg, #f8efdd, #efe0c3 60%, #e8d6b4); }
+.op-tk-main { padding: 24px 22px 18px; border-radius: 9px 9px 2px 2px;
+  -webkit-mask: radial-gradient(circle 10px at 0 100%, transparent 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at 100% 100%, transparent 97%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 10px at 0 100%, transparent 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at 100% 100%, transparent 97%, #000) right / 51% 100% no-repeat; }
+.op-tk-main::before { content: ''; position: absolute; inset: 8px 8px 4px; border: 1px solid rgba(160, 120, 58, .55); border-bottom: 0; border-radius: 6px 6px 0 0; pointer-events: none; }
+.op-tk-main::after { content: ''; position: absolute; left: 14px; right: 14px; bottom: 0; border-bottom: 2px dotted rgba(59, 42, 28, .32); }
+.op-tk-main p { margin: 0; }
+.op-tk-house { font: 600 10.5px/1.4 var(--serif); letter-spacing: .26em; text-transform: uppercase; color: #8a6a3a; }
+.op-tk-presents { margin-top: 2px !important; font: italic 12.5px/1.3 var(--serif); color: #7d6447; }
+.op-tk-title { margin-top: 8px !important; font: italic 600 38px/1 var(--serif); color: #7c1d24; letter-spacing: -.01em; }
+.op-tk-star { margin-top: 12px !important; font: italic 12.5px/1.4 var(--serif); color: #6d5539; }
+.op-tk-star b { display: block; font: 700 16.5px/1.35 var(--serif); font-style: normal; font-variant: small-caps; letter-spacing: .06em; color: #3b2a1c; }
+.op-tk-star span { display: block; font-size: 11.5px; }
+.op-tk-seat { display: flex; justify-content: center; gap: 0; margin: 15px auto 0; border-top: 1px solid rgba(160, 120, 58, .45); border-bottom: 1px solid rgba(160, 120, 58, .45); }
+.op-tk-seat > div { flex: 1; padding: 7px 4px 6px; font: 600 15px/1.1 var(--serif); color: #3b2a1c; }
+.op-tk-seat > div + div { border-left: 1px solid rgba(160, 120, 58, .35); }
+.op-tk-seat small { display: block; margin-bottom: 3px; font: 600 9px/1 var(--serif); letter-spacing: .2em; text-transform: uppercase; color: #9a7a48; }
+.op-tk-for { margin-top: 12px !important; font: italic 13px/1.3 var(--serif); color: #6d5539; }
+.op-tk-for b { font-style: normal; font-weight: 700; color: #7c1d24; }
+.op-tk-stub { padding: 14px 18px 16px; border-radius: 2px 2px 9px 9px; touch-action: none; cursor: grab; transition: transform .45s var(--op-ease);
+  -webkit-mask: radial-gradient(circle 10px at 0 0, transparent 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at 100% 0, transparent 97%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 10px at 0 0, transparent 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at 100% 0, transparent 97%, #000) right / 51% 100% no-repeat; }
+.op-tk-stub::before { content: ''; position: absolute; inset: 4px 8px 8px; border: 1px solid rgba(160, 120, 58, .5); border-top: 0; border-radius: 0 0 6px 6px; pointer-events: none; }
+.op-tk-stub b { display: block; font: 700 15px/1.2 var(--serif); letter-spacing: .32em; text-transform: uppercase; color: #7c1d24; }
+.op-tk-stub small { display: block; margin-top: 3px; font: 11px/1.2 var(--serif); letter-spacing: .14em; color: #8a6a3a; }
+.op-ticket.pulling .op-tk-stub { transition: none; cursor: grabbing; }
+.op-ticket.torn .op-tk-stub { transition: transform 1.1s cubic-bezier(.4, 0, .9, .5), opacity 1s ease .3s; transform: translate(14px, 70vh) rotate(24deg); opacity: 0; }
+.op-ticket.torn .op-tk-main { transition: transform 1s var(--op-ease) .15s, opacity .8s ease .3s; transform: translateY(-16px) scale(.98); opacity: 0; }
+.op-hint { position: absolute; left: 0; right: 0; bottom: calc(10vh + var(--safe-b, 0px)); margin: 0; text-align: center; font: italic 15px/1.4 var(--serif); color: rgba(246, 231, 200, .78);
+  opacity: 0; transition: opacity 1.2s ease; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
+.op-hint::after { content: ''; display: block; width: 9px; height: 9px; margin: 10px auto 0; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); animation: op-nudge 1.8s ease-in-out infinite; }
+@keyframes op-nudge { 0%, 100% { transform: translateY(0) rotate(45deg); opacity: .5; } 50% { transform: translateY(5px) rotate(45deg); opacity: 1; } }
+#opening.op-hinting .op-hint { opacity: 1; }
+#opening.op-tuning::after { content: 'The orchestra is tuning…'; position: absolute; left: 0; right: 0; bottom: calc(12vh + var(--safe-b, 0px)); text-align: center; font: italic 15px var(--serif); color: rgba(246, 231, 200, .7); }
+
+.op-skip { position: absolute; z-index: 5; top: calc(12px + var(--safe-t, 0px)); right: 12px; padding: 7px 15px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(246, 231, 200, .26); background: rgba(24, 10, 8, .38); color: rgba(246, 231, 200, .78); font: 500 13px/1 var(--sans);
+  opacity: 0; transition: opacity .6s ease; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.op-from { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 24px; border-radius: 999px; border: 1px solid rgba(246, 231, 200, .4);
+  background: rgba(40, 14, 12, .7); color: #f6e7c8; font: italic 600 18px var(--serif); cursor: pointer; }
+
+/* the app while the show is on: only his room and him, no buttons, no chat */
+body.opening > :not(#world):not(#app):not(#opening) { visibility: hidden !important; }
+body.opening #app > :not(#stage):not(.wall) { visibility: hidden !important; }
+body.opening #bubble, body.opening #btnWardrobe, body.opening .wx-label { visibility: hidden !important; }
+body.opening #bearBox { pointer-events: none; transition: transform 2.4s cubic-bezier(.45, 0, .2, 1) !important; }
+body.op-lantern #bearBox { transform: translate(var(--op-tx, 0), var(--op-ty, 0)) scale(var(--op-s, 1)) !important; }
+/* and coming back afterwards */
+body.op-fadein #app > :not(#stage), body.op-fadein #bubble { opacity: 0; }
+body.op-fadein.op-go #app > :not(#stage), body.op-fadein.op-go #bubble { opacity: 1; transition: opacity 1.4s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .op-t2 { animation: none; }
+  .op-hint::after { animation: none; }
+}

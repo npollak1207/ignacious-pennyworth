@@ -155,7 +155,9 @@ const TONES = {
 const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
 // (Telling the voice what he had just said, so a long reply's pieces flow on, made it say a piece and then start
 // it again, 3 times in 4, quoted or not; with no note, 0 in 4. So each piece stands alone, and pieces are big.)
-export function speechPrompt(text, cfg, { tone, her } = {}) {
+// scene/delivery: a different setting and direction for lines that are performed rather than chatted (the
+// opening-night show, server/opening.js).
+export function speechPrompt(text, cfg, { tone, her, scene, delivery } = {}) {
   // Practising a language with her: those words the way a native speaker says them.
   const lang = practising();
   const note = lang ? `say ${lang} the way a native speaker of it does, clearly and a little slowly for a learner; any English in ${ACCENT_NOTES[cfg.accent] ? 'a soft British accent' : 'his usual voice'}` : ACCENT_NOTES[cfg.accent];
@@ -164,10 +166,12 @@ export function speechPrompt(text, cfg, { tone, her } = {}) {
   return [
     `# AUDIO PROFILE: ${cfg.bearName || 'a teddy bear'}, a small, warm-hearted teddy bear, talking with the person he loves most`,
     '## THE SCENE',
-    `An unhurried, cosy chat, face to face.${said ? ` She has just said to him: "${said}"` : ''}`,
+    scene || `An unhurried, cosy chat, face to face.${said ? ` She has just said to him: "${said}"` : ''}`,
     "## DIRECTOR'S NOTES",
     note ? `Accent: ${note}.` : '',
-    'Delivery: completely natural and conversational, like a real person talking to someone they love, never reading aloud or performing. The pace and pitch move with the meaning; small natural pauses where a person would breathe; the feeling comes through in the voice. Say exactly the words of the transcript.',
+    delivery
+      ? `Delivery: ${delivery} Say exactly the words of the transcript.`
+      : 'Delivery: completely natural and conversational, like a real person talking to someone they love, never reading aloud or performing. The pace and pitch move with the meaning; small natural pauses where a person would breathe; the feeling comes through in the voice. Say exactly the words of the transcript.',
     feel ? `Feeling: ${feel}.` : '',
     '## TRANSCRIPT',
     text,
@@ -175,7 +179,7 @@ export function speechPrompt(text, cfg, { tone, her } = {}) {
     .filter(Boolean)
     .join('\n');
 }
-const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${practising()}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${text}`;
+const speechKey = (text, voice, cfg, o = {}) => `${voice}|${cfg.accent || ''}|${practising()}|${TONES[o.tone] ? o.tone : ''}|${cleanHer(o.her)}|${o.scene || ''}|${o.delivery || ''}|${text}`;
 function keepSpeech(key, out) {
   if (out.data.length > TTS_CACHE_MAX / 4) return;
   const had = ttsCache.get(key);
@@ -206,14 +210,14 @@ export function restSpeech(m, e) {
 }
 
 // tone: one of his moods (how the line should feel); her: what she just said (so the delivery fits it).
-export async function speak(text, { voice, tone, her } = {}) {
+export async function speak(text, { voice, tone, her, scene, delivery } = {}) {
   assertBudget();
   const cfg = config();
   voice ||= cfg.voice;
-  const key = speechKey(text, voice, cfg, { tone, her });
+  const key = speechKey(text, voice, cfg, { tone, her, scene, delivery });
   if (ttsCache.has(key)) return ttsCache.get(key);
   const model = cfg.models.tts;
-  const prompt = speechPrompt(text, cfg, { tone, her });
+  const prompt = speechPrompt(text, cfg, { tone, her, scene, delivery });
   // Each speech model has its own daily request quota (100 a day on some keys). When one is used up it rests
   // until Google says it resets, and the next one speaks instead, so his voice never just stops.
   let resp, used;
@@ -377,10 +381,15 @@ export async function makeImage(prompt, { images = [] } = {}) {
   return { mime: part.inlineData.mimeType, data: part.inlineData.data };
 }
 
+// Google's answer when the account behind the key has run out of prepaid credit (a 402, or a live session
+// closed with it): nothing works until someone tops it up, so it is said plainly and not retried.
+export const outOfCredit = (m) => /prepayment credits? (are |is )?depleted|credits? (are |is )?(depleted|exhausted)|billing (is )?(not enabled|disabled)/i.test(String(m || ''));
+
 export function describeError(e) {
   if (e?.code === 'BUDGET') return 'budget';
   const status = e?.status || e?.code;
   log('gemini error', status, String(e?.message || e).slice(0, 300));
+  if (outOfCredit(e?.message || e) || status === 402) return 'credit';
   if (status === 429) return 'busy';
   return 'error';
 }

@@ -7,7 +7,7 @@ import { THREE, box, merge, clamp } from './util.js';
 import { L } from './arch.js';
 import { ICONS } from '../../icons.js';
 import { AO } from './shade.js';
-import { oliveTree, honeyJar, crate, parcel, framedCard, brassTag, glowCard } from './decor.js';
+import { oliveTree, honeyJar, crate, parcel, framedCard, brassTag, glowCard, brassPhotoFrame } from './decor.js';
 import { carriageClock, clockMaterials, ClockHands } from './clock.js';
 
 export const SHELF = { x0: -0.15, x1: 0.68, y: 0.62, d: 0.15, t: 0.034 };
@@ -141,7 +141,54 @@ export class Shelf {
     return e;
   }
 
+  // The opening night's last photo in a small brass frame, in pride of place beside the olive tree (null takes it
+  // away). hidden: it takes its place on the shelf (the others move up) but is not shown until showPhoto().
+  setPhoto(p, { hidden = false } = {}) {
+    if (!p?.url) {
+      if (this.photo) {
+        this.remove(this.photo);
+        this.photo = null;
+        this.layout(false);
+      }
+      return;
+    }
+    if (this.photo?.url === p.url) {
+      if (!hidden) this.photo.outer.visible = true;
+      return;
+    }
+    if (this.photo) this.remove(this.photo);
+    const frame = brassPhotoFrame(this.M, p.aspect || 0.75);
+    const e = this.wrap(frame, { type: 'keepsake', id: 'opening' }, frame.userData.width);
+    e.url = p.url;
+    e.kind = 'photo';
+    e.photo = frame.userData.photo;
+    e.outer.visible = !hidden;
+    this.photo = e;
+    new THREE.TextureLoader().load(p.url, (tex) => {
+      if (this.photo !== e) return tex.dispose();
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const m = e.photo.material;
+      m.map = tex;
+      m.color.set(0xffffff);
+      m.needsUpdate = true;
+      this.room.stage?.wake?.(800);
+    });
+    this.layout(false);
+  }
+
+  showPhoto() {
+    if (!this.photo) return;
+    this.photo.outer.visible = true;
+    this.photo.wig = 0;
+    this.photo.wigV = 1.2;
+  }
+
   remove(e) {
+    if (e.kind === 'photo') {
+      e.photo.material.map?.dispose();
+      e.photo.material.dispose();
+    }
     e.outer.parent?.remove(e.outer);
     e.outer.traverse((o) => {
       if (o.isMesh && o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
@@ -172,7 +219,7 @@ export class Shelf {
   }
 
   layout(snap) {
-    const row = [this.plant, ...this.order.map((id) => this.items.get(id)).filter(Boolean)];
+    const row = [this.plant, ...(this.photo ? [this.photo] : []), ...this.order.map((id) => this.items.get(id)).filter(Boolean)];
     if (this.crate) row.push(this.crate);
     row.push(this.clock, this.honey);
     const [a, b] = this.visibleSpan();
@@ -268,6 +315,7 @@ export class Shelf {
     if (pick.type === 'decor') e = pick.id === 'plant' ? this.plant : pick.id === 'honey' ? this.honey : pick.id === 'clock' ? this.clock : null;
     else if (pick.type === 'skill') e = this.items.get(pick.id);
     else if (pick.type === 'more') e = this.crate;
+    else if (pick.type === 'keepsake' && pick.id === 'opening') e = this.photo;
     if (!e) return false;
     e.wig = 0;
     e.wigV = 1.6;

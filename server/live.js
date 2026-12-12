@@ -3,7 +3,7 @@
 // Tools run here on the server, so the API key never reaches the browser. Sessions resume transparently
 // when Google rotates the connection.
 import { WebSocketServer } from 'ws';
-import { ai, Modality, record, spendToday } from './gemini.js';
+import { ai, Modality, record, spendToday, outOfCredit } from './gemini.js';
 import { config } from './config.js';
 import { persona, tools, executeTool, deepThink, toolHooks } from './brain.js';
 import { addTurn, addMediaTurn, writeDiaryEntry, history, relevantMemories, coreFacts } from './memory.js';
@@ -191,12 +191,20 @@ export class LiveSession {
       this.drain();
     } catch (e) {
       log('live connect failed', e?.message);
+      if (outOfCredit(e?.message)) return this.noCredit(e?.message);
       this.send({ type: 'error', message: 'Could not reach the voice service', detail: clip(e?.message, 200) });
       if (this.affective) {
         this.affective = false;
         return this.connect();
       }
     }
+  }
+
+  // Google's account has no credit left: trying again only fails again, so say so and stop.
+  noCredit(why) {
+    if (this.closed) return;
+    this.send({ type: 'error', kind: 'credit', message: "He can't talk right now: his Google AI account is out of credit and needs topping up", detail: clip(why, 200) });
+    this.ws.close(1011, 'no credit');
   }
 
   geminiClosed(e) {
@@ -222,6 +230,7 @@ export class LiveSession {
     if (/language/i.test(reason) && !noLanguage.has(config().models.live)) noLanguage.add(config().models.live);
     if (/thinking level must be specified/i.test(reason)) needsThinking.add(config().models.live);
     if (/scheduling is not supported/i.test(reason)) noScheduling.add(config().models.live);
+    if (outOfCredit(reason)) return this.noCredit(reason);
     // A resumption handle for a session the service no longer knows: start over without it.
     if (/session not found|expired/i.test(reason)) this.handle = null;
     if (this.reconnects++ < 5) {

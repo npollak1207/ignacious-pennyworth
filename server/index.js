@@ -28,6 +28,7 @@ import { chromePath, closeBrowser } from './harness.js';
 import { runAbility } from './abilities.js';
 import { initWeather, weather, setPlace, refreshWeather } from './weather.js';
 import { initMilestones, reachedMilestones, season } from './milestones.js';
+import { openingBrief, openingShow, openingFile, openingFrame, markFramed, initOpening } from './opening.js';
 import { initDecor, decorState, setDecor } from './decor.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
@@ -295,6 +296,7 @@ initPhone({
 });
 initWeather({ broadcast });
 initMilestones({ broadcast });
+initOpening({ speak });
 initDecor({ broadcast });
 initBedtime({ broadcast });
 initTaste();
@@ -365,6 +367,8 @@ function state() {
       return pr ? { id: pr.id, name: pr.name } : null;
     })(),
     studyDue: dueCount(),
+    // the opening-night show (server/opening.js), when there is one
+    opening: openingBrief() || undefined,
   };
 }
 
@@ -567,6 +571,22 @@ async function api(req, res, url, p, m) {
     return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' }, req);
   }
   if (p === '/api/code/languages' && m === 'GET') return sendJSON(res, 200, { languages: codeLanguages() });
+
+  // Opening night (server/opening.js): the show, its photos, his lines and the music, only ever from here.
+  if (p === '/api/opening/show' && m === 'GET') {
+    const show = openingShow();
+    return show ? sendJSON(res, 200, show) : sendJSON(res, 404, { error: 'not found' });
+  }
+  if (p === '/api/opening/framed' && m === 'POST') {
+    const s = markFramed();
+    if (s) broadcast('opening', { frame: openingFrame() });
+    return s ? sendJSON(res, 200, { ok: true, frame: openingFrame() }) : sendJSON(res, 404, { error: 'not found' });
+  }
+  if (p.startsWith('/api/opening/') && m === 'GET') {
+    const f = openingFile(p.slice('/api/opening/'.length));
+    if (!f) return sendJSON(res, 404, { error: 'not found' });
+    return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" }, req);
+  }
 
   // A kitchen timer stopped from her screen.
   // The map key, for the map page only (it is a browser key: Google's map script needs it in the page).
@@ -1216,7 +1236,7 @@ async function api(req, res, url, p, m) {
     if (!f) return sendJSON(res, 404, { error: 'not found' });
     return sendFile(res, f, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' });
   }
-  if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, { ...room(), season: season(), milestones: reachedMilestones() });
+  if (p === '/api/room' && m === 'GET') return sendJSON(res, 200, { ...room(), season: season(), milestones: reachedMilestones(), openingFrame: openingFrame() });
   if (p === '/api/decor' && m === 'GET') return sendJSON(res, 200, decorState());
   if (p === '/api/decor' && m === 'POST') {
     const r = setDecor(await readBody(req), { by: 'her' });

@@ -16,11 +16,11 @@ export function setupHello(app) {
   };
   const mark = () => localStorage.setItem(SEEN, String(Date.now()));
   // not in the middle of something: a call, a reply, a bedtime story, his budget sleep, her typing
-  const free = () => !app.session?.on && !app.sleepy && !app.replying && !document.body.classList.contains('bedtime') && !$('#typeInput')?.value;
+  const free = () => !app.opening?.active && !app.session?.on && !app.sleepy && !app.replying && !document.body.classList.contains('bedtime') && !$('#typeInput')?.value;
 
   function react(ms) {
     const b = app.bear;
-    if (!b || app.session?.on || app.sleepy) return;
+    if (!b || app.session?.on || app.sleepy || app.opening?.active) return;
     const e = app.energy ?? 0.85;
     b.lookAt?.(0, 0);
     if (ms > 36 * 3600_000) {

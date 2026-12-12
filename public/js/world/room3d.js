@@ -239,6 +239,19 @@ export class Room3D {
     this.retarget();
   }
 
+  // The opening night's last photo in its brass frame on the shelf ({ url, aspect } or null). hidden: it has its
+  // place but is not shown yet (the show lands the photo there, then calls showOpeningFrame()).
+  setOpeningFrame(p, o) {
+    this.shelf.setPhoto(p, o);
+  }
+  showOpeningFrame() {
+    this.shelf.showPhoto();
+  }
+  // the photo's own surface, for finding it on screen
+  openingPhoto() {
+    return this.shelf.photo?.photo || null;
+  }
+
   setShelf(items, more = 0) {
     this.shelf.set(Array.isArray(items) ? items : [], more | 0);
     if (this.decor) this.decor.unsettled = true;
