@@ -141,17 +141,19 @@ export async function lights({ action = 'on', level, color, room } = {}, fx = ()
 
 // ---------- Spotify ----------
 const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const pending = new Map(); // state -> { verifier, at }
-const redirect = () => `http://127.0.0.1:${homeHooks.port()}/api/home/spotify/callback`;
+const pending = new Map(); // state -> { verifier, redirect, at }
+const loopback = () => `http://127.0.0.1:${homeHooks.port()}/api/home/spotify/callback`;
 
-export function spotifyConnectUrl() {
+// redirect: where Spotify sends the sign-in back (this computer, or his address: index.js oauthBase); it must be one
+// of the app's redirect addresses at developer.spotify.com.
+export function spotifyConnectUrl(redirect = loopback()) {
   const id = homeHooks.clientId();
   if (!id) return null;
   for (const [k, v] of pending) if (Date.now() - v.at > 10 * 60_000) pending.delete(k);
   const verifier = b64url(crypto.randomBytes(48));
   const state = b64url(crypto.randomBytes(16));
-  pending.set(state, { verifier, at: Date.now() });
-  const q = new URLSearchParams({ client_id: id, response_type: 'code', redirect_uri: redirect(), scope: SCOPES, state, code_challenge_method: 'S256', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()) });
+  pending.set(state, { verifier, redirect, at: Date.now() });
+  const q = new URLSearchParams({ client_id: id, response_type: 'code', redirect_uri: redirect, scope: SCOPES, state, code_challenge_method: 'S256', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()) });
   return `${ACCOUNTS}/authorize?${q}`;
 }
 
@@ -168,7 +170,7 @@ export async function spotifyCallback({ code, state, error } = {}) {
   if (error) return { ok: false, error: String(error) };
   if (!p || !code) return { ok: false, error: 'That sign-in did not come from here, or took too long. Try Connect again.' };
   try {
-    const j = await tokenCall({ grant_type: 'authorization_code', code: String(code), redirect_uri: redirect(), code_verifier: p.verifier });
+    const j = await tokenCall({ grant_type: 'authorization_code', code: String(code), redirect_uri: p.redirect, code_verifier: p.verifier });
     save600(SPOTIFY(), { access: j.access_token, refresh: j.refresh_token, until: Date.now() + (j.expires_in || 3600) * 1000 - 60_000 });
     log('music: Spotify connected');
     return { ok: true };

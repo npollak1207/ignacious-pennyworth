@@ -66,7 +66,7 @@ test('through the tunnel, nothing gets in without a good Cloudflare Access sign-
   assert.equal((await via('/', { cookie: `CF_Authorization=${jwt()}` })).status, 200);
 });
 
-test('signed in with Cloudflare, it is still not this computer: the passphrase is needed, and Mac-only things stay on the Mac', async () => {
+test('signed in with Cloudflare, it is still not this computer: the passphrase is needed, and Google can be connected through his address', async () => {
   const h = { 'cf-access-jwt-assertion': jwt() };
   assert.equal((await via('/api/state', h)).status, 401, 'no passphrase yet');
   // what only this computer may do
@@ -81,7 +81,9 @@ test('signed in with Cloudflare, it is still not this computer: the passphrase i
   assert.deepEqual({ ...st.json.tunnel, running: typeof st.json.tunnel.running }, { configured: true, signIn: 'cloudflare', host: 'bear.example.com', running: 'boolean' });
   const g = await via('/api/google', { ...h, cookie });
   assert.equal(g.status, 200);
-  assert.equal(g.json.here, false, 'never this computer');
+  // (connecting Google works through his address: Google sends the sign-in back there, never to this computer;
+  // codes.test.mjs checks where)
+  assert.equal(g.json.here, true);
   // the passphrase cookie alone (Access gone) is not enough
   assert.equal((await via('/api/state', { cookie })).status, 403);
 });
@@ -131,8 +133,8 @@ test('without the Access settings, her code is the way in: his page for anyone, 
     assert.match(ok.headers['set-cookie'][0], /; Secure/);
     const cookie = ok.headers['set-cookie'][0].split(';')[0];
     assert.equal((await at('/api/state', { headers: { cookie } })).status, 200);
-    // still never "this computer"
-    assert.equal((await at('/api/google', { headers: { cookie } })).json.here, false);
+    // (Google can be connected through his address too)
+    assert.equal((await at('/api/google', { headers: { cookie } })).json.here, true);
     // a near miss is not the code
     assert.equal((await login('K7QM-2XWP-9RTB', '203.0.113.7')).status, 401);
     assert.equal(s.alive, true);

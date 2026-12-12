@@ -78,6 +78,9 @@ export function startBear(user) {
       BEAR_ROUTER_TOKEN: TOKEN,
       BEAR_INSTANCE: user.id,
       BEAR_DEMO: user.role === 'demo' ? '1' : '',
+      // (where Google and Spotify send their sign-ins back: this computer through the original's port, or his address)
+      BEAR_MAIN_PORT: String(+process.env.PORT || 8787),
+      BEAR_OAUTH_HOST: process.env.BEAR_PUBLIC_HOST || '',
       // (only on this computer, never its own way in from outside, and no service of its own to restart)
       BEAR_LAN: '0',
       BEAR_PUBLIC_HOST: '',
@@ -169,10 +172,10 @@ export function archive(id) {
 
 // ---------- passing requests through ----------
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'proxy-authenticate']);
-function headersFor(req, { ip, secure }, upgrade = false) {
+function headersFor(req, { ip, secure, here = false, viaAddress = false }, upgrade = false) {
   const h = {};
   for (const [k, v] of Object.entries(req.headers)) {
-    if (HOP.has(k) || k === ROUTER_HEADER || k === 'forwarded' || k.startsWith('x-forwarded-') || k.startsWith('cf-') || k.startsWith('tailscale-')) continue;
+    if (HOP.has(k) || k === ROUTER_HEADER || k.startsWith('x-bear-') || k === 'forwarded' || k.startsWith('x-forwarded-') || k.startsWith('cf-') || k.startsWith('tailscale-')) continue;
     if (k === 'cookie') {
       // (their bear does not need the sign-in cookie)
       const kept = String(v)
@@ -187,6 +190,9 @@ function headersFor(req, { ip, secure }, upgrade = false) {
   if (upgrade) Object.assign(h, { connection: 'Upgrade', upgrade: req.headers.upgrade });
   h['x-forwarded-for'] = String(ip || '');
   h['x-forwarded-proto'] = secure ? 'https' : 'http';
+  // (from this computer itself, or through his address: what their bear may do, and where sign-ins come back to)
+  h['x-bear-here'] = here ? '1' : '0';
+  h['x-bear-via'] = viaAddress ? 'address' : 'other';
   h[ROUTER_HEADER] = TOKEN;
   return h;
 }

@@ -20,7 +20,7 @@ before(async () => {
   tport = await freePort();
   srv = await startServer({
     seed: { config: { bearName: 'Test Bear', herName: 'Sam', creatorName: 'Nick', timezone: 'Europe/Berlin' } },
-    env: { BEAR_PUBLIC_HOST: 'bear.example.com', BEAR_TUNNEL_PORT: String(tport), BEAR_PEOPLE_DIR: people },
+    env: { BEAR_PUBLIC_HOST: 'bear.example.com', BEAR_TUNNEL_PORT: String(tport), BEAR_PEOPLE_DIR: people, GOOGLE_OAUTH_CLIENT_ID: 'g-test-client', GOOGLE_OAUTH_CLIENT_SECRET: 'g-test-secret', SPOTIFY_CLIENT_ID: 'sp-test-client' },
     timeoutMs: 20000,
   });
 });
@@ -123,6 +123,36 @@ test("her code opens the original; his opens his own bear, which knows him as Ni
   // a frame token naming his bear goes to his bear (which checks it), one naming nobody goes nowhere
   assert.equal((await via(`/frame/x/1?t=${pid}~nope`)).status, 403);
   assert.equal((await via('/frame/x/1?t=zzzz~nope')).status, 403);
+});
+
+test('Google and Spotify: each person connects their own, in their own bear, through his address or on this computer', async () => {
+  const back = (r) => new URL(r.headers.location).searchParams;
+  for (const [who, cookie] of [['her', sam.cookie], ['his', nick.cookie]]) {
+    assert.equal((await via('/api/google', { cookie })).json.here, true, `${who}: through his address`);
+    const g = await via('/api/google/connect', { cookie });
+    assert.equal(g.status, 302, who);
+    assert.match(g.headers.location, /^https:\/\/accounts\.google\.com\//);
+    assert.equal(back(g).get('redirect_uri'), 'https://bear.example.com/api/google/callback', who);
+    assert.equal((await via('/api/home', { cookie })).json.here, true);
+    const sp = await via('/api/home/spotify/connect', { cookie });
+    assert.equal(sp.status, 302, who);
+    assert.equal(back(sp).get('redirect_uri'), 'https://bear.example.com/api/home/spotify/callback', who);
+    // (a sign-in this bear did not start is not finished; nothing of it is kept)
+    const bad = await via('/api/google/callback?code=x&state=not-mine', { cookie });
+    assert.equal(bad.status, 302);
+    assert.equal(bad.headers.location, '/?google=failed');
+    assert.equal((await via('/api/home/spotify/callback?code=x&state=not-mine', { cookie })).headers.location, '/?spotify=failed');
+  }
+  // on this computer itself (an SSH tunnel to the server): back to this computer, through the original's port
+  const local = await srv.request('/api/google/connect', { headers: { cookie: nick.cookie } });
+  assert.equal(back(local).get('redirect_uri'), `http://127.0.0.1:${srv.port}/api/google/callback`);
+  // without a code: nothing; a made-up "this computer" header from outside counts for nothing
+  assert.equal((await via('/api/google/connect')).status, 401);
+  const spoof = await via('/api/google/connect', { cookie: nick.cookie, headers: { 'x-bear-here': '1', 'x-bear-via': 'other', 'x-forwarded-proto': 'http' } });
+  assert.equal(back(spoof).get('redirect_uri'), 'https://bear.example.com/api/google/callback');
+  // their own sign-ins: his bear's Google is not hers
+  const id = fs.readdirSync(people).find((d) => !d.startsWith('.'));
+  assert.ok(!fs.existsSync(path.join(people, id, 'data', 'google.json')));
 });
 
 test('the demo says it is the demo and keeps what is switched off switched off', async () => {

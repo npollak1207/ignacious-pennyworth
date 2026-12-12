@@ -110,7 +110,19 @@ function isLoopback(req) {
 // only a loopback request without forwarding headers counts as "this computer".
 // (nor one through the Cloudflare tunnel: it has its own port, tunnel.js)
 function isLocal(req) {
+  // (someone's own bear: whatever the original's process found, passed on with its secret; bears.js)
+  if (INSTANCE) return fromRouter(req) && req.headers['x-bear-here'] === '1';
   return isLoopback(req) && !isProxied(req) && !isTunnel(req);
+}
+// Where Google and Spotify send each person back after they sign in there, so everyone connects their own
+// accounts to their own bear: this computer (http://127.0.0.1:<port>, the original's port, as registered for a
+// computer app), or, through his address on the internet, https://<that address> (registered there too: README).
+// Null: neither (then connecting is done on the computer he lives on).
+function oauthBase(req) {
+  if (isLocal(req)) return `http://127.0.0.1:${INSTANCE ? +process.env.BEAR_MAIN_PORT || 8787 : req.socket.localPort}`;
+  const host = INSTANCE ? process.env.BEAR_OAUTH_HOST : publicHost();
+  const viaAddress = INSTANCE ? fromRouter(req) && req.headers['x-forwarded-proto'] === 'https' && req.headers['x-bear-via'] === 'address' : isTunnel(req);
+  return host && viaAddress ? `https://${host}` : null;
 }
 // HTTPS directly (home Wi-Fi), HTTPS ended by the Tailscale proxy on this computer, or by Cloudflare (the tunnel).
 function isSecure(req) {
@@ -392,7 +404,7 @@ async function route(req, res) {
   // Codes (codes.js): someone with a bear of their own, or the demo, goes straight through to it (bears.js);
   // signing in is answered here.
   if (!INSTANCE && !isFunnel(req) && p !== '/api/login' && codesOn()) {
-    const how = { ip: clientIp(req), secure: isSecure(req) };
+    const how = { ip: clientIp(req), secure: isSecure(req), here: isLocal(req), viaAddress: isTunnel(req) };
     if (FRAMED.test(p)) {
       const owner = /^([a-z0-9]+)~/.exec(url.searchParams.get('t') || '')?.[1];
       if (owner) {
@@ -857,19 +869,21 @@ async function api(req, res, url, p, m) {
     return sendJSON(res, 200, await aware({ battery, sessionMs: Math.max(0, Math.min(86400_000, +b.sessionMs || 0)) }));
   }
   // Her lights and music (home.js).
-  if (p === '/api/home' && m === 'GET') return sendJSON(res, 200, { ...homeStatus(), here: isLocal(req) });
+  if (p === '/api/home' && m === 'GET') return sendJSON(res, 200, { ...homeStatus(), here: !!oauthBase(req) });
   if (p === '/api/home/hue/find' && m === 'POST') return sendJSON(res, 200, await findBridges());
   if (p === '/api/home/hue/pair' && m === 'POST') return sendJSON(res, 200, await pairBridge((await readBody(req, 512)).ip));
   if (p === '/api/home/hue' && m === 'DELETE') return sendJSON(res, 200, forgetBridge());
   if (p === '/api/home/spotify/connect' && m === 'GET') {
-    if (!isLocal(req)) return sendJSON(res, 403, { error: 'Connect Spotify on the computer he lives on.' });
-    const to = spotifyConnectUrl();
+    const base = oauthBase(req);
+    if (!base) return sendJSON(res, 403, { error: 'Connect Spotify on the computer he lives on, or through his address.' });
+    const to = spotifyConnectUrl(`${base}/api/home/spotify/callback`);
     if (!to) return sendJSON(res, 400, { error: 'Spotify is not set up on this computer yet.' });
     res.writeHead(302, { location: to, 'cache-control': 'no-store' });
     return res.end();
   }
   if (p === '/api/home/spotify/callback' && m === 'GET') {
-    const r = isLocal(req) ? await spotifyCallback({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') }) : { ok: false };
+    // (the sign-in this bear started, back with its own state; the code signed in, as for every /api/ request)
+    const r = await spotifyCallback({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
     if (!r.ok) log('spotify sign-in failed', clip(r.error || '', 160));
     res.writeHead(302, { location: `/?spotify=${r.ok ? 'connected' : 'failed'}`, 'cache-control': 'no-store' });
     return res.end();
@@ -883,12 +897,14 @@ async function api(req, res, url, p, m) {
     return sendJSON(res, 200, { ok: true });
   }
 
-  // Her Google account (google.js). The sign-in is done on this computer: Google sends it back to 127.0.0.1.
-  if (p === '/api/google' && m === 'GET') return sendJSON(res, 200, { ...googleStatus(), here: isLocal(req) });
+  // Their Google account (google.js), in each person's own bear: Google sends the sign-in back to where it started
+  // (oauthBase: this computer, or his address).
+  if (p === '/api/google' && m === 'GET') return sendJSON(res, 200, { ...googleStatus(), here: !!oauthBase(req) });
   if (p === '/api/google/connect' && m === 'GET') {
-    if (!isLocal(req)) return sendJSON(res, 403, { error: 'Connect her Google account on the computer he lives on.' });
+    const base = oauthBase(req);
+    if (!base) return sendJSON(res, 403, { error: 'Connect a Google account on the computer he lives on, or through his address.' });
     try {
-      const url = authStart(`http://127.0.0.1:${req.socket.localPort}/api/google/callback`);
+      const url = authStart(`${base}/api/google/callback`);
       res.writeHead(302, { location: url, 'cache-control': 'no-store' });
       return res.end();
     } catch (e) {
@@ -897,7 +913,8 @@ async function api(req, res, url, p, m) {
   }
   if (p === '/api/google/callback' && m === 'GET') {
     let ok = false;
-    if (isLocal(req) && url.searchParams.get('code')) {
+    // (only a sign-in this bear started itself is finished: authFinish checks its state)
+    if (url.searchParams.get('code')) {
       try {
         await authFinish({ code: url.searchParams.get('code'), state: url.searchParams.get('state') });
         ok = true;
@@ -1371,7 +1388,7 @@ attachLive(servers, {
     if (isTunnel(req) && accessOn() && !accessCheck(req).ok) return false;
     const who = personOf(req);
     if (!who || who.role === 'original') return false;
-    proxyUpgrade(who, req, socket, head, { ip: clientIp(req), secure: isSecure(req) });
+    proxyUpgrade(who, req, socket, head, { ip: clientIp(req), secure: isSecure(req), here: isLocal(req), viaAddress: isTunnel(req) });
     return true;
   },
 });

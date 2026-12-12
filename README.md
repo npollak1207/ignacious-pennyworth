@@ -97,11 +97,11 @@ Then his passphrase, as on every other way in.
 The tunnel reaches only his own port for it (`BEAR_TUNNEL_PORT`, default 8789, on 127.0.0.1). Everything that
 arrives there must carry Access's signed sign-in, which he checks himself with Cloudflare's keys (this team, this
 application, a listed address, not expired), so a mistake in the Cloudflare settings can never open him up; it is
-never treated as "this computer", so what may only be done on the Mac (connecting her Google account, Spotify)
-stays on the Mac. `npm run tunnel -- status` shows it; `npm run tunnel -- off` stops it. The Mac has to be on and
+never treated as "this computer". Google and Spotify sign-ins started there come back there (see their sections
+below for the redirect addresses to register). `npm run tunnel -- status` shows it; `npm run tunnel -- off` stops it. The Mac has to be on and
 awake for the address to answer. A new address counts as a new app to a phone: type the passphrase once there,
-"Add to Home screen" again, and turn notifications on again. To connect her Google account from that address, add
-`https://<the address>/api/google/callback` to the OAuth client's redirect URIs first.
+"Add to Home screen" again, and turn notifications on again. To connect a Google account from that address, use an OAuth
+client of type Web application with `https://<the address>/api/google/callback` among its redirect URIs.
 
 ### Or with codes: a bear for each person
 
@@ -246,16 +246,16 @@ whether the guard is active.
 For Gmail, Google Calendar and Google Drive he needs an OAuth client of your own (free):
 
 1. In the Google Cloud Console, create a project and enable the Gmail API, the Google Calendar API, the Google Drive API, the Google Tasks API, the People API and the Google Photos Picker API (and the Routes API for when to leave; it uses the Maps key).
-2. Google Auth Platform: audience External, add her Google address as a test user, then publish the app to production (test-mode tokens expire after 7 days; an unverified app for one person is fine, she sees a warning once).
-3. Create an OAuth client of type Desktop app and put its id and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then restart the service.
-4. She signs in once, on the Mac itself at http://127.0.0.1:8787: Settings > Google account > Connect. The tokens stay in `data/google.json` (chmod 600); Remove in Settings revokes them.
+2. Google Auth Platform: audience External, add the Google address of everyone who will connect one (each person with a code) as a test user, then publish the app to production (test-mode tokens expire after 7 days; an unverified app for a few people is fine, each sees a warning once).
+3. Create an OAuth client and put its id and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then restart the service. Type Web application, with the redirect URIs `https://<his address>/api/google/callback` and `http://127.0.0.1:8787/api/google/callback`, lets everyone connect from anywhere through his address; type Desktop app only works on the computer he lives on.
+4. Each person signs in once, in their own bear (their code): Settings > Google account > Connect, through his address or on the computer itself. The sign-in comes back to the bear that started it, so each bear has only its own person's account: its tokens stay in that bear's `data/google.json` (chmod 600; someone's own bear keeps its data in `people/<id>/data/`). Remove in Settings revokes them.
 
 He asks for: reading her email, writing drafts (`gmail.compose`; he never sends), her calendar, reading her Drive and making his own files in it (`drive.file`), her Google Tasks (`tasks`), the birthdays in her contacts (`contacts.readonly`), and only the photos she picks in Google's picker (`photospicker.mediaitems.readonly`). If she connected before some of these were added, Settings shows **Connect again** until she does.
 
 ## Her lights and music (optional)
 
 - **Philips Hue**: Settings > Home > Find my Hue bridge (or type its address), press the round button on the bridge, then Pair, within 30 seconds. Only addresses on the home network are accepted; the bridge's key stays in `data/home.json` (chmod 600).
-- **Spotify** (needs Premium, and Spotify open on one of her devices): create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8787/api/home/spotify/callback`, add her Spotify address as a user, put its client id in `.env` as `SPOTIFY_CLIENT_ID` (no secret: the sign-in uses PKCE) and restart the service. Then, on the Mac itself, Settings > Home > Connect Spotify. The tokens stay in `data/spotify.json` (chmod 600).
+- **Spotify** (needs Premium, and Spotify open on one of her devices): create an app at developer.spotify.com with the redirect URIs `https://<his address>/api/home/spotify/callback` and `http://127.0.0.1:8787/api/home/spotify/callback`, add the Spotify address of everyone who will connect one as a user (User Management), put its client id in `.env` as `SPOTIFY_CLIENT_ID` (no secret: the sign-in uses PKCE) and restart the service. Then each person, in their own bear: Settings > Home > Connect Spotify, through his address or on the computer itself; each bear keeps its own person's Spotify. The tokens stay in `data/spotify.json` (chmod 600).
 
 ## Safety rails
 
