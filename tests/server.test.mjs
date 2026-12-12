@@ -254,6 +254,31 @@ test('set-up steps, the backup off the Mac, the phone copy, the recipe card, On 
   assert.equal((await get('/js/app.js')).headers['access-control-allow-origin'], undefined, 'only the 3D library');
 });
 
+test('her reactions, what she uses, his phone line, her voice and his building money: behind the login', async () => {
+  for (const p of ['/api/reactions', '/api/phone', '/api/voiceprint']) assert.equal((await get(p)).status, 401, p);
+  assert.equal((await srv.request('/api/use', { method: 'POST', body: { sheet: 'sheetSelf' } })).status, 401);
+  // a reaction needs one of his replies
+  assert.deepEqual((await authed('/api/reactions')).json, { reactions: {} });
+  assert.equal((await authed('/api/reactions', { method: 'POST', body: { at: 'nope', kind: 'love' } })).status, 400);
+  assert.equal((await authed('/api/reactions', { method: 'POST', body: { at: 'nope', kind: 'shrug' } })).status, 400);
+  assert.equal((await authed('/api/use', { method: 'POST', body: { sheet: 'sheetSelf' } })).json.ok, true);
+  // his phone line: not set up (no keys); her number is checked; a test text needs it set up
+  const ph = await authed('/api/phone');
+  assert.deepEqual([ph.status, ph.json.ready, ph.json.keys, ph.json.herPhone], [200, false, false, '']);
+  await authed('/api/config', { method: 'POST', body: { herPhone: 'call me maybe' } });
+  assert.equal((await authed('/api/phone')).json.herPhone, '');
+  await authed('/api/config', { method: 'POST', body: { herPhone: '+1 (515) 555-0123', phoneRing: false } });
+  assert.deepEqual([(await authed('/api/phone')).json.herPhone, (await authed('/api/phone')).json.ring], ['+15155550123', false]);
+  assert.equal((await authed('/api/phone/test', { method: 'POST', body: {} })).status, 409);
+  // her voice: not known; too short to learn from
+  assert.deepEqual((await authed('/api/voiceprint')).json, { known: false, at: null });
+  assert.equal((await authed('/api/voiceprint', { method: 'POST', body: { pcm: Buffer.alloc(1000).toString('base64') } })).status, 400);
+  // his building money is on his screen, and can be changed
+  const self = await authed('/api/self');
+  assert.equal(typeof self.json.money.cap, 'number');
+  assert.equal((await authed('/api/self/settings', { method: 'POST', body: { dailyUsd: 2 } })).json.money.cap, 2);
+});
+
 test('the server stays up and never logged a blocked network call', async () => {
   assert.equal((await get('/')).status, 200);
   assert.equal(srv.alive, true);

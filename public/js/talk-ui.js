@@ -69,7 +69,13 @@ export function initTalk(app) {
       .replace(/\s*\[shared (?:a picture|\d+ pictures|a (?:document|recording|video): [^\]]*|\d+ documents[^\]]*)\]\s*/g, ' ')
       .trim();
 
-  const his = (text, i) => `<div class="msg his" data-t="${i}"><div class="msg-body md">${mark(mdHtml(text))}</div><div class="msg-tools"><button type="button" data-act="copy" aria-label="Copy"><span data-icon="copy"></span>Copy</button><button type="button" data-act="hear" aria-label="Hear it again"><span data-icon="speaker"></span>Hear it</button><button type="button" data-act="retry" aria-label="Try again: a new answer"><span data-icon="refresh"></span>Try again</button></div></div>`;
+  // Under each of his replies: she loved it, or it was not quite right (server/reactions.js). By the reply's time.
+  let reacted = {};
+  const reactButtons = (t) => {
+    const r = t && reacted[t.at];
+    return `<button type="button" data-act="love" class="${r?.kind === 'love' ? 'react-on' : ''}" aria-pressed="${r?.kind === 'love'}" aria-label="Loved it"><span data-icon="heart"></span>Loved it</button><button type="button" data-act="off" class="${r?.kind === 'off' ? 'react-on off' : ''}" aria-pressed="${r?.kind === 'off'}" aria-label="Not quite right"><span data-icon="undo"></span>Not quite</button>`;
+  };
+  const his = (text, i, t) => `<div class="msg his" data-t="${i}"><div class="msg-body md">${mark(mdHtml(text))}</div><div class="msg-tools"><button type="button" data-act="copy" aria-label="Copy"><span data-icon="copy"></span>Copy</button><button type="button" data-act="hear" aria-label="Hear it again"><span data-icon="speaker"></span>Hear it</button><button type="button" data-act="retry" aria-label="Try again: a new answer"><span data-icon="refresh"></span>Try again</button>${reactButtons(t)}</div></div>`;
   // Her words: code she pasted keeps its lines (in ``` fences, or a message that is all code), and a long message
   // shows its start with "Show all" (and Copy) instead of filling the chat.
   const herBody = (text) => {
@@ -103,7 +109,7 @@ export function initTalk(app) {
       const words = herWords(t.text);
       return out + pics + (words ? her(words, i) : '');
     }
-    return out + his(t.text, i);
+    return out + his(t.text, i, t);
   };
   const html = (arr) => arr.map((t, i) => piece(t, arr[i - 1], i)).join('');
 
@@ -195,6 +201,7 @@ export function initTalk(app) {
       if (query) qs.set('q', query);
       if (viewing !== 'current') qs.set('chat', viewing);
       const r = await api(`/api/history?${qs}`);
+      if (!before) api('/api/reactions').then((x) => ((reacted = x.reactions || {}), showReacted()), () => {});
       if (r.chat?.current && r.chat.from) hadChats = true;
       if (before) {
         // keep her place: measure from the bottom before adding the older turns above
@@ -228,10 +235,60 @@ export function initTalk(app) {
   );
   down.onclick = () => toBottom(true);
 
+  // Her reactions, drawn on the replies on screen (after they load, or after she taps).
+  const showReacted = () => {
+    for (const m of list.querySelectorAll('.msg.his')) {
+      const r = reacted[turns[+m.dataset.t]?.at];
+      const love = m.querySelector('[data-act="love"]');
+      const off = m.querySelector('[data-act="off"]');
+      love?.classList.toggle('react-on', r?.kind === 'love');
+      love?.setAttribute('aria-pressed', String(r?.kind === 'love'));
+      off?.classList.toggle('react-on', r?.kind === 'off');
+      off?.classList.toggle('off', r?.kind === 'off');
+      off?.setAttribute('aria-pressed', String(r?.kind === 'off'));
+    }
+  };
+  const WHY = [
+    ['long', 'Too long'],
+    ['unlike', 'Not like you'],
+    ['wrong', 'Wrong'],
+    ['missed', 'Missed the point'],
+    ['tone', 'Wrong tone'],
+  ];
+  const react = async (msg, kind, why) => {
+    const t = turns[+msg.dataset.t];
+    if (!t) return;
+    try {
+      const r = await api('/api/reactions', { at: t.at, kind, why, text: String(t.text || '').slice(0, 300) });
+      if (r.at && r.at !== t.at) t.at = r.at;
+      if (r.kind) reacted[t.at] = { kind: r.kind, why: r.why };
+      else delete reacted[t.at];
+      showReacted();
+      msg.querySelector('.msg-why')?.remove();
+      if (r.kind === 'off' && !why) {
+        // (why, if she likes: one tap)
+        const w = document.createElement('div');
+        w.className = 'msg-why';
+        w.setAttribute('aria-label', 'What was not quite right?');
+        for (const [k, label] of WHY) {
+          const c = document.createElement('button');
+          c.type = 'button';
+          c.textContent = label;
+          c.onclick = () => react(msg, 'off', k);
+          w.append(c);
+        }
+        msg.append(w);
+      } else if (r.kind) toast(r.kind === 'love' ? 'He will remember you liked that' : 'Thank you: he will learn from it');
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
   // Copy, Hear it and Try again under his messages; Edit under her last one
   list.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
+    if (b.dataset.act === 'love' || b.dataset.act === 'off') return react(b.closest('.msg.his'), b.dataset.act);
     if (b.dataset.act === 'retry') return app.redo?.('retry');
     if (b.dataset.act === 'edit') return app.editLast?.();
     if (b.dataset.act === 'more') {

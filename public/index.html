@@ -316,6 +316,13 @@
         <div class="wake-train hidden" id="wakeTrainBox"></div>
       </fieldset>
 
+      <fieldset class="group" id="voiceGroup">
+        <legend>He knows your voice</legend>
+        <p class="fine" id="voiceInfo">Checking…</p>
+        <span class="row"><button type="button" class="ghost" id="voiceTeach"><span data-icon="ear"></span>Teach him my voice</button><button type="button" class="ghost hidden" id="voiceForget"><span data-icon="trash"></span>Forget it</button></span>
+        <div class="voice-teach hidden" id="voiceBox"></div>
+      </fieldset>
+
       <fieldset class="group">
         <legend>Eye contact on this device</legend>
         <label class="switch"><input type="checkbox" id="seeToggle"><span class="sw"></span><span class="lbl">He can see you, on this phone only</span></label>
@@ -364,6 +371,15 @@
           <span class="row"><select id="gtasksList" aria-label="Which of your lists"></select><select id="gtasksGoogle" aria-label="Which Google Tasks list"></select></span>
           <span class="row"><button type="button" class="ghost" id="gtasksLink"><span data-icon="list"></span>Keep in step with Google Tasks</button><button type="button" class="ghost hidden" id="gtasksUnlink">Stop</button></span>
         </div>
+      </fieldset>
+
+      <fieldset class="group" id="phoneGroup">
+        <legend>His phone line</legend>
+        <p class="fine" id="phoneInfo">Checking…</p>
+        <span class="row"><input id="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" placeholder="+1 515 555 0123" aria-label="Your mobile number, with the country code"><button type="button" class="ghost" id="phoneSave">Save</button></span>
+        <label class="switch"><input type="checkbox" id="phoneRing"><span class="sw"></span><span class="lbl">If I miss his call in the app, ring my phone (in the day)</span></label>
+        <label class="switch"><input type="checkbox" id="phoneTexts"><span class="sw"></span><span class="lbl">I can text him, and he texts back</span></label>
+        <span class="row"><button type="button" class="ghost hidden" id="phoneTest"><span data-icon="phone"></span>Text me a hello</button></span>
       </fieldset>
 
       <fieldset class="group" id="homeGroup">

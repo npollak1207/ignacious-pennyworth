@@ -49,6 +49,7 @@ import { chromePath } from './harness.js';
 import { deliver, routine } from './moments.js';
 import { record, spendToday, pcmToWav, TTS_BACKUPS } from './gemini.js';
 import { addNotes, relevantNotes, notes, removeNote, toolkit, findTool, saveTool, toolLine, seedNotes } from './selfbook.js';
+import { whatToWatch, watchable, usesOf } from './usage.js';
 import { canOffer, recordOffer, recordAnswer, wasDeclined } from './offers.js';
 import { gaps } from './gaps.js';
 import { similarity } from './lessons.js';
@@ -93,6 +94,19 @@ export const AREAS = ['body', 'face', 'voice', 'talk', 'mind', 'abilities', 'scr
 const CHECKUP_TOOLS = new Set(['list_files', 'read_file', 'search_code', 'run_node', 'try_in_browser', 'call_myself', 'talk_to_myself', 'listen_to_myself', 'use_tool', 'save_tool', 'read_my_log', 'report_findings']);
 // A piece of work's budget (a night's work has a smaller one); a request to change it gets a budget of its own.
 const budgetUsd = (j) => +j?.capUsd || +config().budget?.perSelfUsd || 3;
+// His building budget: what working on himself may spend today (every 'self' kind: his work, its test copy and
+// calls, reviews, checkups, ideas, looking up what is new), apart from talking to her. What is left of the day's
+// budget beyond chatReserveUsd is the most it may use, so she always has him to talk to.
+export function buildMoney() {
+  const s = spendToday();
+  const b = config().budget || {};
+  const cap = Number.isFinite(+b.selfDailyUsd) && b.selfDailyUsd !== undefined ? +b.selfDailyUsd : 3;
+  const reserve = Number.isFinite(+b.chatReserveUsd) && b.chatReserveUsd !== undefined ? +b.chatReserveUsd : 1.5;
+  const spent = Object.entries(s.byKind || {})
+    .filter(([k]) => k === 'self' || k.startsWith('self-'))
+    .reduce((a, [, v]) => a + (+v || 0), 0);
+  return { cap, spent: +spent.toFixed(4), left: +Math.max(0, Math.min(cap - spent, s.left - reserve)).toFixed(4) };
+}
 const spent = (j) => (j.usd || 0) - (j.runStartUsd || 0);
 // Of that, what the test copy of him may spend on Google's models (talking, his voice, calls), and what the
 // conversation checks may (they compare his replies before and after a change to how he talks).
@@ -2023,6 +2037,11 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
   if (!text) return { ok: false, error: 'What should I work on?' };
   const no = canStart();
   if (no) return no;
+  // (within today's building money: what is left of it is the most this piece of work may use)
+  const money = buildMoney();
+  const cap = Math.min(+capUsd || +config().budget?.perSelfUsd || 3, money.left);
+  if (cap < 0.5) return { ok: false, budget: true, error: `Today's money for working on myself is used up ($${money.spent.toFixed(2)} of $${money.cap.toFixed(2)}), so the rest of the day's budget stays for talking with you. I can do it tomorrow.` };
+  capUsd = +cap.toFixed(2);
   const id = `w${Date.now().toString(36)}`;
   const j = {
     id,
@@ -2335,6 +2354,11 @@ export async function applyJob(id, { trial = false, auto = false } = {}) {
     j.applied = { commit, prev, at: Date.now(), ...(auto ? { auto: true } : {}) };
     j.status = 'applied';
     startWatch(j);
+    // What it added that can be counted (tools, routes, screens): two weeks on, does she use it? (usage.js)
+    try {
+      const w = whatToWatch(await git(['diff', '-U0', prev, commit]));
+      if (watchable(w)) j.uses = { ...w, since: Date.now() };
+    } catch {}
     // Work on something he noticed gets a verdict a week later: did it help?
     // (not a new ability she asked for: there is nothing to count before it)
     if ((j.noticedKey && !j.noticedKey.startsWith('wish:')) || j.noticedSig) j.impact = { due: Date.now() + WEEK_MS };
@@ -2859,6 +2883,42 @@ function judgeImpact(j, now) {
   changed(j);
 }
 
+// ---------- does she use it? ----------
+// Two weeks after something he built goes in, how often she used what it added (its tools, routes and screens). If
+// she never did, he tells her once and offers to take it out; it also goes into his checkups and ideas, so he can
+// make it easier to find or more useful. (Something that cannot be counted, like how he moves, is not judged so.)
+const USED_AFTER_MS = 14 * DAY_MS;
+export function usedCheck(now = Date.now()) {
+  for (const j of load()) {
+    if (j.status !== 'applied' || !watchable(j.uses) || j.used || now - j.uses.since < USED_AFTER_MS) continue;
+    const u = usesOf(j.uses, j.uses.since, now);
+    j.used = { at: now, total: u.total, days: u.days, tools: u.tools, routes: u.routes, sheets: u.sheets };
+    feed(j, 'note', u.total ? `in two weeks she used it ${u.total} times, on ${u.days} days` : 'in two weeks she did not use it once');
+    changed(j);
+    if (!u.total) {
+      log('not used in two weeks', j.title);
+      selfHooks
+        .deliver({
+          kind: 'note',
+          text: `Two weeks ago I built “${clip(j.title || j.what || 'something', 80)}” into myself, and you have not used it yet. If you do not need it, I can take it out (in Working on himself); or tell me what would make it more use to you.`,
+          action: { type: 'open_self', jobId: j.id },
+        })
+        .catch(() => {});
+    }
+  }
+}
+// What he built lately and how much she used it, for his checkups and ideas.
+export function builtLately(now = Date.now(), days = 60) {
+  return load()
+    .filter((j) => j.status === 'applied' && j.applied?.at > now - days * DAY_MS)
+    .map((j) => {
+      const u = watchable(j.uses) ? (j.used || usesOf(j.uses, j.uses.since, now)) : null;
+      const age = Math.round((now - j.applied.at) / DAY_MS);
+      return `- ${clip(j.title || j.what || '', 90)} (${age} day${age === 1 ? '' : 's'} ago): ${!u ? 'cannot be counted (how you are, not something she opens)' : u.total ? `she used it ${u.total} times on ${u.days} days` : age >= 14 ? 'she has NOT used it once' : 'not used yet'}`;
+    })
+    .join('\n');
+}
+
 // ---------- while she sleeps ----------
 // Off unless she switches it on: at night he works on the top thing he noticed (not one he tried in the last three
 // days), with a smaller budget, and only if most of the day's budget is left for her. She hears about it in the
@@ -2866,7 +2926,7 @@ function judgeImpact(j, now) {
 const nightCap = () => +config().budget?.perNightUsd || 1.5;
 export function nightWork() {
   if (config().selfNightly !== true || activeJob()) return { ok: false, why: 'off or busy' };
-  if (spendToday().left < nightCap() + 2) return { ok: false, why: 'budget' };
+  if (buildMoney().left < nightCap()) return { ok: false, why: 'budget' };
   const tried = (k) => load().some((j) => (j.noticedKey === k || j.noticedSig === k) && Date.now() - j.started < 3 * 86400_000);
   const c = noticed().find((x) => x.source !== 'wishes' && !tried(x.key));
   if (!c) return selfHooks.nightIdea?.() || { ok: false, why: 'nothing noticed' };
@@ -3023,6 +3083,7 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
         budgetUsd: budgetUsd(),
         nightly: config().selfNightly === true,
         nightUsd: nightCap(),
+        money: buildMoney(),
         autoApply: config().selfAutoApply !== false,
         notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
         tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
@@ -3034,7 +3095,8 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
     const b = await readBody(req, 4096);
     if (typeof b.nightly === 'boolean') updateConfig({ selfNightly: b.nightly });
     if (typeof b.autoApply === 'boolean') updateConfig({ selfAutoApply: b.autoApply });
-    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true, autoApply: config().selfAutoApply !== false }), true;
+    if (b.dailyUsd !== undefined && Number.isFinite(+b.dailyUsd)) updateConfig({ budget: { selfDailyUsd: +b.dailyUsd } });
+    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true, autoApply: config().selfAutoApply !== false, money: buildMoney() }), true;
   }
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/revise$/)) && m === 'POST') {
     const r = reviseJob(mm[1], (await readBody(req, 16 * 1024)).note);
@@ -3123,6 +3185,7 @@ export function initSelf() {
       ['reading my log', () => scanLog()],
       ['watching my changes', () => watchTick()],
       ['the next step of a plan', () => resumePlans()],
+      ['whether she uses what I built', () => usedCheck()],
     ]) {
       try {
         fn();

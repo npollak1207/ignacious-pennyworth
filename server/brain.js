@@ -15,6 +15,9 @@ import { decorLine, decorTool, DECOR_TOOL } from './decor.js';
 import { reportError } from './doctor.js';
 import { bedtime, setBedtime, bedtimeBrief } from './bedtime.js';
 import { tasteLine, recordTaste, recordSkillTaste } from './taste.js';
+import { countTool } from './usage.js';
+import { reactionsLine } from './reactions.js';
+import { phoneDeclaration, runPhoneTool, phoneReady, phoneLine } from './phone.js';
 import { milestonesSoon } from './milestones.js';
 import { calendarTool } from './calendar.js';
 import { recentShares, setReaction, shareLabel } from './share.js';
@@ -187,6 +190,10 @@ ${gmailReady() ? '- Email: emails_to_answer finds who is waiting for her reply; 
   }
   const taste = tasteLine();
   if (taste) d.push(`\n${taste}`);
+  const howToTalk = reactionsLine();
+  if (howToTalk) d.push(`\n${howToTalk}`);
+  const phone = phoneLine();
+  if (phone) d.push(`\n${phone}`);
   d.push(skills.length ? `\nYour skills:\n${skills.map((x) => `- ${x.name} [id ${x.id}, ${x.kind}${x.live ? '' : x.pending ? ', waiting for approval' : x.building ? ', being built' : ''}]: ${x.description}`).join('\n')}` : '\nYou have no skills yet: your workshop is shiny and new.');
   const said = inbox().filter((x) => Date.now() - Date.parse(x.at) < 2 * 86400_000).slice(-4);
   if (said.length) d.push(`\nThings you said to her on your own recently (she may answer them):\n${said.map((x) => `- ${x.at.slice(0, 16).replace('T', ' ')}: ${clip(x.text, 200)}`).join('\n')}`);
@@ -403,7 +410,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, selfIdeasDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...locationDeclarations(), ...birthdayDeclarations(), ...spendingDeclarations(), ...(tasksReady() ? gtasksDeclarations() : []), ...setupDeclarations(), ...cookingDeclarations(), ...onThisDayDeclarations(), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, selfIdeasDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...locationDeclarations(), ...birthdayDeclarations(), ...spendingDeclarations(), ...(tasksReady() ? gtasksDeclarations() : []), ...setupDeclarations(), ...cookingDeclarations(), ...onThisDayDeclarations(), ...(phoneReady() ? [phoneDeclaration] : []), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -422,6 +429,8 @@ export async function executeTool(name, args = {}, fx = () => {}) {
   const result = await withSteps(name, args, fx, () => runTool(name, args, fx, c));
   try {
     noteToolResult(name, args, result);
+    // (counted, so he knows whether she uses the tools he builds: server/usage.js)
+    countTool(name);
   } catch {}
   return result;
 }
@@ -486,6 +495,8 @@ async function runTool(name, args, fx, c) {
         return selfTool(args);
       case 'self_ideas':
         return runSelfIdeasTool(name, args);
+      case 'phone_her':
+        return runPhoneTool(args);
       case 'build_skill': {
         const r = startBuild({ request: args.request, kind: args.kind, nameHint: args.name_hint });
         const idea = acceptIdea({ request: args.request });

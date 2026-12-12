@@ -155,6 +155,8 @@ export function declineNotice(noticeId) {
 }
 
 // ---------- delivery ----------
+// afterCall(item): a call he made rang in the app (phone.js rings her real phone if she does not answer).
+export const deliverHooks = { afterCall: null };
 // text: what he says, in his own voice. voiceNote: optional extra instructions for a live conversation.
 export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
   const c = config();
@@ -178,6 +180,9 @@ export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
   if (kind === 'call') {
     ch.broadcast('call', item);
     await pushNow({ title: `${c.bearName.split(/\s+/)[0]} is calling`, body: 'Tap to answer', tag: item.id, url: `/?call=${item.id}`, call: true });
+    try {
+      deliverHooks.afterCall?.(item);
+    } catch {}
     return ch.apps() > 0 ? 'app' : 'push';
   }
   ch.broadcast('moment', item);

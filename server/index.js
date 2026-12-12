@@ -39,6 +39,10 @@ import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
 import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn, workingOn } from './selfwork.js';
 import { selfIdeasRoutes, initSelfIdeas } from './selfideas.js';
+import { usageRoutes, countRoute, initUsage } from './usage.js';
+import { reactionsRoutes } from './reactions.js';
+import { phoneRoutes, initPhone } from './phone.js';
+import { voiceRoutes } from './voiceid.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
@@ -214,6 +218,15 @@ initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
 initSkillApi();
 initSelf();
 initSelfIdeas();
+initUsage();
+// (her texts to his phone number are answered like typed messages; the reply goes back by text)
+initPhone({
+  reply: async (text) => {
+    let said = '';
+    await textTurn({ text, onDelta: (t) => (said += t), fx: () => {} });
+    return said.trim();
+  },
+});
 initWeather({ broadcast });
 initMilestones({ broadcast });
 initDecor({ broadcast });
@@ -319,6 +332,12 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = req.method;
+  // (what the app asks for, counted by path when it works: whether she uses what he built, server/usage.js)
+  if (p.startsWith('/api/')) res.once('finish', () => res.statusCode < 400 && countRoute(m, p));
+  if (await usageRoutes(req, res, url, { isAuthed })) return;
+  if (await reactionsRoutes(req, res, url, { isAuthed })) return;
+  if (await phoneRoutes(req, res, url, { isAuthed })) return;
+  if (await voiceRoutes(req, res, url, { isAuthed })) return;
   // The workshop's own routes (live preview, skill SDK, quick tweaks, lessons): see skill-api.js.
   if (await extraRoutes(req, res, url, { isAuthed })) return;
   // Working on himself (selfwork.js).

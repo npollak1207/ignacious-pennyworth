@@ -5,6 +5,7 @@ import { wakeSupported, TAKES } from './wake.js';
 import { faceSupported } from './senses/face.js';
 import { renderCalendar } from './calendar-ui.js';
 import { renderHome } from './home-ui.js';
+import { renderPhone } from './phone-ui.js';
 import { renderWhere } from './where-ui.js';
 import { renderSetup, renderOffsite, renderOnThisDay } from './setup-ui.js';
 import { renderPasskeys } from './passkeys-ui.js';
@@ -264,6 +265,7 @@ export class Panels {
     this.renderPush();
     renderCalendar(this.app);
     renderHome();
+    renderPhone(this.app);
     renderWhere();
     renderPasskeys(this.app);
     renderSetup(this.app);

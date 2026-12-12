@@ -31,6 +31,7 @@ const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // His own ideas for himself (server/selfideas.js): what each one is up to, in her words.
 const IDEA_SIZE = { small: 'Small', medium: 'Medium', large: 'Big: in steps' };
+const WHO = { idea: 'His own idea, you said yes', her: 'You asked for it', noticed: 'He noticed it', night: 'He noticed it, worked on at night', wish: 'You kept asking for it', plan: 'A step of a plan', checkup: 'From a checkup' };
 const AREA = { body: 'His body', face: 'His face', voice: 'His voice', talk: 'How he talks', mind: 'Cleverer', abilities: 'Something new', screens: 'Screens', reliability: 'Reliability', self: 'Improving himself' };
 const IDEA_STATE = { approved: 'Next up', working: 'Building it now', ready: 'Built, waiting for you', in: 'In', failed: 'Did not work out', out: 'Taken out again', discarded: 'You did not put it in' };
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
@@ -62,6 +63,7 @@ export class SelfWork {
     this.nightly = !!r.nightly;
     this.nightUsd = r.nightUsd || 1.5;
     this.autoApply = r.autoApply !== false;
+    this.money = r.money || null;
     this.ideas = await api('/api/self/ideas').catch(() => null);
   }
 
@@ -116,7 +118,8 @@ export class SelfWork {
     const ready = this.jobs.filter((j) => j.status === 'ready');
     const plans = this.jobs.filter((j) => j.status === 'plan' && ['waiting', 'going'].includes(j.plan?.state));
     const trying = this.jobs.filter((j) => j.status === 'applied' && j.trial && !j.trial.done);
-    const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready' && !plans.includes(j) && !trying.includes(j)).slice(0, 12);
+    const built = this.jobs.filter((j) => j.status === 'applied' && !trying.includes(j)).sort((a, b) => (b.applied?.at || 0) - (a.applied?.at || 0));
+    const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready' && j.status !== 'applied' && !plans.includes(j) && !trying.includes(j)).slice(0, 12);
     body.innerHTML = `
       ${now ? this.working(now) : ''}
       ${this.ideasWaiting()}
@@ -131,7 +134,9 @@ export class SelfWork {
       </form>
       ${this.ideasList()}
       ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
+      ${this.builtList(built)}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
+      ${this.moneyRow()}
       <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas you said yes to (or gives himself a checkup when one is due), and tells you in the morning. A fix waits for your yes.</span></span></label>
       <label class="self-night"><input type="checkbox" id="selfAuto" ${this.autoApply ? 'checked' : ''}><span><b>Put in his ideas by themselves</b><span class="self-quiet">Once you have said yes to one of his ideas, what he builds goes in when it passes all his checks and a second look, and he tells you. You can take any of it out again. Off: he asks you first each time.</span></span></label>
       ${this.book()}`;
@@ -346,7 +351,7 @@ export class SelfWork {
   }
 
   pastRow(j) {
-    const when = j.ended || j.started;
+    const when = (j.status === 'applied' && j.applied?.at) || j.ended || j.started;
     const w = j.status === 'applied' && j.watch;
     const watch = !w
       ? ''
@@ -361,10 +366,41 @@ export class SelfWork {
       : im.done
         ? `<span class="${im.verdict === 'helped' ? 'self-good' : im.verdict === 'unclear' ? 'self-quiet' : 'self-warn'}">${icon(im.verdict === 'helped' ? 'check' : 'chart')}A week later: ${esc(VERDICT[im.verdict] || im.verdict)}${im.text ? ` (${esc(im.text)})` : ''}</span>`
         : `<span class="self-quiet">In ${Math.max(1, Math.round((im.due - Date.now()) / 86400000))} day${Math.round((im.due - Date.now()) / 86400000) === 1 ? '' : 's'} he checks whether it helped</span>`;
+    const u = j.status === 'applied' && j.uses;
+    const days = u && !j.used ? Math.max(1, Math.ceil((u.since + 14 * 86400000 - Date.now()) / 86400000)) : 0;
+    const uses = !u
+      ? ''
+      : j.used
+        ? j.used.total
+          ? `<span class="self-good">${icon('check')}In two weeks you used it ${j.used.total} time${j.used.total === 1 ? '' : 's'}, on ${j.used.days} day${j.used.days === 1 ? '' : 's'}</span>`
+          : `<span class="self-warn">${icon('alert')}You have not used it in two weeks: he can take it out, or make it more use to you</span>`
+        : `<span class="self-quiet">In ${days} day${days === 1 ? '' : 's'} he looks at whether you use it</span>`;
+    const forHer = j.status === 'applied' && j.forHer ? `<span class="built-for">${esc(j.forHer)}</span>` : '';
+    const who = j.status !== 'applied' ? '' : `<span class="self-quiet">${esc(WHO[j.planOf ? 'plan' : j.origin] || '')}${j.applied?.auto ? ' · went in by itself' : ''}</span>`;
+    const thumb = j.status === 'applied' && j.pictures?.length ? `<img class="built-pic" src="/api/self/${esc(j.id)}/picture/${j.pictures[0]}" alt="" loading="lazy">` : '';
     const plan = j.status === 'plan' && j.plan ? `<span class="self-quiet">${j.plan.state === 'done' ? 'Every step is in' : `Stopped after ${j.plan.steps.filter((s) => s.state === 'applied').length} of ${j.plan.steps.length} steps`}</span>` : '';
-    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${plan}${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}</div>${
-      j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}Undo</button>` : ''
+    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${plan}${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${forHer}${who}${uses}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}${thumb}</div>${
+      j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}${j.used && !j.used.total ? 'Take it out' : 'Undo'}</button>` : ''
     }</li>`;
+  }
+
+  // Everything he has built into himself that is in now, newest first: what she notices, where it came from,
+  // whether she uses it, a picture, and a way to take it out.
+  builtList(built) {
+    if (!built.length) return '';
+    const first = Math.min(...built.map((j) => j.applied?.at || j.ended || Date.now()));
+    return `<h3 class="self-h" id="selfBuilt">What he has built into himself <span class="self-quiet">${built.length} thing${built.length === 1 ? '' : 's'} since ${esc(new Date(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span></h3><ul class="self-past self-built">${built
+      .slice(0, 30)
+      .map((j) => this.pastRow(j))
+      .join('')}</ul>`;
+  }
+
+  // His building money: what working on himself may spend in a day, apart from talking to her.
+  moneyRow() {
+    const m = this.money;
+    if (!m) return '';
+    const opts = [1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${Math.round(m.cap) === v ? 'selected' : ''}>$${v} a day</option>`).join('');
+    return `<label class="self-night self-money"><span><b>His building money</b><span class="self-quiet">What working on himself may spend in a day (checkups, his ideas, fixes): $${m.spent.toFixed(2)} of $${m.cap.toFixed(2)} today. The rest of the day’s budget always stays for talking with you.</span></span><select id="selfMoney" aria-label="His building money a day">${opts}${[1, 2, 3, 4, 5].includes(Math.round(m.cap)) ? '' : `<option selected value="${m.cap}">$${m.cap} a day</option>`}<option value="0" ${m.cap === 0 ? 'selected' : ''}>None</option></select></label>`;
   }
 
   noticedRow(n, i, busy) {
@@ -462,6 +498,18 @@ export class SelfWork {
       f.onclick = () => this.playClip(f);
       f.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this.playClip(f));
     }
+    const money = $('#selfMoney');
+    if (money)
+      money.onchange = async () => {
+        try {
+          const r = await api('/api/self/settings', { dailyUsd: +money.value });
+          this.money = r.money || this.money;
+          toast(+money.value ? `Up to $${(+money.value).toFixed(0)} a day for working on himself` : 'He will not spend anything on working on himself');
+          this.render();
+        } catch (e) {
+          toast(e.message);
+        }
+      };
     const auto = $('#selfAuto');
     if (auto)
       auto.onchange = async () => {

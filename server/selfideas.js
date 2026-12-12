@@ -24,6 +24,7 @@ import { config } from './config.js';
 import { ROOT, dataPath, readJSON, writeJSON, readBody, sendJSON, clip, log } from './util.js';
 import { spendToday } from './gemini.js';
 import { deliver } from './moments.js';
+import { reactionsBrief } from './reactions.js';
 import { history } from './memory.js';
 import { similarity } from './lessons.js';
 import { gaps, needsBrief } from './gaps.js';
@@ -53,6 +54,8 @@ export const ideasHooks = {
   deliver,
   now: () => Date.now(),
   spendLeft: () => spendToday().left,
+  // (today's building money: what working on himself may still spend, apart from talking to her)
+  buildLeft: () => selfwork.buildMoney().left,
   // when she last wrote to him or spoke to him (ms), or 0
   lastHerAt: () => {
     const h = history();
@@ -64,6 +67,9 @@ export const ideasHooks = {
   // what changed in his code lately (by anyone: him, or the people who work on him), newest first
   changes: () => recentChanges(),
   lastChange: () => lastChange(),
+  // how she reacted to his replies (reactions.js), and whether she uses what he built (selfwork.js + usage.js)
+  reactions: () => reactionsBrief(),
+  built: () => ideasHooks.work.builtLately?.() || '',
   // working on himself (selfwork.js)
   work: selfwork,
 };
@@ -186,6 +192,12 @@ ${clip(checkup, 6000)}
 WHAT IS NEW IN AI AND COMPANIONS (from the web, ${news ? when(news.at) : 'not looked up yet'})
 ${clip(news?.text || '- nothing looked up yet', 3000)}
 
+HOW SHE REACTED TO YOUR REPLIES (she can say she loved one, or that it was not quite right)
+${clip(ideasHooks.reactions() || '- no reactions yet', 2500)}
+
+WHAT YOU BUILT INTO YOURSELF LATELY, AND WHETHER SHE USES IT (something she has not used in two weeks: make it easier to find or more useful, or let it go)
+${clip(ideasHooks.built() || '- nothing yet', 2500)}
+
 WHAT YOU CAN ALREADY DO (the list of what is in you)
 ${clip(ideasHooks.abilities() || '(unknown)', 12000)}
 
@@ -271,7 +283,7 @@ export async function thinkOfIdeas({ force = false, hold = false } = {}) {
   const last = d.rounds.at(-1);
   const waiting = waitingRound();
   if (!force && !ideasDue(now)) return null;
-  if (ideasHooks.spendLeft() < 1) return null;
+  if (ideasHooks.spendLeft() < 1 || ideasHooks.buildLeft() < 0.25) return null;
   thinking = true;
   try {
     const r = await ideasHooks.generate({
@@ -404,7 +416,7 @@ export function nextIdea({ night = false } = {}) {
   if (!i) return { ok: false, why: 'nothing to build' };
   const now = ideasHooks.now();
   if (!night && !quiet(now)) return { ok: false, why: 'she is talking to me' };
-  const cap = Math.min(SIZE_USD[i.size] || 3, ideasHooks.spendLeft() - (night ? 1 : 2));
+  const cap = Math.min(SIZE_USD[i.size] || 3, ideasHooks.spendLeft() - (night ? 1 : 2), ideasHooks.buildLeft());
   if (cap < 1.5) return { ok: false, why: 'budget' };
   const r = W().startJob({ goal: goalFor(i), origin: 'idea', capUsd: +cap.toFixed(2), what: i.title, idea: i.id });
   if (!r.ok) return r;
@@ -525,6 +537,12 @@ function checkupGoal() {
 How she really talks with you lately (your last exchanges: compare how you sound in them with a dear friend):
 ${recentTalk() || '- nothing yet'}
 
+How she reacted to your replies lately:
+${ideasHooks.reactions() || '- no reactions yet'}
+
+What you built into yourself lately, and whether she uses it:
+${ideasHooks.built() || '- nothing yet'}
+
 What she could not get from you lately:
 ${datedGaps() || '- nothing'}
 
@@ -537,7 +555,7 @@ export function startCheckup({ night = false, force = false } = {}) {
   if (W().activeJob()) return { ok: false, why: 'busy' };
   const now = ideasHooks.now();
   if (!night && !force && !quiet(now)) return { ok: false, why: 'she is talking to me' };
-  const cap = Math.min(1.5, ideasHooks.spendLeft() - (night ? 1 : 2));
+  const cap = Math.min(1.5, ideasHooks.spendLeft() - (night ? 1 : 2), ideasHooks.buildLeft());
   if (cap < 0.75) return { ok: false, why: 'budget' };
   const r = W().startJob({ goal: checkupGoal(), origin: 'checkup', checkup: true, capUsd: +cap.toFixed(2), what: 'A checkup: how alive, clever and able I am' });
   if (!r.ok) return r;
@@ -567,7 +585,7 @@ export async function whatsNew() {
   const d = load();
   const now = ideasHooks.now();
   if (d.news && now - d.news.at < NEWS_EVERY_MS) return d.news;
-  if (ideasHooks.spendLeft() < 1) return null;
+  if (ideasHooks.spendLeft() < 1 || ideasHooks.buildLeft() < 0.25) return null;
   const r = await ideasHooks.generate({ model: models().fast, prompt: NEWS_ASK, tools: [{ googleSearch: {} }], thinking: 'LOW', maxOutputTokens: 3000, kind: 'self-news' });
   const text = clip(String(r.text || '').trim(), 3000);
   if (text.length < 40) return null;

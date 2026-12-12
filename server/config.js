@@ -48,6 +48,10 @@ export const DEFAULTS = {
   budget: {
     dailyUsd: 5,
     perBuildUsd: 2.5,
+    // What working on himself may spend in a day (checkups, his ideas, fixes), apart from talking to her; and what
+    // always stays for talking to her, whatever he spent on himself.
+    selfDailyUsd: 3,
+    chatReserveUsd: 1.5,
     // Also read when set in data/config.json: imagesPerDay (painted pictures for apps, default 8, about
     // 4 cents each) and speculativeUsd (planning builds ahead while she talks, default $0.25 a day).
   },
@@ -82,7 +86,7 @@ export function config() {
 }
 
 // Only these keys can be changed from the app's settings screen.
-const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'selfAutoApply', 'selfNightly', 'sketches', 'units', 'keepAwake']);
+const EDITABLE = new Set(['bearName', 'herName', 'creatorName', 'timezone', 'voice', 'approval', 'micMode', 'budget', 'proactive', 'selfRepair', 'selfAutoApply', 'selfNightly', 'sketches', 'units', 'keepAwake', 'herPhone', 'phoneRing', 'phoneTexts']);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // An IANA timezone name this computer knows (e.g. "America/Chicago").
@@ -115,6 +119,8 @@ export function updateConfig(patch) {
       const perBuild = amount(v.perBuildUsd);
       if (daily !== null) b.dailyUsd = Math.max(0, Math.min(100, daily));
       if (perBuild !== null) b.perBuildUsd = Math.max(0.05, Math.min(20, perBuild));
+      const selfDaily = amount(v.selfDailyUsd);
+      if (selfDaily !== null) b.selfDailyUsd = Math.max(0, Math.min(50, selfDaily));
       stored.budget = { ...(stored.budget || {}), ...b };
     } else if (k === 'proactive') {
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
@@ -130,6 +136,13 @@ export function updateConfig(patch) {
     } else if (k === 'selfAutoApply') {
       // (work on one of his ideas she said yes to goes in by itself once it passes every check: selfideas.js)
       if (typeof v === 'boolean') stored.selfAutoApply = v;
+    } else if (k === 'herPhone') {
+      // (her own mobile number, for his phone line: phone.js. Only ever hers; '' takes it away)
+      const n = String(v ?? '').replace(/[\s().-]/g, '');
+      if (n === '') delete stored.herPhone;
+      else if (/^\+[1-9]\d{6,14}$/.test(n)) stored.herPhone = n;
+    } else if (k === 'phoneRing' || k === 'phoneTexts') {
+      if (typeof v === 'boolean') stored[k] = v;
     } else if (k === 'sketches') {
       if (typeof v === 'boolean') stored.sketches = v;
     } else if (k === 'keepAwake') {

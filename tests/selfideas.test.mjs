@@ -289,6 +289,8 @@ test('his checkup: he looks at himself (only looking), and what he found, with w
   left = 5;
   memory.addTurn('user', 'tell me something nice about winter');
   memory.addTurn('bear', 'Snow makes everything quiet, like the world is holding its breath.');
+  ideas.ideasHooks.reactions = () => 'In the last 30 days she loved 3 of your replies and found 2 not quite right (too long 2).';
+  ideas.ideasHooks.built = () => '- A tide clock (15 days ago): she has NOT used it once';
   const started = work.started.length;
   const r = await ideas.ownWork();
   assert.deepEqual(r, { ok: true, started: 'checkup' }, 'a checkup comes before a new list');
@@ -298,6 +300,7 @@ test('his checkup: he looks at himself (only looking), and what he found, with w
   assert.equal(o.origin, 'checkup');
   assert.ok(o.capUsd <= 1.5);
   assert.match(o.goal, /She: tell me something nice about winter\nYou: Snow makes everything quiet/, 'how she really talks with him');
+  assert.match(o.goal, /How she reacted to your replies lately:\nIn the last 30 days she loved 3[\s\S]*A tide clock \(15 days ago\): she has NOT used it once/);
   const j = work.jobs.at(-1);
   work.busy = j;
   assert.equal((await ideas.ownWork()).why, 'busy', 'nothing else while it runs');
@@ -327,6 +330,8 @@ test('his checkup: he looks at himself (only looking), and what he found, with w
   const q = asked.slice(before).find((x) => x.kind === 'self-ideas');
   assert.match(q.prompt, /YOUR LATEST CHECKUP[\s\S]*I stand too still[\s\S]*body 2[\s\S]*\[body 2\/5\] I stand perfectly still for seconds at a time\. \(evidence: clip 1: no movement for 4\.2 s\)/);
   assert.match(q.prompt, /WHAT IS NEW IN AI[\s\S]*more feeling in its voice/);
+  assert.match(q.prompt, /HOW SHE REACTED TO YOUR REPLIES[^\n]*\nIn the last 30 days she loved 3/);
+  assert.match(q.prompt, /WHAT YOU BUILT INTO YOURSELF LATELY, AND WHETHER SHE USES IT[^\n]*\n- A tide clock/);
   assert.match(q.prompt, /At least two ideas make you more alive; cover at least four areas; complaints are only one source/);
   assert.match(q.system, /better in every way: more alive/);
   const s = ideas.ideasState();

@@ -78,6 +78,13 @@ working on him. It is the same recipe every one of his abilities so far was buil
 - How he talks: a change to his instructions or replies is checked by the conversation checks; add a case to
   `evals/talk-cases.json` for what should stay true.
 
+## So you can tell whether she uses it
+
+Two weeks after something you built goes in, you look at how often she used it (server/usage.js). It is counted by
+what it adds: a tool wired into brain.js (`case 'your_tool':`), a route in the server (`'/api/your-thing'`), or a
+screen in the app (`id="sheetYourThing"` opened with `openSheet('sheetYourThing')`). Build new abilities in those
+shapes, or nobody can tell whether she uses them.
+
 ## A proposal (for what you cannot change)
 
 The files that keep his self-programming safe (`server/selfwork.js`, `server/selfideas.js`, this recipe, the

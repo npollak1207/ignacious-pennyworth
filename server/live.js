@@ -21,6 +21,7 @@ import { milestonesSoon } from './milestones.js';
 import { callItem } from './moments.js';
 import { herDoc, readDoc } from './docs.js';
 import { practising } from './modes.js';
+import { VoiceCheck } from './voiceid.js';
 
 // Live models that refused enableAffectiveDialog (learned at runtime, kept until restart).
 const noAffective = new Set();
@@ -101,6 +102,8 @@ export class LiveSession {
     this.userTx = '';
     this.bearTx = '';
     this.turns = [];
+    // (whether it sounds like her, if she taught him her voice: voiceid.js)
+    this.voiceCheck = new VoiceCheck();
     this.reconnects = 0;
     // When her words last came in, until his voice answers them (how long she waits for him, on a call).
     this.herAt = 0;
@@ -326,10 +329,31 @@ export class LiveSession {
     }
   }
 
+  // After each thing said: if two turns in a row clearly sound like someone else, he is told quietly (and again
+  // when it is her). Only when she taught him her voice (voiceid.js).
+  whoIsTalking() {
+    let changed = null;
+    try {
+      changed = this.voiceCheck.endTurn();
+    } catch {}
+    if (!changed || !this.session) return;
+    const c = config();
+    const name = c.herName || 'her';
+    const text =
+      changed === 'other'
+        ? `[Context update, not words from ${name}; don't reply to it, and don't mention it unless it fits: the voice talking now does not sound like ${name}'s (she taught you her voice). Be warm and friendly with whoever it is, but keep her private things to yourself (her messages, reminders, plans, health, money, what she has told you) until it sounds like her again or she says it is her.]`
+        : `[Context update, not words from ${name}; don't reply to it: it sounds like ${name} again.]`;
+    log('voice check', changed === 'other' ? 'someone else is talking' : 'her again');
+    try {
+      this.session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }], turnComplete: false });
+    } catch {}
+  }
+
   flushTurn() {
     const u = this.userTx.trim();
     const b = this.bearTx.trim();
     if (u) {
+      this.whoIsTalking();
       addTurn('user', u, { via: 'voice', newTurn: true, media: this.herMedia.splice(0) });
       // (she could not hear him, or he got something wrong: counted for his work on himself, never kept as words)
       noteCallWords(u);
@@ -571,6 +595,9 @@ export class LiveSession {
       if (!this.ready || !this.session || !this.active) return; // drop audio while (re)connecting or warm
       try {
         this.session.sendRealtimeInput({ audio: { data: Buffer.from(data).toString('base64'), mimeType: 'audio/pcm;rate=16000' } });
+      } catch {}
+      try {
+        this.voiceCheck.push(data);
       } catch {}
       return;
     }

@@ -138,6 +138,21 @@ export async function offerSetup({ now = Date.now() } = {}) {
   });
 }
 
+// Once, a day or more after the offer: if her Google account is still not connected (and she did not skip it), a
+// note that says plainly what it would let him do, and where to tap. Most of what he can do for her day waits on it.
+export async function nudgeGoogle({ now = Date.now() } = {}) {
+  const d = load();
+  if (d.googleNudgedAt || !d.offeredAt || now - Date.parse(d.offeredAt) < 86400_000) return null;
+  if (!googleConfigured() || googleConnected() || (d.skipped || []).includes('google')) return null;
+  writeJSON(FILE(), { ...d, googleNudgedAt: new Date(now).toISOString() });
+  return setupHooks.deliver({
+    kind: 'note',
+    text: 'One thing would let me help you much more: your Google account. With it I can see your calendar for your morning news, write emails for you to send, find things in your Drive, keep your Google Tasks in step and look at photos you pick. It has to be done on the Mac (Google only allows it there): Settings, Her Google account, Connect. It takes a minute, and you choose each part.',
+    action: { type: 'ask', label: 'Show me how', text: 'How do I connect my Google account to you?' },
+  });
+}
+
 export function initSetup() {
   routine('setup-offer', { at: '10:00', windowMin: 11 * 60, enabled: () => !load().offeredAt, run: () => offerSetup() });
+  routine('setup-google', { at: '11:15', windowMin: 9 * 60, enabled: () => !load().googleNudgedAt, run: () => nudgeGoogle() });
 }

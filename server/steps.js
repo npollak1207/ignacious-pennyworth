@@ -78,6 +78,7 @@ const LABELS = {
   start_cooking: (a) => `Putting up the recipe: ${q(a.title, 32)}`,
   cooking_step: (a) => ({ next: 'Next step', back: 'Back a step', repeat: 'Reading it again', goto: `Step ${+a.n || ''}`, ingredients: 'The ingredients', stop: 'Putting the recipe away' })[a.go] || 'The recipe',
   self_ideas: () => 'Thinking about what to build into myself',
+  phone_her: (a) => (a?.how === 'call' ? 'Ringing your phone' : 'Texting your phone'),
   on_this_day: () => 'Looking back',
 };
 // These show themselves (or say nothing worth a line).

@@ -1618,3 +1618,22 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .cu-found li { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.4; }
 .cu-found li b { font-weight: 600; font-size: 12.5px; color: var(--brass-text); }
 .cu-found li small { color: var(--ink-2); font-size: 12.5px; }
+/* What he has built into himself: what she notices, a picture, whether she uses it. */
+.self-built .built-for { display: block; font-size: 14px; line-height: 1.4; margin: 2px 0; }
+.self-built .built-pic { display: block; width: auto; max-width: 70%; height: 84px; object-fit: cover; margin-top: 6px; border-radius: 8px; border: 1px solid var(--line); }
+.self-money select { flex: none; align-self: center; font: inherit; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--card, #fff); color: inherit; }
+/* Under his replies in the chat: she loved it, or it was not quite right (and why). */
+.msg-tools { flex-wrap: wrap; }
+.msg-tools button { white-space: nowrap; }
+@media (max-width: 520px) { .msg-tools button { padding: 0 8px; } }
+.msg-tools button.react-on { color: var(--forest); background: rgba(61, 90, 70, .1); }
+.msg-tools button.react-on[data-act='love'] .ic { fill: currentColor; }
+.msg-tools button.react-on.off { color: var(--brass-text); background: rgba(150, 110, 40, .1); }
+/* (a reply she reacted to keeps its buttons showing, so she can see what she said about it) */
+.msg.his:has(.react-on) .msg-tools { opacity: 1; }
+.msg-why { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.msg-why button { font: 500 12.5px/1 var(--sans); padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: inherit; }
+/* Teaching him her voice: the sentences she reads aloud. */
+.voice-teach { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); }
+.voice-teach .voice-line { margin: 6px 0; font-size: 16px; line-height: 1.45; }
+#phoneNumber { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; }

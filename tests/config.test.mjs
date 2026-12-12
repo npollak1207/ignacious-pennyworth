@@ -38,10 +38,28 @@ test('only editable keys are stored; strings are trimmed and clipped', () => {
 });
 
 test('budget values are clamped and junk is ignored', () => {
-  assert.deepEqual(updateConfig({ budget: { dailyUsd: 1000, perBuildUsd: 0 } }).budget, { dailyUsd: 100, perBuildUsd: 0.05 });
-  assert.deepEqual(updateConfig({ budget: { dailyUsd: -5, perBuildUsd: 99 } }).budget, { dailyUsd: 0, perBuildUsd: 20 });
-  assert.deepEqual(updateConfig({ budget: { dailyUsd: '7.5', perBuildUsd: 'lots' } }).budget, { dailyUsd: 7.5, perBuildUsd: 20 });
-  assert.deepEqual(updateConfig({ budget: { perBuildUsd: 2 } }).budget, { dailyUsd: 7.5, perBuildUsd: 2 }, 'a partial patch keeps the other value');
+  const rest = { selfDailyUsd: 3, chatReserveUsd: 1.5 };
+  assert.deepEqual(updateConfig({ budget: { dailyUsd: 1000, perBuildUsd: 0 } }).budget, { ...rest, dailyUsd: 100, perBuildUsd: 0.05 });
+  assert.deepEqual(updateConfig({ budget: { dailyUsd: -5, perBuildUsd: 99 } }).budget, { ...rest, dailyUsd: 0, perBuildUsd: 20 });
+  assert.deepEqual(updateConfig({ budget: { dailyUsd: '7.5', perBuildUsd: 'lots' } }).budget, { ...rest, dailyUsd: 7.5, perBuildUsd: 20 });
+  assert.deepEqual(updateConfig({ budget: { perBuildUsd: 2 } }).budget, { ...rest, dailyUsd: 7.5, perBuildUsd: 2 }, 'a partial patch keeps the other value');
+  // his building money: 0 to 50 a day
+  assert.equal(updateConfig({ budget: { selfDailyUsd: 80 } }).budget.selfDailyUsd, 50);
+  assert.equal(updateConfig({ budget: { selfDailyUsd: -1 } }).budget.selfDailyUsd, 0);
+  assert.equal(updateConfig({ budget: { selfDailyUsd: 'lots' } }).budget.selfDailyUsd, 0, 'junk is ignored');
+  assert.equal(updateConfig({ budget: { selfDailyUsd: 2.5 } }).budget.selfDailyUsd, 2.5);
+});
+
+test('her phone number: an international number only; empty takes it away; the phone switches are booleans', () => {
+  assert.equal(updateConfig({ herPhone: '+1 (515) 555-0123' }).herPhone, '+15155550123');
+  for (const bad of ['5155550123', '+0123456789', '+1 call me', '+1234', 'x'.repeat(30), 42]) {
+    assert.equal(updateConfig({ herPhone: bad }).herPhone, '+15155550123', String(bad));
+  }
+  assert.equal(updateConfig({ herPhone: '+44 7700 900123' }).herPhone, '+447700900123');
+  assert.equal(updateConfig({ herPhone: '' }).herPhone, undefined);
+  assert.equal(updateConfig({ phoneRing: false }).phoneRing, false);
+  assert.equal(updateConfig({ phoneRing: 'no' }).phoneRing, false, 'not a boolean: unchanged');
+  assert.equal(updateConfig({ phoneTexts: true }).phoneTexts, true);
 });
 
 test('proactive: booleans only, morningAt must be HH:MM', () => {

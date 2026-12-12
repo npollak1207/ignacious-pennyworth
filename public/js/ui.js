@@ -75,6 +75,8 @@ export function lockSays(text) {
 
 export function openSheet(id) {
   const el = document.getElementById(id);
+  // (counted, so he knows whether she uses the screens he builds: server/usage.js; just the screen's id)
+  if (el.dataset.open !== '1') fetch('/api/use', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sheet: id }), keepalive: true }).catch(() => {});
   el.hidden = false;
   el.dataset.open = '1';
   return el;
