@@ -1,5 +1,6 @@
 // His own ideas for himself (server/selfideas.js): every few days he thinks of things to build into himself from
-// what she needed and could not get; she says yes to all, some or none; he builds them one at a time on his own
+// what she needed and could not get; he decides on them himself (the last tests), or, with selfIdeasAsk on (the
+// tests before them), she says yes to all, some or none; he builds them one at a time on his own
 // (only when she is not talking to him, within the day's budget), and work on an idea she said yes to goes in by
 // itself once it passes every check and the reviewer agrees (or waits for her, if she switched that off). A model
 // and working on himself are stand-ins here; the real pieces of work are in selfwork.test.mjs.
@@ -13,6 +14,8 @@ const gaps = await load('server/gaps.js');
 const brain = await load('server/brain.js');
 const { updateConfig, config } = await load('server/config.js');
 const memory = await load('server/memory.js');
+// (asked first: the tests up to the last few are about her yes; he decides himself in the last ones)
+updateConfig({ selfIdeasAsk: true });
 
 let now = Date.parse('2026-12-14T10:00:00Z');
 const told = [];
@@ -375,4 +378,101 @@ test('a list he thought of at night waits for the morning; a checkup a few days 
   assert.equal(told.length, said + 1, 'told in the morning');
   assert.match(told.at(-1).text, /• Hum while I think/);
   assert.equal(ideas._test.load().rounds.at(-1).held, undefined);
+});
+
+test('he decides on his own ideas: they go ahead without her yes, she hears what he will build and can say no to one he has not started', async () => {
+  updateConfig({ selfIdeasAsk: false });
+  // (everything before is done with)
+  for (const i of ideas._test.load().rounds.flatMap((r) => r.ideas)) if (['approved', 'proposed', 'working', 'ready'].includes(i.state)) i.state = 'declined';
+  now += 8 * 86400_000; // (a weekday morning, 10:00)
+  herAt = now - 60 * 60_000;
+  left = 5;
+  const before = asked.length;
+  reply = { ideas: [idea('Wave when she comes home', 'small', { area: 'body' }), idea('A bedtime story voice', 'large', { area: 'voice' }), idea('Sort her recipes', 'small')] };
+  const r = await ideas.thinkOfIdeas({ force: true });
+  assert.ok(r);
+  assert.deepEqual(r.ideas.map((i) => [i.title, i.state, i.mine]), [
+    ['Wave when she comes home', 'approved', true],
+    ['A bedtime story voice', 'approved', true],
+    ['Sort her recipes', 'approved', true],
+  ]);
+  assert.match(asked[before].prompt, /is yours to decide: what you choose is built without asking her first/);
+  assert.equal(ideas.ideasState().waiting, null, 'nothing waits for her');
+  assert.equal(ideas.ideasState().ownIdeas, true);
+  const note = told.at(-1);
+  assert.match(note.text, /I have decided to build these 3 things into myself:[\s\S]*• Wave when she comes home[\s\S]*If there is one you would rather I did not, just tell me\./);
+  assert.doesNotMatch(note.text, /Shall I/);
+
+  // he starts the first one on his own
+  const s = ideas.nextIdea();
+  assert.equal(s.ok, true);
+  assert.equal(work.started.at(-1).what, 'Wave when she comes home');
+  // she says no to one he has not started (and not to the one he is building: that one she can take out later)
+  const [wave, story, recipes] = r.ideas;
+  const no = ideas.answerIdeas({ skip: [recipes.id, wave.id] });
+  assert.equal(no.dropped, 1);
+  assert.equal(ideas._test.findIdea(recipes.id).state, 'declined');
+  assert.equal(ideas._test.findIdea(wave.id).state, 'working');
+  assert.equal(ideas._test.findIdea(story.id).state, 'approved', 'the others still go ahead');
+  // a big one: its plan goes ahead, the idea being decided already
+  assert.match(ideas._test.goalFor(ideas._test.findIdea(story.id)), /propose_plan: the idea is already decided, so the plan goes ahead/);
+
+  // finished and checked: in by itself, and she is told
+  const j = work.jobs.at(-1);
+  Object.assign(j, { status: 'ready', review: { ok: true }, forHer: 'I wave when you come home.', restart: false });
+  await ideas.ideaEnded(j);
+  assert.deepEqual(work.applied.at(-1), { id: j.id, auto: true });
+  assert.match(told.at(-1).text, /^I built something new into myself: I wave when you come home\. It passed all my checks/);
+
+  // his tool says so, and what he is told to say
+  const shown = await brain.executeTool('self_ideas', { action: 'show' }, () => {});
+  assert.equal(shown.you_decide, true);
+  assert.deepEqual(shown.waiting_for_her, []);
+});
+
+test('work on his own idea that touches logging in, her approvals or her privacy waits for her yes', async () => {
+  assert.equal(ideas.nextIdea().ok, true);
+  const j = work.jobs.at(-1);
+  assert.equal(j.what, 'A bedtime story voice');
+  Object.assign(j, { status: 'ready', review: { ok: true }, forHer: 'A story voice.', restart: false });
+  const was = ideas.ideasHooks.touchesSafety;
+  ideas.ideasHooks.touchesSafety = (x) => x.id === j.id;
+  const applied = work.applied.length;
+  await ideas.ideaEnded(j);
+  ideas.ideasHooks.touchesSafety = was;
+  assert.equal(work.applied.length, applied, 'not put in by itself');
+  assert.equal(work.announced.at(-1), j.id, 'she is asked');
+  const i = ideas._test.findIdea(j.idea);
+  assert.equal(i.state, 'ready');
+  assert.equal(ideas.ideasState().ideas.find((x) => x.id === i.id).safety, true);
+  // (and the tick does not put it in either)
+  await ideas.ideasTick();
+  assert.equal(work.applied.length, applied);
+
+  // what counts: lines added or taken away about logging in, approvals, privacy; not the file names
+  assert.deepEqual(
+    ideas.safetyLines(['--- a/server/index.js', '+++ b/server/index.js', '+  if (!isAuthed(req)) return;', '+  const wave = 1;', '-  if (privacyProblems(t).length) return;', ' unchanged isAuthed'].join('\n')),
+    ['+  if (!isAuthed(req)) return;', '-  if (privacyProblems(t).length) return;'],
+  );
+  assert.deepEqual(ideas.safetyLines('+ const x = passphraseLength;\n+ a skill needsApproval: true'), ['+ a skill needsApproval: true']);
+  // (nothing committed: nothing to look at; a change git cannot show: she decides; else what the change says)
+  assert.equal(await was({ id: 'x' }), false);
+  work.committedDiff = async () => {
+    throw new Error('bad revision');
+  };
+  assert.equal(await was({ id: 'x', commit: 'c1' }), true);
+  work.committedDiff = async () => '+++ b/server/x.js\n+ const wave = 1;';
+  assert.equal(await was({ id: 'x', commit: 'c1' }), false);
+  work.committedDiff = async () => '+  if (!isAuthed(req)) return;';
+  assert.equal(await was({ id: 'x', commit: 'c1' }), true);
+  delete work.committedDiff;
+});
+
+test('his instructions follow the switch: he decides himself, or asks her first', () => {
+  updateConfig({ selfIdeasAsk: false });
+  assert.match(brain.persona('text', {}), /You decide which to build yourself, without asking her/);
+  updateConfig({ selfIdeasAsk: true });
+  assert.match(brain.persona('text', {}), /She sees them as one list and says which you may build/);
+  updateConfig({ selfIdeasAsk: false });
+  assert.equal(config().selfIdeasAsk, false);
 });

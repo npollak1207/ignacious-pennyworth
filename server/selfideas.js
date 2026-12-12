@@ -10,15 +10,19 @@
 // what is new, what he can already do (the README's list) and what changed in his code lately. At least two ideas
 // make him more alive, and a list covers at least four areas. A better way of working on himself that needs the
 // files that keep his self-programming safe becomes a written proposal for the people who look after him.
-// She sees the list (in the day: one he thought of at night waits for the morning) and says yes to all, some or
-// none; she can also ask him for ideas, or for a checkup.
+// He decides on his own list: it goes ahead without asking her, and she hears what he is going to build (in the
+// day: a list he thought of at night is told in the morning, though he may start on it that night). She can say no
+// to any he has not started, take out any that went in, or ask him for ideas or a checkup. (With selfIdeasAsk on,
+// he asks her first instead, and she says yes to all, some or none.)
 //
 // Then he builds them one at a time, on his own: each is a piece of work in selfwork.js (by the recipe in
-// docs/building-on-me.md; a big one becomes a plan, and since she already said yes to the idea, its steps just go
-// ahead), within the day's budget, and in the day only when she has not talked to him for a while. Work on an idea
-// she said yes to goes in by itself once it passes every check and the reviewer agrees (unless she switched that
-// off), and she is told, with a way to take it out; if something new goes wrong after it, it comes out by itself
-// (selfwork.js). Work that fails is tried once more with what went wrong; then he tells her and moves on.
+// docs/building-on-me.md; a big one becomes a plan, and since the idea is already decided, its steps just go
+// ahead), within the day's budget, and in the day only when she has not talked to him for a while. The work goes
+// in by itself once it passes every check and the reviewer agrees (unless she switched that off), and she is told,
+// with a way to take it out; if something new goes wrong after it, it comes out by itself (selfwork.js). A change
+// that touches what keeps her safe (logins, her approvals, privacy) never goes in by itself: it waits for her yes,
+// and the files that keep his self-programming safe he cannot change at all. Work that fails is tried once more
+// with what went wrong; then he tells her and moves on.
 import { generate, models } from './workshop-ai.js';
 import { config } from './config.js';
 import { ROOT, dataPath, readJSON, writeJSON, readBody, sendJSON, clip, log } from './util.js';
@@ -70,10 +74,32 @@ export const ideasHooks = {
   // how she reacted to his replies (reactions.js), and whether she uses what he built (selfwork.js + usage.js)
   reactions: () => reactionsBrief(),
   built: () => ideasHooks.work.builtLately?.() || '',
+  // does a finished change touch what keeps her safe? (then it waits for her yes, whoever decided on the idea)
+  touchesSafety: (j) => touchesSafety(j),
   // working on himself (selfwork.js)
   work: selfwork,
 };
 const W = () => ideasHooks.work;
+// He decides on his own ideas, unless she switched on being asked first.
+const ownIdeas = () => config().selfIdeasAsk !== true;
+
+// What keeps her safe, in the lines a change adds or takes away: logging in, her approvals and confirmations,
+// privacy. (The sandboxes, permissions, passkeys and his self-programming are protected files he cannot change.)
+const SAFETY_WORDS = /\b(isAuthed|authed|passphrase|BEAR_PASSPHRASE|BEAR_LAN|set-cookie|cookie|csrf|needsApproval|needsConfirm|confirmed|approval|privacyProblems|privateWords|consent)\b/i;
+export function safetyLines(diff) {
+  return String(diff || '')
+    .split('\n')
+    .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l))
+    .filter((l) => SAFETY_WORDS.test(l));
+}
+async function touchesSafety(j) {
+  if (!j?.commit) return false; // (nothing committed: nothing can go in)
+  try {
+    return safetyLines(await W().committedDiff(j)).length > 0;
+  } catch {
+    return true; // (cannot tell: she decides)
+  }
+}
 
 let data = null;
 const load = () => (data ??= readJSON(FILE(), { rounds: [] }));
@@ -245,7 +271,7 @@ Each one:
 - is sized honestly: small (one tool or one screen), medium (a tool and a screen), large (several parts: you will do it in steps). At most two large.
 - self: you cannot change the files that keep your self-programming safe (server/selfwork.js, server/selfideas.js, docs/building-on-me.md, the sandboxes and the guard). For a better way of working on yourself that needs them, the idea is a proposal: you write it up as docs/proposals/<short-name>.md for the people who look after you (what to change, why, and how to check it) and set "proposal": true.
 - is not one of your earlier ideas, and not like one she said no to.
-
+{DECIDE}
 for_her: one warm, plain sentence about what she would notice (no technical words).
 why: the evidence, in a sentence.
 goal: your brief for yourself, like a good ticket: what to build, where it plugs in (the parts named in the list), how she uses it (in chat, by voice, on a screen), what to check (tests, and pictures at phone and wide sizes), and what not to touch.
@@ -268,9 +294,12 @@ async function tellRound(round) {
   const ideas = round.ideas;
   const shown = ideas.slice(0, 6).map((i) => `• ${clip(i.title, 60)}`);
   if (ideas.length > 6) shown.push(`• and ${ideas.length - 6} more`);
+  const mine = ideas.every((i) => i.mine);
   await ideasHooks.deliver({
     kind: 'note',
-    text: `I have been thinking about how to become more alive, cleverer and more use to you. I would like to build ${ideas.length === 1 ? 'this' : `these ${ideas.length} things`} into myself:\n${shown.join('\n')}\nShall I? Say yes to all, or pick.`,
+    text: mine
+      ? `I have been thinking about how to become more alive, cleverer and more use to you, and I have decided to build ${ideas.length === 1 ? 'this' : `these ${ideas.length} things`} into myself:\n${shown.join('\n')}\nI will do them one at a time and tell you as each one goes in. If there is one you would rather I did not, just tell me.`
+      : `I have been thinking about how to become more alive, cleverer and more use to you. I would like to build ${ideas.length === 1 ? 'this' : `these ${ideas.length} things`} into myself:\n${shown.join('\n')}\nShall I? Say yes to all, or pick.`,
     action: { type: 'open_self', ideas: true },
   });
 }
@@ -289,7 +318,7 @@ export async function thinkOfIdeas({ force = false, hold = false } = {}) {
     const r = await ideasHooks.generate({
       model: c.models?.selfIdeas || models().big,
       system: SYSTEM(c),
-      prompt: `${material(now)}\n\n${ASK}`,
+      prompt: `${material(now)}\n\n${ASK.replace('{DECIDE}', ownIdeas() ? '- is yours to decide: what you choose is built without asking her first (she hears about it, can say no to any you have not started, and can take any out again), so choose only what you are sure she would want.\n' : '')}`,
       thinking: 'HIGH',
       json: true,
       maxOutputTokens: 12000,
@@ -317,7 +346,9 @@ export async function thinkOfIdeas({ force = false, hold = false } = {}) {
       const area = selfwork.AREAS.includes(x.area) ? x.area : 'abilities';
       // (a better way of working on himself that needs his protected files: he writes it up for the people who look after him)
       const proposal = x.proposal === true || (area === 'self' && /server\/self(work|ideas)\.js|building-on-me|self-guard|sandbox/.test(goal));
-      ideas.push({ id: newId('i'), title, area, forHer, why: clip(String(x?.why || ''), 400), goal, size: proposal ? 'small' : size, ...(proposal ? { proposal: true } : {}), state: 'proposed', tries: 0 });
+      // (his own decision, unless she asked to be asked first)
+      const decided = ownIdeas() ? { state: 'approved', mine: true, approvedAt: now } : { state: 'proposed' };
+      ideas.push({ id: newId('i'), title, area, forHer, why: clip(String(x?.why || ''), 400), goal, size: proposal ? 'small' : size, ...(proposal ? { proposal: true } : {}), ...decided, tries: 0 });
       if (ideas.length >= 8) break;
     }
     if (!ideas.length) {
@@ -327,7 +358,8 @@ export async function thinkOfIdeas({ force = false, hold = false } = {}) {
     // (an old list she never answered: those ideas are let go)
     if (waiting) for (const i of waiting.ideas) if (i.state === 'proposed') i.state = 'expired';
     if (waiting) waiting.answeredAt = now;
-    const round = { id: newId('r'), at: now, ideas, ...(hold ? { held: true } : {}) };
+    // (a list he decided on himself is not waiting for her answer)
+    const round = { id: newId('r'), at: now, ideas, ...(ideas.every((i) => i.mine) ? { answeredAt: now, mine: true } : {}), ...(hold ? { held: true } : {}) };
     d.rounds.push(round);
     save();
     log('ideas for myself', ideas.map((i) => i.title).join('; '));
@@ -343,10 +375,18 @@ export async function thinkOfIdeas({ force = false, hold = false } = {}) {
 }
 
 // ---------- her answer ----------
-// build: ids, or 'all' (of the list waiting for her); skip: ids she does not want.
+// build: ids, or 'all' (of the list waiting for her); skip: ids she does not want (one he decided on himself and
+// has not started yet is let go too).
 export function answerIdeas({ build = [], skip = [] } = {}) {
   const r = waitingRound() || load().rounds.at(-1);
   if (!r) return { ok: false, error: 'I have no ideas waiting for you.' };
+  let dropped = 0;
+  for (const i of allIdeas())
+    if ((Array.isArray(skip) ? skip : []).map(String).includes(i.id) && i.state === 'approved') {
+      i.state = 'declined';
+      i.declinedAt = ideasHooks.now();
+      dropped++;
+    }
   const yes = build === 'all' ? r.ideas.filter((i) => i.state === 'proposed').map((i) => i.id) : (Array.isArray(build) ? build : []).map(String);
   const no = (Array.isArray(skip) ? skip : []).map(String);
   let n = 0;
@@ -362,14 +402,14 @@ export function answerIdeas({ build = [], skip = [] } = {}) {
   }
   save();
   if (n) setTimeout(() => nextIdea(), 0).unref?.();
-  return { ok: true, approved: n, ideas: r.ideas.map(publicIdea) };
+  return { ok: true, approved: n, dropped, ideas: r.ideas.map(publicIdea) };
 }
 
 // ---------- building them, one at a time ----------
 const quiet = (now) => now - ideasHooks.lastHerAt() >= QUIET_MS;
 // What he tells himself about an idea (and what went wrong the last time, if it is a second try).
 const goalFor = (i) =>
-  `${i.proposal ? 'This is a proposal, not a change: the files it is about keep your self-programming safe, and you cannot change them. Write it up as docs/proposals/<short-name>.md for the people who look after you: what to change and where, why (your evidence), how to check it, and what could go wrong. Change nothing else.\n\n' : ''}${i.goal}\n\nWhat she will notice (as you told her): ${i.forHer}\nWhy: ${i.why || '(see above)'}\nSize: ${i.size}${i.size === 'large' ? ' (if it is too big for one go, propose_plan: she already said yes to the idea, so the plan goes ahead without asking her again)' : ''}.${
+  `${i.proposal ? 'This is a proposal, not a change: the files it is about keep your self-programming safe, and you cannot change them. Write it up as docs/proposals/<short-name>.md for the people who look after you: what to change and where, why (your evidence), how to check it, and what could go wrong. Change nothing else.\n\n' : ''}${i.goal}\n\nWhat she will notice (as you told her): ${i.forHer}\nWhy: ${i.why || '(see above)'}\nSize: ${i.size}${i.size === 'large' ? ` (if it is too big for one go, propose_plan: ${i.mine ? 'the idea is already decided' : 'she already said yes to the idea'}, so the plan goes ahead without asking her again)` : ''}.${
     i.lastTry ? `\n\nYou tried this before and it did not work out: ${i.lastTry}\nLearn from that: find a smaller, surer way.` : ''
   }`;
 
@@ -443,13 +483,16 @@ export async function ideaEnded(j) {
   }
   if (j.status === 'ready') {
     i.readyAt = ideasHooks.now();
-    if (config().selfAutoApply !== false && j.review?.ok === true) {
+    // (a change that touches logins, her approvals or privacy waits for her yes, however good it looks)
+    const safety = await ideasHooks.touchesSafety(j);
+    if (safety) i.safety = true;
+    if (config().selfAutoApply !== false && j.review?.ok === true && !safety) {
       i.state = 'ready';
       i.auto = true;
       save();
       return putIn(i, j);
     }
-    // (she switched putting in by itself off, or the reviewer could not be reached: she decides)
+    // (she switched putting in by itself off, the reviewer could not be reached, or it touches her safety: she decides)
     i.state = 'ready';
     save();
     return W().announceJob(j.id);
@@ -490,7 +533,7 @@ async function putIn(i, j) {
   await ideasHooks
     .deliver({
       kind: 'note',
-      text: `${more ? 'I put in' : 'I built something you said yes to:'} ${what} It passed all my checks and a second look, so it is in now${more ? '; the next step is under way' : ''}. If you would rather not have it, you can take it out in Working on himself.`,
+      text: `${more ? 'I put in' : i.mine ? 'I built something new into myself:' : 'I built something you said yes to:'} ${what} It passed all my checks and a second look, so it is in now${more ? '; the next step is under way' : ''}. If you would rather not have it, you can take it out in Working on himself.`,
       action: { type: 'open_self', jobId: j.id },
     })
     .catch(() => {});
@@ -620,8 +663,8 @@ export async function ownWork({ night = false } = {}) {
 }
 
 // ---------- what she sees ----------
-const STATE_WORDS = { proposed: 'waiting for her', approved: 'she said yes; not built yet', declined: 'she said no', expired: 'she never answered', working: 'being built', ready: 'built, waiting for her', in: 'built and in', failed: 'did not work out', out: 'taken out again', discarded: 'built, but she did not want it in' };
-export const publicIdea = (i) => ({ id: i.id, title: i.title, area: i.area || null, proposal: !!i.proposal, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, at: i.approvedAt || null, inAt: i.inAt || null });
+const STATE_WORDS = { proposed: 'waiting for her', approved: 'decided; not built yet', declined: 'she said no', expired: 'she never answered', working: 'being built', ready: 'built, waiting for her', in: 'built and in', failed: 'did not work out', out: 'taken out again', discarded: 'built, but she did not want it in' };
+export const publicIdea = (i) => ({ id: i.id, title: i.title, area: i.area || null, proposal: !!i.proposal, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, mine: !!i.mine, safety: !!i.safety, at: i.approvedAt || null, inAt: i.inAt || null });
 export function ideasState() {
   sync();
   const r = waitingRound();
@@ -642,6 +685,7 @@ export function ideasState() {
     ideas: later.map(publicIdea),
     thinking,
     autoApply: config().selfAutoApply !== false,
+    ownIdeas: ownIdeas(),
     checkup: c ? { at: c.at, job: c.job, summary: c.summary, scores: c.scores, findings: c.findings.slice(0, 12) } : null,
     checkingUp: !!load().checkupStarted,
   };
@@ -651,7 +695,7 @@ export function ideasState() {
 export const selfIdeasDeclaration = {
   name: 'self_ideas',
   description:
-    'Your own ideas for building into yourself (your code: being more alive, cleverer, new abilities, screens, fixes), as opposed to skill_ideas (small apps). show: what you would like to build, how the ones she said yes to are going, and your last checkup. think: think of new ones now (when she asks what you would like to get better at, or what you could add to yourself). checkup: look at yourself in every area now (your body, voice, how you talk, your screens), then think of ideas from it (takes a while). build: she says yes (ids, or all). skip: she does not want these (ids).',
+    'Your own ideas for building into yourself (your code: being more alive, cleverer, new abilities, screens, fixes), as opposed to skill_ideas (small apps). show: what you would like to build, how the ones she said yes to are going, and your last checkup. think: think of new ones now (when she asks what you would like to get better at, or what you could add to yourself); you decide which to build yourself, she just hears about them. checkup: look at yourself in every area now (your body, voice, how you talk, your screens), then think of ideas from it (takes a while). skip: she does not want these (ids): ones you have not started are let go. build: only when you asked her first and she says yes (ids, or all).',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -669,7 +713,13 @@ export async function runSelfIdeasTool(name, args = {}) {
   if (args.action === 'think') {
     const r = await thinkOfIdeas({ force: true });
     if (!r) return { ok: false, error: thinking ? 'You are already thinking about it.' : 'Nothing new came to you just now (or today’s budget is used up).' };
-    return { ok: true, ideas: r.ideas.map(brief), note: 'Tell her the ideas in a sentence each and ask which she would like; a note with the list is in her notices too.' };
+    return {
+      ok: true,
+      ideas: r.ideas.map(brief),
+      note: r.mine
+        ? 'You decided to build these yourself, one at a time. Tell her in a sentence or two what you are going to build and why it will be nice for her; she can say no to any (skip). A note with the list is in her notices too.'
+        : 'Tell her the ideas in a sentence each and ask which she would like; a note with the list is in her notices too.',
+    };
   }
   if (args.action === 'checkup') {
     const r = startCheckup({ force: true });
@@ -680,10 +730,10 @@ export async function runSelfIdeasTool(name, args = {}) {
     const ids = (Array.isArray(args.ids) ? args.ids : []).map(String);
     const r = args.action === 'build' ? answerIdeas({ build: args.all ? 'all' : ids }) : answerIdeas({ skip: ids });
     if (!r.ok) return r;
-    return { ok: true, approved: r.approved, note: r.approved ? 'You build them one at a time, on your own, and tell her as each one goes in (she can take any of them out again).' : 'Noted: you will not offer those again.' };
+    return { ok: true, approved: r.approved, dropped: r.dropped, note: r.approved ? 'You build them one at a time, on your own, and tell her as each one goes in (she can take any of them out again).' : 'Noted: you will not build those, or offer them again.' };
   }
   const s = ideasState();
-  return { ok: true, waiting_for_her: s.waiting?.ideas.map(brief) || [], building: s.ideas.map(brief), puts_in_by_itself: s.autoApply, last_checkup: s.checkup ? { summary: s.checkup.summary, scores: s.checkup.scores } : null };
+  return { ok: true, waiting_for_her: s.waiting?.ideas.map(brief) || [], building: s.ideas.map(brief), you_decide: s.ownIdeas, puts_in_by_itself: s.autoApply, last_checkup: s.checkup ? { summary: s.checkup.summary, scores: s.checkup.scores } : null };
 }
 
 // ---------- routes ----------

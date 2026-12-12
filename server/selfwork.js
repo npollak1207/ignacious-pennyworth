@@ -2054,7 +2054,7 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
     ...(what ? { what: clip(String(what).replace(/\s+/g, ' ').trim(), 160) } : {}),
     // (a step of a plan she said yes to: the plan's piece of work, and which step)
     ...(planOf ? { planOf, step } : {}),
-    // (one of his own ideas she said yes to: ideas.js follows it, and may put it in without asking again)
+    // (one of his own ideas: selfideas.js follows it, and may put it in without asking her)
     ...(idea ? { idea: String(idea).slice(0, 40) } : {}),
     // (a checkup: he looks at himself and reports; he changes nothing)
     ...(checkup ? { checkup: true } : {}),
@@ -2371,7 +2371,7 @@ export async function applyJob(id, { trial = false, auto = false } = {}) {
       if (j.trial && !j.trial.done) j.trial.done = 'kept';
       await git(['branch', '-D', j.branch]).catch(() => {});
     }
-    feed(j, 'note', trial ? 'put in, to try for a day' : auto ? 'put in by itself (one of my ideas she said yes to)' : 'put in');
+    feed(j, 'note', trial ? 'put in, to try for a day' : auto ? 'put in by itself (one of my own ideas)' : 'put in');
     log(trial ? 'put a change to myself in, for a day' : 'put a change to myself in', j.title, commit.slice(0, 7));
     const out = { ok: true, restart: false };
     if (j.restart) Object.assign(out, restartMe(j, commit, 'apply'));
@@ -2910,6 +2910,13 @@ export function usedCheck(now = Date.now()) {
     }
   }
 }
+// What a finished piece of work changes, as a diff (for selfideas.js: a change that touches her safety waits for
+// her yes). Throws when git cannot show it.
+export async function committedDiff(j) {
+  if (!j?.commit) return '';
+  return git(['diff', '-U0', j.base || `${j.commit}^`, j.commit], REPO);
+}
+
 // What he built lately and how much she used it, for his checkups and ideas.
 export function builtLately(now = Date.now(), days = 60) {
   return load()
@@ -3088,6 +3095,7 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
         nightUsd: nightCap(),
         money: buildMoney(),
         autoApply: config().selfAutoApply !== false,
+        ideasAsk: config().selfIdeasAsk === true,
         notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
         tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
       }),
@@ -3098,8 +3106,9 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
     const b = await readBody(req, 4096);
     if (typeof b.nightly === 'boolean') updateConfig({ selfNightly: b.nightly });
     if (typeof b.autoApply === 'boolean') updateConfig({ selfAutoApply: b.autoApply });
+    if (typeof b.ideasAsk === 'boolean') updateConfig({ selfIdeasAsk: b.ideasAsk });
     if (b.dailyUsd !== undefined && Number.isFinite(+b.dailyUsd)) updateConfig({ budget: { selfDailyUsd: +b.dailyUsd } });
-    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true, autoApply: config().selfAutoApply !== false, money: buildMoney() }), true;
+    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true, autoApply: config().selfAutoApply !== false, ideasAsk: config().selfIdeasAsk === true, money: buildMoney() }), true;
   }
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/revise$/)) && m === 'POST') {
     const r = reviseJob(mm[1], (await readBody(req, 16 * 1024)).note);

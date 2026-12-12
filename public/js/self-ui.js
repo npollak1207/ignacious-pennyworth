@@ -6,7 +6,8 @@
 // She can ask for a change to work that is waiting for her; he can work on what he noticed at night (off unless she
 // switches it on); and a week after a change for something he noticed, he says whether it helped. She can try a
 // change for a day before keeping it, and big work comes as a plan in steps she says yes to first. What he
-// noticed includes their calls, and what she kept asking for that he could not do.
+// noticed includes their calls, and what she kept asking for that he could not do. His own ideas for himself he
+// decides on and builds by himself (she can say no to one he has not started), unless she asks to be asked first.
 import { $, esc, api, toast, openSheet, isOpen, ago, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
@@ -31,7 +32,7 @@ const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // His own ideas for himself (server/selfideas.js): what each one is up to, in her words.
 const IDEA_SIZE = { small: 'Small', medium: 'Medium', large: 'Big: in steps' };
-const WHO = { idea: 'His own idea, you said yes', her: 'You asked for it', noticed: 'He noticed it', night: 'He noticed it, worked on at night', wish: 'You kept asking for it', plan: 'A step of a plan', checkup: 'From a checkup' };
+const WHO = { idea: 'His own idea', her: 'You asked for it', noticed: 'He noticed it', night: 'He noticed it, worked on at night', wish: 'You kept asking for it', plan: 'A step of a plan', checkup: 'From a checkup' };
 const AREA = { body: 'His body', face: 'His face', voice: 'His voice', talk: 'How he talks', mind: 'Cleverer', abilities: 'Something new', screens: 'Screens', reliability: 'Reliability', self: 'Improving himself' };
 const IDEA_STATE = { approved: 'Next up', working: 'Building it now', ready: 'Built, waiting for you', in: 'In', failed: 'Did not work out', out: 'Taken out again', discarded: 'You did not put it in' };
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
@@ -63,6 +64,7 @@ export class SelfWork {
     this.nightly = !!r.nightly;
     this.nightUsd = r.nightUsd || 1.5;
     this.autoApply = r.autoApply !== false;
+    this.ideasAsk = r.ideasAsk === true;
     this.money = r.money || null;
     this.ideas = await api('/api/self/ideas').catch(() => null);
   }
@@ -137,8 +139,9 @@ export class SelfWork {
       ${this.builtList(built)}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
       ${this.moneyRow()}
-      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas you said yes to (or gives himself a checkup when one is due), and tells you in the morning. A fix waits for your yes.</span></span></label>
-      <label class="self-night"><input type="checkbox" id="selfAuto" ${this.autoApply ? 'checked' : ''}><span><b>Put in his ideas by themselves</b><span class="self-quiet">Once you have said yes to one of his ideas, what he builds goes in when it passes all his checks and a second look, and he tells you. You can take any of it out again. Off: he asks you first each time.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas (or gives himself a checkup when one is due), and tells you in the morning. A fix waits for your yes.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfOwn" ${this.ideasAsk ? '' : 'checked'}><span><b>He decides on his own ideas</b><span class="self-quiet">He thinks of what to build into himself and builds it, one at a time, telling you as he goes. You can say no to any he has not started yet. Off: he asks you first which ones to build.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfAuto" ${this.autoApply ? 'checked' : ''}><span><b>Put in his ideas by themselves</b><span class="self-quiet">What he builds from his ideas goes in when it passes all his checks and a second look, and he tells you. Anything that touches logging in, your approvals or your privacy always waits for your yes. You can take any of it out again. Off: he asks you first each time.</span></span></label>
       ${this.book()}`;
     $('#selfGoal').value = typed;
     for (const [id, v] of Object.entries(asks)) {
@@ -167,14 +170,17 @@ export class SelfWork {
     </article>`;
   }
 
-  // The ideas she said yes to, and how each is going; and asking him for new ones.
+  // His ideas he is building (his own, or ones she said yes to), and how each is going; and asking him for new ones.
   ideasList() {
     const s = this.ideas;
     if (!s) return '';
-    // (the first one she said yes to that is not built yet is next; the others wait their turn)
+    // (the first one not built yet is next; the others wait their turn. One not started yet she can say no to.)
     const next = (s.ideas || []).find((i) => i.state === 'approved');
     const rows = (s.ideas || [])
-      .map((i) => `<li><div><b>${esc(i.title)}</b><span class="self-quiet">${i.area ? `${esc(AREA[i.area] || i.area)} · ` : ''}${esc(i.state === 'approved' && i !== next ? 'Waiting its turn' : IDEA_STATE[i.state] || i.state)}${i.state === 'in' && i.inAt ? ` · ${esc(ago(new Date(i.inAt).toISOString()))}${i.auto ? ', by itself' : ''}` : ''}</span></div></li>`)
+      .map(
+        (i) =>
+          `<li><div><b>${esc(i.title)}</b><span class="self-quiet">${i.area ? `${esc(AREA[i.area] || i.area)} · ` : ''}${esc(i.state === 'approved' && i !== next ? 'Waiting its turn' : IDEA_STATE[i.state] || i.state)}${i.state === 'ready' && i.safety ? ' · it touches logging in, your approvals or your privacy, so it waits for your yes' : ''}${i.state === 'in' && i.inAt ? ` · ${esc(ago(new Date(i.inAt).toISOString()))}${i.auto ? ', by itself' : ''}` : ''}</span></div>${i.state === 'approved' ? `<button type="button" class="linkish idea-no" data-skipidea="${esc(i.id)}">Not this one</button>` : ''}</li>`,
+      )
       .join('');
     const think = s.waiting ? '' : `<button type="button" class="ghost idea-think" data-ideas="think" ${s.thinking ? 'disabled' : ''}>${icon('sparkle')}${s.thinking ? 'Thinking…' : 'Ask him for new ideas'}</button>`;
     if (!rows && !think) return '';
@@ -463,6 +469,16 @@ export class SelfWork {
     };
     on('fix', (i) => this.start({ noticed: this.noticed[+i]?.key }));
     on('ideas', (how) => this.answerIdeas(how));
+    on('skipidea', async (id) => {
+      try {
+        const r = await api('/api/self/ideas/answer', { skip: [id] });
+        this.ideas = r;
+        toast(r.dropped ? 'He will not build that one' : 'He has already started on that one; you can take it out once it is in');
+        this.render();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
     on('forget', async (id) => {
       await api(`/api/self/notes/${id}/forget`, {}).catch(() => {});
       this.notes = this.notes.filter((n) => n.id !== id);
@@ -519,6 +535,18 @@ export class SelfWork {
           toast(this.autoApply ? 'What he builds from his ideas goes in by itself, and he tells you' : 'He will ask you before each change goes in');
         } catch (e) {
           auto.checked = this.autoApply;
+          toast(e.message);
+        }
+      };
+    const own = $('#selfOwn');
+    if (own)
+      own.onchange = async () => {
+        try {
+          const r = await api('/api/self/settings', { ideasAsk: !own.checked });
+          this.ideasAsk = r.ideasAsk === true;
+          toast(this.ideasAsk ? 'He will ask you first which of his ideas to build' : 'He decides on his own ideas, and tells you what he is building');
+        } catch (e) {
+          own.checked = !this.ideasAsk;
           toast(e.message);
         }
       };

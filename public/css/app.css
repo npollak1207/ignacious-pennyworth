@@ -1609,6 +1609,7 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .idea-row .linkish { margin-left: auto; }
 .idea-think { margin: 4px 0 12px; }
 .idea-queue li b { -webkit-line-clamp: 1; }
+.idea-queue .idea-no { flex: none; font-size: 13px; white-space: nowrap; }
 .idea-chips { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .idea-area { font: 600 11px/1 var(--sans); letter-spacing: .04em; color: var(--forest); font-style: normal; padding: 5px 8px; border-radius: 999px; background: rgba(61, 90, 70, .1); white-space: nowrap; }
 /* His last checkup: a score per area (five dots), his pictures, and what he found. */
