@@ -81,11 +81,7 @@ function merge(base, over) {
 }
 
 export function config() {
-  if (!cache) {
-    cache = merge(DEFAULTS, readJSON(FILE, {}));
-    // A person's own bear (bears.js) shares the original's code: only the original works on it.
-    if (process.env.BEAR_INSTANCE) Object.assign(cache, { selfWork: false, selfNightly: false });
-  }
+  if (!cache) cache = merge(DEFAULTS, readJSON(FILE, {}));
   return cache;
 }
 

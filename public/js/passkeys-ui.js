@@ -1,4 +1,4 @@
-// Passkeys: unlock with a fingerprint or face instead of the secret word (which keeps working).
+// Passkeys: unlock with a fingerprint or face instead of the code (which keeps working).
 // Settings > "Add a passkey for this device"; the lock screen shows "Unlock with fingerprint" when this
 // address has one. Each address the bear is opened at (.local at home, .ts.net through Tailscale,
 // localhost on the Mac) needs its own passkey; numeric addresses can't have one.
@@ -19,11 +19,11 @@ function creationOptions(o) {
   if (PublicKeyCredential.parseCreationOptionsFromJSON) return PublicKeyCredential.parseCreationOptionsFromJSON(o);
   return { ...o, challenge: toBuf(o.challenge), user: { ...o.user, id: toBuf(o.user.id) }, excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })) };
 }
-export function requestOptions(o) {
+function requestOptions(o) {
   if (PublicKeyCredential.parseRequestOptionsFromJSON) return PublicKeyCredential.parseRequestOptionsFromJSON(o);
   return { ...o, challenge: toBuf(o.challenge), allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })) };
 }
-export function credentialJSON(cred) {
+function credentialJSON(cred) {
   try {
     if (typeof cred.toJSON === 'function') return cred.toJSON();
   } catch {}
@@ -74,8 +74,8 @@ async function unlock() {
     await api('/api/passkeys/login/verify', { response: credentialJSON(cred) });
     location.replace(location.pathname);
   } catch (e) {
-    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') lockSays('Not this time. Try again, or use the secret word.');
-    else lockSays(e?.status === 429 ? e.message : e?.data?.error || 'Your fingerprint didn’t work this time. Use the secret word.');
+    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') lockSays('Not this time. Try again, or use your code.');
+    else lockSays(e?.status === 429 ? e.message : e?.data?.error || 'Your fingerprint didn’t work this time. Use your code.');
   } finally {
     b.disabled = false;
   }
@@ -104,15 +104,15 @@ export async function renderPasskeys(app) {
     return;
   }
   list(r.passkeys, app);
-  // (no secret word: nothing to unlock, so nothing to show her)
+  // (no code: nothing to unlock, so nothing to show her)
   $('#pkGroup').classList.toggle('hidden', !r.enabled && !r.passkeys.length);
   if (!r.enabled) {
-    info.textContent = 'There is no secret word yet, so only this computer can open the bear and there is nothing to unlock.';
+    info.textContent = 'There is no code yet, so only this computer can open the bear and there is nothing to unlock.';
   } else if (!r.here.supported) {
     info.textContent = r.here.why;
   } else {
     const mine = r.passkeys.filter((p) => p.here).length;
-    info.innerHTML = `Unlock with your fingerprint or face instead of the secret word (which keeps working). Each address needs its own passkey; this one is <b>${esc(r.here.rpID)}</b>${mine ? ` and has ${mine === 1 ? 'one' : mine}` : ''}.`;
+    info.innerHTML = `Unlock with your fingerprint or face instead of the code (which keeps working). Each address needs its own passkey; this one is <b>${esc(r.here.rpID)}</b>${mine ? ` and has ${mine === 1 ? 'one' : mine}` : ''}.`;
     add.classList.remove('hidden');
   }
 }

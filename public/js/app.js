@@ -1265,11 +1265,6 @@ async function boot() {
   try {
     st = await api('/api/state');
   } catch (e) {
-    // (with accounts: signed out, or the session ran out; the address shows the welcome page again)
-    if (e.status === 401 && e.data?.accounts) {
-      forgetPocket();
-      return location.replace('/');
-    }
     if (e.status === 401) return showLock();
     // The Mac is off or out of reach: what her phone kept (pocket.js).
     if (e.offline) return showAway(app);
@@ -1583,7 +1578,7 @@ function showLock() {
       await api('/api/login', { passphrase: $('#lockPass').value });
       location.reload();
     } catch (err) {
-      lockSays(err.status === 429 ? err.message : err.status ? 'That’s not the secret word. Try again?' : 'He can’t be reached right now. Is the computer he lives on awake?');
+      lockSays(err.status === 429 ? err.message : err.status ? 'That code isn’t right. Try again?' : 'He can’t be reached right now. Is the computer he lives on awake?');
       $('#lockPass').select();
     }
   };

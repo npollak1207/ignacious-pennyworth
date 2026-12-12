@@ -13,7 +13,7 @@
     "tailscale": "node scripts/tailscale.mjs",
     "tunnel": "node scripts/tunnel.mjs",
     "server": "node scripts/server.mjs",
-    "accounts": "node scripts/accounts.mjs"
+    "code": "node scripts/code.mjs"
   },
   "engines": {
     "node": ">=22"

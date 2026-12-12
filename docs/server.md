@@ -28,9 +28,8 @@ To reach him from anywhere, the Cloudflare tunnel works the same there (README, 
 (`npm run tunnel -- off`), and run `npm run tunnel` on the server. Nothing on the server needs to be open to the
 internet then; only SSH, for you.
 
-With accounts (README, "Accounts: a bear for each person"), make the first code on the server:
-`npm run accounts -- invite`. Everyone's own bear runs there too, each in `people/`; the restart guard and
-`npm run server -- restart` restart them with him.
+Her code (README, "Or with only her code") is made on the server: `npm run code`, then
+`npm run server -- restart`.
 
 Connecting her Google account or Spotify is allowed only from "this computer": on a server, open an SSH tunnel
 (`ssh -L 8787:127.0.0.1:8787 <server>`) and use http://127.0.0.1:8787 in your browser.

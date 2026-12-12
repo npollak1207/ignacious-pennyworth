@@ -87,23 +87,20 @@ function takeChallenge(kind, rp) {
   };
 }
 
-// (with accounts, ctx.account: only that account's passkeys)
-const mine = (ctx) => (c) => !ctx?.account || c.account === ctx.account.id;
-export function listPasskeys(rpID, ctx) {
-  return store().creds.filter(mine(ctx)).map((c) => ({ id: c.id.slice(0, 12), label: c.label, rpID: c.rpID, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt || null, here: c.rpID === rpID }));
+export function listPasskeys(rpID) {
+  return store().creds.map((c) => ({ id: c.id.slice(0, 12), label: c.label, rpID: c.rpID, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt || null, here: c.rpID === rpID }));
 }
 
 // ---------- routes ----------
 // ctx: { authed, enabled (a passphrase is set), wait() ms of lockout left, failed() counts a failure,
-//        cookie(req, cred) the login cookie header (null: no such account), account (with accounts, accounts.js:
-//        the signed-in account, whose passkeys these are) }. Answers every /api/passkeys request.
+//        cookie(req) the login cookie header }. Answers every /api/passkeys request.
 export async function passkeyApi(req, res, p, m, ctx) {
   const rp = relyingParty(originOf(req));
   const here = rp.ok ? { supported: true, rpID: rp.rpID } : { supported: false, reason: rp.reason, why: rp.why, host: rp.host };
 
   // Before login: is there a passkey for this address? (No credential ids are given out here.)
   if (p === '/api/passkeys/status' && m === 'GET') {
-    const n = rp.ok ? store().creds.filter((c) => c.rpID === rp.rpID && (!('account' in ctx) || c.account)).length : 0;
+    const n = rp.ok ? store().creds.filter((c) => c.rpID === rp.rpID).length : 0;
     return sendJSON(res, 200, { enabled: !!ctx.enabled, ...here, available: ctx.enabled && n > 0 });
   }
 
@@ -112,14 +109,12 @@ export async function passkeyApi(req, res, p, m, ctx) {
     const wait = ctx.wait();
     if (wait) return sendJSON(res, 429, { error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
     if (!rp.ok) return sendJSON(res, 400, { error: rp.why, reason: rp.reason });
-    const accounts = 'account' in ctx;
-    const creds = store().creds.filter((c) => c.rpID === rp.rpID && (!accounts || c.account));
-    if (!creds.length) return sendJSON(res, 404, { error: accounts ? 'There is no passkey for this address yet. Sign in with your password, then add one in Settings.' : 'There is no passkey for this address yet. Use the secret word, then add one in Settings.' });
+    const creds = store().creds.filter((c) => c.rpID === rp.rpID);
+    if (!creds.length) return sendJSON(res, 404, { error: 'There is no passkey for this address yet. Use the secret word, then add one in Settings.' });
     const options = await generateAuthenticationOptions({
       rpID: rp.rpID,
       challenge: newChallenge('login', rp),
-      // (with accounts, the device offers its own passkeys for this address: nobody is told whose there are)
-      allowCredentials: accounts ? [] : creds.map((c) => ({ id: c.id, transports: c.transports })),
+      allowCredentials: creds.map((c) => ({ id: c.id, transports: c.transports })),
       userVerification: 'required',
       timeout: 60_000,
     });
@@ -133,7 +128,7 @@ export async function passkeyApi(req, res, p, m, ctx) {
     const body = await readBody(req, 64 * 1024);
     const response = body?.response;
     const s = store();
-    const cred = rp.ok && typeof response?.id === 'string' ? s.creds.find((c) => c.id === response.id && c.rpID === rp.rpID && (!('account' in ctx) || c.account)) : null;
+    const cred = rp.ok && typeof response?.id === 'string' ? s.creds.find((c) => c.id === response.id && c.rpID === rp.rpID) : null;
     let ok = false;
     if (cred) {
       try {
@@ -155,37 +150,33 @@ export async function passkeyApi(req, res, p, m, ctx) {
         log('passkey sign-in refused:', clip(e.message, 120));
       }
     }
-    const cookie = ok ? ctx.cookie(req, cred) : null;
-    if (!cookie) {
+    if (!ok) {
       ctx.failed();
       return sendJSON(res, 401, { ok: false, error: 'That passkey was not accepted.' });
     }
-    return sendJSON(res, 200, { ok: true }, { 'set-cookie': cookie });
+    return sendJSON(res, 200, { ok: true }, { 'set-cookie': ctx.cookie(req) });
   }
 
   // Everything else needs a login.
   if (!ctx.authed) return sendJSON(res, 401, { error: 'locked', needsPassphrase: !!ctx.enabled });
 
-  if (p === '/api/passkeys' && m === 'GET') return sendJSON(res, 200, { enabled: !!ctx.enabled, here, passkeys: listPasskeys(rp.rpID, ctx) });
+  if (p === '/api/passkeys' && m === 'GET') return sendJSON(res, 200, { enabled: !!ctx.enabled, here, passkeys: listPasskeys(rp.rpID) });
 
   if (p === '/api/passkeys/register/options' && m === 'POST') {
     if (!ctx.enabled) return sendJSON(res, 400, { error: 'Set a passphrase first (npm run phone-setup); without one only this computer can open the bear.' });
     if (!rp.ok) return sendJSON(res, 400, { error: rp.why, reason: rp.reason });
     const s = store();
     const c = config();
-    const a = ctx.account;
     const options = await generateRegistrationOptions({
       rpName: c.bearName,
       rpID: rp.rpID,
-      userName: a ? a.email : c.herName,
-      userDisplayName: a ? a.name : c.herName,
-      // (each account its own user handle on the device)
-      userID: a ? crypto.createHash('sha256').update(`${s.userId}:${a.id}`).digest().subarray(0, 16) : Buffer.from(s.userId, 'base64url'),
+      userName: c.herName,
+      userDisplayName: c.herName,
+      userID: Buffer.from(s.userId, 'base64url'),
       challenge: newChallenge('register', rp),
       attestationType: 'none',
-      excludeCredentials: s.creds.filter((x) => x.rpID === rp.rpID && mine(ctx)(x)).map((x) => ({ id: x.id, transports: x.transports })),
-      // (with accounts, the passkey must be one the device can offer by itself: sign-in does not say whose it wants)
-      authenticatorSelection: { residentKey: a ? 'required' : 'preferred', userVerification: 'required' },
+      excludeCredentials: s.creds.filter((x) => x.rpID === rp.rpID).map((x) => ({ id: x.id, transports: x.transports })),
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
       supportedAlgorithmIDs: ALGORITHMS,
       timeout: 120_000,
     });
@@ -212,9 +203,8 @@ export async function passkeyApi(req, res, p, m, ctx) {
     if (!v.verified) return sendJSON(res, 400, { error: 'That passkey could not be added. Try again.' });
     const info = v.registrationInfo;
     const s = store();
-    if (s.creds.some((c) => c.id === info.credential.id)) return sendJSON(res, 200, { ok: true, passkeys: listPasskeys(rp.rpID, ctx) });
+    if (s.creds.some((c) => c.id === info.credential.id)) return sendJSON(res, 200, { ok: true, passkeys: listPasskeys(rp.rpID) });
     s.creds.push({
-      ...(ctx.account ? { account: ctx.account.id } : {}),
       id: info.credential.id,
       publicKey: Buffer.from(info.credential.publicKey).toString('base64url'),
       counter: info.credential.counter || 0,
@@ -224,19 +214,19 @@ export async function passkeyApi(req, res, p, m, ctx) {
       backedUp: !!info.credentialBackedUp,
       createdAt: new Date().toISOString(),
     });
-    s.creds = s.creds.slice(-60);
+    s.creds = s.creds.slice(-20);
     save(s);
     log('passkey added for', rp.rpID);
-    return sendJSON(res, 200, { ok: true, passkeys: listPasskeys(rp.rpID, ctx) });
+    return sendJSON(res, 200, { ok: true, passkeys: listPasskeys(rp.rpID) });
   }
 
   let mm;
   if ((mm = p.match(/^\/api\/passkeys\/([A-Za-z0-9_-]{6,})$/)) && m === 'DELETE') {
     const s = store();
     const before = s.creds.length;
-    s.creds = s.creds.filter((c) => !(c.id.slice(0, 12) === mm[1] && mine(ctx)(c)));
+    s.creds = s.creds.filter((c) => c.id.slice(0, 12) !== mm[1]);
     save(s);
-    return sendJSON(res, 200, { ok: s.creds.length < before, passkeys: listPasskeys(rp.rpID, ctx) });
+    return sendJSON(res, 200, { ok: s.creds.length < before, passkeys: listPasskeys(rp.rpID) });
   }
 
   return sendJSON(res, 404, { error: 'not found' });

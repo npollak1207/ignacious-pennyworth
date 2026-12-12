@@ -427,34 +427,6 @@
         <span class="row"><button type="button" class="ghost hidden" id="phoneTest"><span data-icon="phone"></span>Text me a hello</button></span>
       </fieldset>
 
-      <h3 class="set-sec hidden" id="acctSec">Accounts</h3>
-
-      <fieldset class="group hidden" id="acctGroup">
-        <legend>Your account</legend>
-        <p class="fine" id="acctWho"></p>
-        <div class="acct-box hidden" id="acctPwBox">
-          <label>Current password<input type="password" id="acctCur" autocomplete="current-password"></label>
-          <label>New password (at least 10 characters)<input type="password" id="acctNew" autocomplete="new-password" minlength="10"></label>
-          <span class="row"><button type="button" class="primary" id="acctPwSave">Save the new password</button><button type="button" class="ghost" id="acctPwCancel">Cancel</button></span>
-          <p class="fine">Every other device is signed out; this one stays in.</p>
-        </div>
-        <span class="row"><button type="button" class="ghost" id="acctPw"><span data-icon="lock"></span>Change password</button><button type="button" class="ghost" id="acctOut"><span data-icon="back"></span>Sign out</button><button type="button" class="ghost" id="acctEverywhere"><span data-icon="shield"></span>Sign out on every device</button></span>
-      </fieldset>
-
-      <fieldset class="group hidden" id="peopleGroup">
-        <legend>People</legend>
-        <p class="fine">Everyone has a bear of their own, with their own chats, memories and settings. One account has the original.</p>
-        <div id="peopleList"></div>
-        <div class="sub-top">
-          <p class="fine">Invite someone: they make their account with the code on the welcome page. It works once, for 7 days.</p>
-          <label>Their bear<select id="invBear"><option value="own">A new bear of their own</option><option value="original">The original bear (it moves to them)</option></select></label>
-          <label class="switch"><input type="checkbox" id="invOwner"><span class="sw"></span><span class="lbl">They can invite and manage people too (an owner)</span></label>
-          <span class="row"><button type="button" class="ghost" id="invMake"><span data-icon="plus"></span>Make an invite code</button></span>
-          <div class="inv-code hidden" id="invShow" role="status"></div>
-          <div id="invList"></div>
-        </div>
-      </fieldset>
-
       <h3 class="set-sec">Keeping it safe</h3>
 
       <fieldset class="group" id="pkGroup">
@@ -536,8 +508,8 @@
   <form id="lockForm">
     <div class="lock-bear" id="lockBear"></div>
     <h2>Who’s there?</h2>
-    <p class="fine">Say the secret word and he’ll let you in.</p>
-    <input id="lockPass" type="password" placeholder="Secret word" autocomplete="current-password" aria-label="Secret word" aria-describedby="lockHint" autofocus>
+    <p class="fine">Enter your code and he’ll let you in.</p>
+    <input id="lockPass" type="text" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Your code" aria-describedby="lockHint" autofocus>
     <button class="primary" type="submit">Come in</button>
     <button type="button" class="ghost hidden" id="lockPasskey"></button>
     <p class="fine hidden" id="lockHint" role="alert"></p>

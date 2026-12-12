@@ -80,17 +80,12 @@ const PROTECTED = [
   'scripts/server.mjs',
   'scripts/server-setup.sh',
   'scripts/tunnel.mjs',
-  'server/accounts.js',
-  'server/bears.js',
-  'scripts/accounts.mjs',
-  'public/welcome.html',
-  'public/js/welcome.js',
-  'public/js/account-ui.js',
+  'scripts/code.mjs',
   'package.json',
   'package-lock.json',
   '.gitignore',
 ];
-export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules|people)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
+export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
 
 // voices: recordings of his voice per piece of work (her daily speech quota is shared with the real him).
 // calls: test calls per piece of work (callSeconds each at most); clipMs: the longest motion clip.

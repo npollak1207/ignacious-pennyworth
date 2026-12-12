@@ -30,12 +30,8 @@ const env = () => ({
     .filter(Boolean),
 });
 export const publicHost = () => env().host || null;
-// Is the way in through the tunnel ready on this side? (an address, and Access to check against)
-export const tunnelConfigured = () => {
-  const e = env();
-  return !!(e.host && e.team && e.aud);
-};
-// Is Cloudflare's sign-in (Access) in front of him? Without it, his own accounts are the way in (accounts.js).
+// Is Cloudflare's sign-in (Access) checked on this side? Without it, the address opens only with her code
+// (a long one, made by `npm run code`; index.js).
 export const accessOn = () => {
   const e = env();
   return !!(e.team && e.aud);
@@ -135,7 +131,7 @@ export function accessCheck(req) {
 // ---------- is it running? ----------
 let state = { running: false };
 export function tunnelState() {
-  return { configured: tunnelConfigured() || (!!publicHost() && !accessOn()), signIn: accessOn() ? 'cloudflare' : 'accounts', host: publicHost(), running: state.running };
+  return { configured: !!publicHost(), signIn: accessOn() ? 'cloudflare' : 'code', host: publicHost(), running: state.running };
 }
 function checkRunning() {
   execFile('/usr/bin/pgrep', ['-f', 'cloudflared.*tunnel.*run'], { timeout: 5000 }, (err, out) => {

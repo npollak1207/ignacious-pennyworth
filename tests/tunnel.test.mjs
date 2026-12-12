@@ -9,9 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { startServer, freePort, request, rawUpgrade, PASSPHRASE } from './helpers/server.mjs';
-import { REPO } from './helpers/env.mjs';
 
 const TEAM = 'example-team.cloudflareaccess.com';
 const AUD = 'aud-0123456789abcdef';
@@ -96,41 +94,49 @@ test('his voice chat through the tunnel needs the Cloudflare sign-in too', async
   assert.doesNotMatch(without.statusLine, /101/);
 });
 
-test('without the Access settings on this side, the tunnel opens only his welcome page: nothing else without an account', async () => {
+test('without the Access settings, a short passphrase keeps the address shut: nothing at all opens', async () => {
   const port = await freePort();
   const s = await startServer({ seed: { config: { bearName: 'Test Bear', herName: 'Sam' } }, env: { BEAR_PUBLIC_HOST: 'bear.example.com', BEAR_TUNNEL_PORT: String(port), BEAR_ACCESS_CERTS_FILE: certs } });
   try {
+    assert.match(s.output(), /needs a code made for the internet/);
     const h = { 'cf-access-jwt-assertion': jwt(), 'cf-ray': 'x' };
-    const r = await request(port, '/', { headers: h });
-    assert.equal(r.status, 200);
-    assert.match(r.text, /welcome\.js/, 'the welcome page, not the app');
-    assert.equal((await request(port, '/api/state', { headers: h })).status, 401);
-    // (the passphrase opens nothing there)
-    const login = await request(port, '/api/login', { method: 'POST', headers: h, body: { passphrase: PASSPHRASE } });
-    assert.equal(login.status, 410);
-    assert.equal(login.headers['set-cookie'], undefined);
+    assert.equal((await request(port, '/', { headers: h })).status, 403);
+    assert.equal((await request(port, '/api/login', { method: 'POST', headers: h, body: { passphrase: PASSPHRASE } })).status, 403);
   } finally {
     await s.stop();
   }
 });
 
-test('with Cloudflare sign-in still on: an invite made on the computer opens sign-up behind it (Cloudflare first, always)', async () => {
-  const h = { 'cf-access-jwt-assertion': jwt() };
-  // no code yet: accounts are not used here
-  assert.equal((await via('/api/account/signup', h, { method: 'POST', body: { code: 'ABCD-EFGH-JKLM', name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } })).status, 404);
-  const out = execFileSync(process.execPath, ['scripts/accounts.mjs', 'invite'], { cwd: REPO, env: { ...process.env, BEAR_DATA_DIR: srv.data } }).toString();
-  const code = /Invite code: ([A-Z0-9-]+)/.exec(out)[1];
-  // without Cloudflare's sign-in, still nothing
-  assert.equal((await via('/welcome.html')).status, 403);
-  assert.equal((await via('/api/account/signup', {}, { method: 'POST', body: { code, name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } })).status, 403);
-  // with it: the welcome page, and the code makes the account
-  assert.match((await via('/welcome.html', h)).text, /welcome\.js/);
-  assert.match((await via('/', h)).text, /welcome\.js/, 'not signed in: the welcome page');
-  const r = await via('/api/account/signup', h, { method: 'POST', body: { code, name: 'Nick', email: 'nick@example.com', password: 'a long enough password' } });
-  assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.user.bear, 'original');
-  const cookie = r.headers['set-cookie'][0].split(';')[0];
-  assert.equal((await via('/api/state', { ...h, cookie })).status, 200);
-  assert.equal((await via('/api/state', { cookie })).status, 403, 'the account alone does not get past Cloudflare');
-  assert.equal((await via('/api/login', h, { method: 'POST', body: { passphrase: PASSPHRASE } })).status, 410, 'the passphrase opens nothing now');
+test('without the Access settings, her code is the way in: his page for anyone, nothing of his without the code', async () => {
+  const port = await freePort();
+  const CODE = 'K7QM-2XWP-9RTA';
+  const s = await startServer({ seed: { config: { bearName: 'Test Bear', herName: 'Sam' } }, env: { BEAR_PUBLIC_HOST: 'bear.example.com', BEAR_TUNNEL_PORT: String(port), BEAR_PASSPHRASE: CODE } });
+  const at = (p, { ip = '198.51.100.7', ...o } = {}) => request(port, p, { ...o, headers: { 'cf-ray': 'r', 'cf-connecting-ip': ip, ...(o.headers || {}) } });
+  const login = (code, ip) => at('/api/login', { ip, method: 'POST', body: { passphrase: code } });
+  try {
+    assert.match(s.output(), /signing in: her code/);
+    const page = await at('/');
+    assert.equal(page.status, 200);
+    assert.match(page.text, /id="lockPass"/, 'the page with the place for the code');
+    assert.match(page.headers['strict-transport-security'], /max-age/);
+    assert.equal((await at('/api/state')).status, 401);
+    assert.doesNotMatch((await rawUpgrade(port, '/live', { 'cf-ray': 'r' })).statusLine, /101/);
+    // wrong codes: refused, and counted for that place only
+    for (let i = 0; i < 10; i++) assert.equal((await login(`WRONG-CODE-${i}`, '203.0.113.5')).status, 401);
+    assert.equal((await login(CODE, '203.0.113.5')).status, 429, 'that place waits');
+    // the code, typed loosely, from somewhere else
+    const ok = await login(' k7qm 2xwp 9rta ', '203.0.113.6');
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers['set-cookie'][0], /HttpOnly/);
+    assert.match(ok.headers['set-cookie'][0], /; Secure/);
+    const cookie = ok.headers['set-cookie'][0].split(';')[0];
+    assert.equal((await at('/api/state', { headers: { cookie } })).status, 200);
+    // still never "this computer"
+    assert.equal((await at('/api/google', { headers: { cookie } })).json.here, false);
+    // a near miss is not the code
+    assert.equal((await login('K7QM-2XWP-9RTB', '203.0.113.7')).status, 401);
+    assert.equal(s.alive, true);
+  } finally {
+    await s.stop();
+  }
 });

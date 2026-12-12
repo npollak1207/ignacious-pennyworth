@@ -103,34 +103,15 @@ awake for the address to answer. A new address counts as a new app to a phone: t
 "Add to Home screen" again, and turn notifications on again. To connect her Google account from that address, add
 `https://<the address>/api/google/callback` to the OAuth client's redirect URIs first.
 
-## Accounts: a bear for each person
+### Or with only her code
 
-Instead of Cloudflare Access, his address can have a welcome page of his own: signing in with an email and a
-password (or a passkey added later in Settings), and new accounts only with an invite code. Everyone gets their own
-bear, with their own chats, memories and settings.
-
-- **The first code** comes from the computer he runs on: `npm run accounts -- invite`. That first account is an
-  owner and has **the original bear** (everything he knows so far). After that an owner makes codes in Settings >
-  Accounts > People: for a bear of their own, or for the original (it moves to them, and whoever had it gets a new
-  one of their own), and whether they can manage people too.
-- **A code** works once, for 7 days, and only a fingerprint of it is kept. An invite link (`…/#invite=CODE`) opens
-  the welcome page with it filled in. Forgotten password: an owner makes a new-password code (Settings, or
-  `npm run accounts -- reset <email>`), entered with their email under "I have an invite code"; every other
-  device is signed out.
-- **Each person's own bear** is its own process with its own folder (`people/<account>/`: data and log), started
-  by the original bear's process on a free port of this computer only. It answers only what the original bear's
-  process passes on with a secret made at each start, and stops if that process does. Only the original works on
-  his code and notices things overnight.
-- **Removing someone** (Settings, or `npm run accounts -- remove <email>`) signs them out and puts their bear away
-  in `people/.removed/`, not deleted. There is always at least one owner.
-- **Wrong passwords** are counted per place and per account (10, then a wait), and so are wrong codes.
-- Once there is an account, the passphrase opens nothing anywhere; everyone signs in.
-- `npm run accounts` lists the accounts.
-
-To switch from Cloudflare Access: make the first account while Access is still in front, take
-`BEAR_ACCESS_TEAM`, `BEAR_ACCESS_AUD` and `BEAR_ACCESS_EMAILS` out of `.env`, restart him, then delete the
-application under Access in Zero Trust. With neither, the address shows only the welcome page until someone signs
-in. Each bear uses about 80 MB of memory, and every bear's talking counts against the same Gemini key.
+Without Cloudflare Access, the address opens straight to his page with one box: her code. `npm run code` makes
+one (XXXX-XXXX-XXXX, 60 random bits; it becomes his passphrase, so the old one stops working) and
+`npm run code -- show` shows it; restart him afterwards. Each phone or computer asks for it once and stays in for
+a year. Wrong codes are counted per place (10, then that place waits 10 minutes), so a stranger cannot lock her
+out. Only a made code (or a passphrase of 16 characters or more) opens the address this way; anything shorter
+keeps it shut. To switch: make the code, take `BEAR_ACCESS_TEAM`, `BEAR_ACCESS_AUD` and `BEAR_ACCESS_EMAILS` out of
+`.env`, restart him, then delete the application under Access in Zero Trust.
 
 ## On a server, so the Mac can be off
 

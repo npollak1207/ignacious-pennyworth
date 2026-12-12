@@ -33,8 +33,6 @@ import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
 import { TUNNEL_PORT, isTunnel, accessCheck, accessOn, refreshKeys, publicHost, startTunnelWatch, tunnelState } from './tunnel.js';
-import { accountsOn, invitesOpen, accountOf, accountRoutes, sessionCookie, loginWait as accountLoginWait, loginFailed as accountLoginFailed, users as accountUsers, touch as touchAccount } from './accounts.js';
-import { proxy as proxyToBear, proxyUpgrade, fromRouter, sync as syncBears, stopAll as stopBears, archive as archiveBear, running as runningBears } from './bears.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
 import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
 import { handleShareTarget, sharedApi } from './share.js';
@@ -113,35 +111,28 @@ function isLocal(req) {
 function isSecure(req) {
   return !!req.socket.encrypted || isTunnel(req) || (isLoopback(req) && req.headers['x-forwarded-proto'] === 'https');
 }
-// A person's own bear (bears.js) answers only what the original bear's process passes through to it.
-const INSTANCE = !!process.env.BEAR_ROUTER_TOKEN;
 function isAuthed(req) {
-  if (INSTANCE) return fromRouter(req);
   if (isFunnel(req)) return false; // never from the public internet
-  if (isTunnel(req) && accessOn() && !accessCheck(req).ok) return false; // through the tunnel: after Cloudflare Access, when it is used
-  // With accounts (accounts.js): signed in to the account that has the original bear. (Everyone else's
-  // requests went to their own bear already, in route().) The passphrase no longer opens anything.
-  if (accountsOn()) return accountOf(req)?.bear === 'original';
-  if (isTunnel(req) && !accessOn()) return false; // the internet with neither Cloudflare's sign-in nor accounts: nothing
+  // Through the tunnel: after Cloudflare's sign-in when it is used; without it, only with a code strong enough
+  // for the open internet.
+  if (isTunnel(req) && (accessOn() ? !accessCheck(req).ok : !strongPass())) return false;
   if (!PASS) return isLocal(req);
   const c = parseCookies(req.headers.cookie)[COOKIE];
   return !!c && safeEqual(c, sign(`ok:${PASS}`));
 }
-// Is signing in with an account (and the welcome page) the way in here? Once there are accounts, everywhere;
-// before, wherever an invite code waits to be used (made on this computer: `npm run accounts -- invite`), and on
-// the internet without Cloudflare's sign-in. (Through the tunnel, Cloudflare's sign-in still comes first when used.)
-function accountsMode(req) {
-  return !INSTANCE && (accountsOn() || invitesOpen() || (isTunnel(req) && !accessOn()));
+
+// Her code: the passphrase (BEAR_PASSPHRASE), made by `npm run code` as XXXX-XXXX-XXXX (60 random bits). Typed
+// loosely it still works: lower case, spaces, without the dashes. A passphrase of one's own must match exactly.
+const codeLike = (s) => /^[A-Z0-9]{4}(-[A-Z0-9]{4}){2,}$/.test(s || '');
+const normCode = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function passMatches(given) {
+  if (!PASS) return false;
+  const g = String(given ?? '');
+  return safeEqual(g, PASS) || (codeLike(PASS) && safeEqual(normCode(g), normCode(PASS)));
 }
-// Where a request comes from, for counting wrong passwords (through the tunnel, Cloudflare says who it is).
-function clientIp(req) {
-  if (isTunnel(req)) return String(req.headers['cf-connecting-ip'] || 'tunnel').slice(0, 64);
-  return req.socket.remoteAddress || '?';
-}
-// Accounts changed: everyone with a bear of their own has it running, and no one else's runs.
-function accountsChanged(what) {
-  if (what?.removed) archiveBear(what.removed.id);
-  syncBears(accountUsers());
+// Strong enough for anyone on the internet to try (no Cloudflare sign-in in front): a made code, or 16 characters.
+function strongPass() {
+  return !!PASS && (codeLike(PASS) ? normCode(PASS).length >= 12 : PASS.length >= 16);
 }
 
 // ---------- static files ----------
@@ -193,8 +184,6 @@ const MAP_CSP = [
 
 function serveStatic(req, res, pathname) {
   let rel = pathname === '/' ? '/index.html' : pathname;
-  // Not signed in where accounts are the way in: his welcome page, with signing in and making an account.
-  if (rel === '/index.html' && accountsMode(req) && !isAuthed(req)) rel = '/welcome.html';
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(PUBLIC + path.sep)) return false;
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
@@ -363,13 +352,6 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = req.method;
-  // Accounts: signing in and out, and an owner's page of people, are answered here for everyone; someone
-  // signed in to an account with a bear of its own goes straight through to that bear (bears.js).
-  if (!INSTANCE && !isFunnel(req)) {
-    if (await accountRoutes(req, res, p, m, { mode: accountsMode, secure: isSecure, ip: clientIp, changed: accountsChanged })) return;
-    const who = accountsOn() && !p.startsWith('/api/passkeys') ? accountOf(req) : null;
-    if (who?.bear === 'own') return proxyToBear(who, req, res, { ip: clientIp(req), secure: isSecure(req) });
-  }
   // (what the app asks for, counted by path when it works: whether she uses what he built, server/usage.js)
   if (p.startsWith('/api/')) res.once('finish', () => res.statusCode < 400 && countRoute(m, p));
   if (await usageRoutes(req, res, url, { isAuthed })) return;
@@ -416,47 +398,28 @@ async function route(req, res) {
   }
 
   if (p === '/api/login' && m === 'POST') {
-    if (accountsMode(req)) return sendJSON(res, 410, { ok: false, accounts: true, error: 'Sign in with your email and password.' });
     const { passphrase } = await readBody(req);
     if (!PASS) return sendJSON(res, 200, { ok: true });
-    const wait = loginWait();
+    const wait = loginWait(req);
     if (wait) return sendJSON(res, 429, { ok: false, error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
-    if (!safeEqual(String(passphrase || ''), PASS)) {
-      loginFailed();
+    if (!passMatches(passphrase)) {
+      loginFailed(req);
       return sendJSON(res, 401, { ok: false });
     }
-    loginFails.length = 0;
+    loginPlace(req).fails.length = 0;
     const secure = isSecure(req) ? '; Secure' : '';
     return sendJSON(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}` });
   }
 
   // Passkeys sign in before the login check (the rest of their routes check it themselves).
   if (p.startsWith('/api/passkeys') && !isFunnel(req)) {
-    if (accountsMode(req)) {
-      // (with accounts, a passkey belongs to an account, and signs in to it)
-      const ip = clientIp(req);
-      const me = accountOf(req);
-      return passkeyApi(req, res, p, m, {
-        authed: !!me,
-        enabled: true,
-        account: me,
-        wait: () => accountLoginWait(ip),
-        failed: () => accountLoginFailed(ip),
-        cookie: (r, cred) => {
-          const u = accountUsers().find((x) => x.id === cred?.account);
-          if (!u) return null;
-          touchAccount(u.id);
-          return sessionCookie(u, isSecure(r));
-        },
-      });
-    }
-    return passkeyApi(req, res, p, m, { authed: isAuthed(req), enabled: !!PASS, wait: loginWait, failed: loginFailed, cookie: loginSucceeded });
+    return passkeyApi(req, res, p, m, { authed: isAuthed(req), enabled: !!PASS, wait: () => loginWait(req), failed: () => loginFailed(req), cookie: loginSucceeded });
   }
   // The Android share sheet posts here (the app is a share target); it needs the normal login cookie.
   if (p === '/share' && m === 'POST') return handleShareTarget(req, res, { isAuthed });
 
   if (p.startsWith('/api/')) {
-    if (!isAuthed(req)) return sendJSON(res, 401, accountsMode(req) ? { error: 'locked', needsPassphrase: false, accounts: true } : { error: 'locked', needsPassphrase: !!PASS });
+    if (!isAuthed(req)) return sendJSON(res, 401, { error: 'locked', needsPassphrase: !!PASS });
     return api(req, res, url, p, m);
   }
 
@@ -464,27 +427,37 @@ async function route(req, res) {
   sendJSON(res, 404, { error: 'not found' });
 }
 
-// Wrong passphrases are rate limited for everyone together (through Tailscale every request comes from
-// 127.0.0.1, so a per-address limit would not help): 10 wrong tries in 10 minutes locks login for 10 minutes.
-const loginFails = [];
-let loginLockedUntil = 0;
-function loginWait() {
-  return Math.max(0, loginLockedUntil - Date.now());
+// Wrong passphrases or codes: 10 wrong tries in 10 minutes and that place waits 10 minutes. Through the tunnel
+// the place is where Cloudflare says the request came from, so a stranger cannot lock her out; everything else
+// counts together (through Tailscale every request comes from 127.0.0.1, so per address would not help).
+const loginPlaces = new Map(); // place -> { fails: [times], until }
+function loginPlace(req) {
+  const key = isTunnel(req) ? `cf:${String(req.headers['cf-connecting-ip'] || '?').slice(0, 64)}` : 'here';
+  let p = loginPlaces.get(key);
+  if (!p) {
+    if (loginPlaces.size > 2000) for (const [k, v] of loginPlaces) if (v.until < Date.now() && !v.fails.length) loginPlaces.delete(k);
+    loginPlaces.set(key, (p = { fails: [], until: 0, key }));
+  }
+  return p;
 }
-function loginFailed() {
+function loginWait(req) {
+  return Math.max(0, loginPlace(req).until - Date.now());
+}
+function loginFailed(req) {
+  const p = loginPlace(req);
   const now = Date.now();
-  loginFails.push(now);
-  while (loginFails.length && loginFails[0] < now - 10 * 60_000) loginFails.shift();
-  if (loginFails.length >= 10) {
-    loginLockedUntil = now + 10 * 60_000;
-    loginFails.length = 0;
-    log('login locked for 10 minutes after 10 wrong passphrases');
+  p.fails.push(now);
+  while (p.fails.length && p.fails[0] < now - 10 * 60_000) p.fails.shift();
+  if (p.fails.length >= 10) {
+    p.until = now + 10 * 60_000;
+    p.fails.length = 0;
+    log(`login locked for 10 minutes after 10 wrong tries (${p.key === 'here' ? 'here' : 'through the tunnel, from one place'})`);
   }
 }
 
 // A sign-in that worked (passkey): clears the wrong tries and returns the same cookie the passphrase gives.
 function loginSucceeded(req) {
-  loginFails.length = 0;
+  loginPlace(req).fails.length = 0;
   return `${COOKIE}=${encodeURIComponent(sign(`ok:${PASS}`))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${isSecure(req) ? '; Secure' : ''}`;
 }
 
@@ -1294,58 +1267,44 @@ ${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
 // ---------- anywhere: the Cloudflare tunnel (tunnel.js, `npm run tunnel`) ----------
 // Its own port, on this Mac only: cloudflared relays the public address here. Nothing gets past this without
 // Cloudflare Access's signed sign-in (then the passphrase, as everywhere).
-if (publicHost() && !INSTANCE) {
-  // With Cloudflare's sign-in (Access) set up, nothing passes without it. Without it, his own accounts are the
-  // way in: the welcome page, signing in, and making an account with an invite code (accounts.js).
-  const tunnel = http.createServer(async (req, res) => {
-    if (accessOn()) {
-      let a = accessCheck(req);
-      if (!a.ok && a.why === 'unknown key') {
-        await refreshKeys();
-        a = accessCheck(req);
-      }
-      if (!a.ok) {
+if (publicHost()) {
+  if (!PASS) log('BEAR_PUBLIC_HOST is set but BEAR_PASSPHRASE is not, so nothing could log in from there. The tunnel port stays closed.');
+  else {
+    if (!accessOn() && !strongPass()) log('Anywhere: without Cloudflare Access the address needs a code made for the internet (npm run code, then restart). Until then it opens nothing.');
+    const tunnel = http.createServer(async (req, res) => {
+      if (accessOn()) {
+        let a = accessCheck(req);
+        if (!a.ok && a.why === 'unknown key') {
+          await refreshKeys();
+          a = accessCheck(req);
+        }
+        if (!a.ok) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+          return res.end('This address opens only after signing in with Cloudflare Access.');
+        }
+      } else if (!strongPass()) {
         res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end('This address opens only after signing in with Cloudflare Access.');
+        return res.end('This address is not open yet.');
       }
-    }
-    res.setHeader('strict-transport-security', 'max-age=31536000');
-    handler(req, res);
-  });
-  tunnel.requestTimeout = 0;
-  tunnel.listen(TUNNEL_PORT, '127.0.0.1', () => log(`Anywhere: https://${publicHost()} (through the Cloudflare tunnel to port ${TUNNEL_PORT}; signing in: ${accessOn() ? 'Cloudflare Access, then his own' : 'his accounts'})`));
-  servers.push(tunnel);
-  startTunnelWatch();
+      // (without Access: his page and its files for anyone, as on the home Wi-Fi; everything of his only with her code)
+      res.setHeader('strict-transport-security', 'max-age=31536000');
+      handler(req, res);
+    });
+    tunnel.requestTimeout = 0;
+    tunnel.listen(TUNNEL_PORT, '127.0.0.1', () => log(`Anywhere: https://${publicHost()} (through the Cloudflare tunnel to port ${TUNNEL_PORT}; signing in: ${accessOn() ? 'Cloudflare Access, then her code' : 'her code'})`));
+    servers.push(tunnel);
+    startTunnelWatch();
+  }
 }
 
-attachLive(servers, {
-  isAuthed,
-  // Someone with a bear of their own talks to it, not to the original.
-  route: (req, socket, head) => {
-    if (INSTANCE || isFunnel(req) || !accountsOn()) return false;
-    if (isTunnel(req) && accessOn() && !accessCheck(req).ok) return false;
-    const who = accountOf(req);
-    if (who?.bear !== 'own') return false;
-    proxyUpgrade(who, req, socket, head, { ip: clientIp(req), secure: isSecure(req) });
-    return true;
-  },
-});
+attachLive(servers, { isAuthed });
 
 server.listen(PORT, HOST, () => {
   const c = config();
   log(`${c.bearName} is awake at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   // Which programming languages he can run (checked in the background; a few seconds).
   detectLanguages().then((l) => log(`code runner: ${l.length} languages (${l.map((x) => x.id).join(', ')})`)).catch(() => {});
-  if (INSTANCE) {
-    log(`a person's own bear (${process.env.BEAR_INSTANCE}): answers only through the original bear's sign-in`);
-    // (tells the original bear it really listens here; and stops if the original bear is gone)
-    process.send?.({ awake: PORT });
-    process.on('disconnect', () => process.kill(process.pid, 'SIGTERM'));
-  }
-  else if (accountsOn()) {
-    log(`accounts: ${accountUsers().length}, signing in with email and password`);
-    syncBears(accountUsers());
-  } else if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
+  if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
   if (!chromePath()) log('Chrome not found: skills cannot be tested until CHROME_PATH is set.');
   applyKeepAwake();
 });
@@ -1353,7 +1312,6 @@ server.listen(PORT, HOST, () => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
     log('shutting down');
-    stopBears();
     stopKeepAwake();
     await closeBrowser();
     process.exit(0);

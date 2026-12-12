@@ -347,7 +347,8 @@ body.reviewing .runner iframe { height: calc(100% - 108px - var(--safe-b)); }
 .lock form { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(86vw, 340px); text-align: center; }
 .lock-bear { width: 190px; aspect-ratio: 420/510; }
 .lock h2 { margin: 4px 0 0; font: 600 26px var(--serif); }
-.lock input { width: 100%; min-height: 50px; border-radius: 12px; border: 1px solid var(--line-2); padding: 0 14px; font-size: 17px; text-align: center; background: #fff; }
+.lock input { width: 100%; min-height: 56px; border-radius: 14px; border: 1px solid var(--line-2); padding: 0 14px; font: 600 20px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; text-align: center; background: #fff; }
+.lock input::placeholder { color: #c9bfb2; }
 .lock .primary { width: 100%; }
 
 /* ---------- picture-in-picture window ---------- */
@@ -1644,9 +1645,3 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .voice-teach { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); }
 .voice-teach .voice-line { margin: 6px 0; font-size: 16px; line-height: 1.45; }
 #phoneNumber { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; }
-
-/* Settings > Accounts (account-ui.js) */
-.settings .acct-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--paper-2); }
-.settings .inv-code { padding: 12px; border-radius: 12px; background: var(--forest-soft); display: flex; flex-direction: column; gap: 8px; }
-.settings .inv-big { margin: 0; font: 600 22px/1.2 var(--mono); letter-spacing: .12em; color: var(--ink); user-select: all; }
-.mem[data-confirm="1"] .del, .mem button[data-confirm="1"] { color: var(--oxblood); background: rgba(140,61,56,.08); }

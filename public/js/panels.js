@@ -9,7 +9,6 @@ import { renderPhone } from './phone-ui.js';
 import { renderWhere } from './where-ui.js';
 import { renderSetup, renderOffsite, renderOnThisDay } from './setup-ui.js';
 import { renderPasskeys } from './passkeys-ui.js';
-import { renderAccount } from './account-ui.js';
 import { renderShared } from './share-ui.js';
 import { renderKnows } from './knows-ui.js';
 
@@ -273,7 +272,6 @@ export class Panels {
     renderPhone(this.app);
     renderWhere();
     renderPasskeys(this.app);
-    renderAccount();
     renderSetup(this.app);
     renderOffsite();
     renderOnThisDay();
@@ -298,7 +296,9 @@ export class Panels {
     // (anywhere, any browser: the Cloudflare tunnel, behind its sign-in; server/tunnel.js)
     if (t?.host)
       return (el.innerHTML = t.configured && t.running
-        ? `<b>Anywhere:</b> on. Any browser can open <code>https://${esc(t.host)}</code>, after the sign-in (only the email addresses you allowed get past it), then the passphrase.`
+        ? t.signIn === 'code'
+          ? `<b>Anywhere:</b> on. Any browser can open <code>https://${esc(t.host)}</code> with your code.`
+          : `<b>Anywhere:</b> on. Any browser can open <code>https://${esc(t.host)}</code>, after the sign-in (only the email addresses you allowed get past it), then your code.`
         : t.configured
           ? `<b>Anywhere:</b> set up for <code>${esc(t.host)}</code>, but the tunnel is not running. Run <code>npm run tunnel</code> on this computer.`
           : `<b>Anywhere:</b> <code>${esc(t.host)}</code> is chosen, but the sign-in is not set up yet (the README, "Anywhere, with Cloudflare"). Until it is, nobody gets in that way.`);
