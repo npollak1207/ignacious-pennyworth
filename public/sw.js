@@ -1,7 +1,7 @@
 // Keeps the app shell available so it opens instantly; everything live (voice, chat, skills) needs the server.
 // Also shows the bear's notifications (good mornings, reminders) when the app is closed.
-const CACHE = 'brumm-shell-v24';
-const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/bear.js', '/js/svgsafe.js', '/js/audio.js', '/js/ui.js', '/js/skills-ui.js', '/js/workshop.js', '/js/self-ui.js', '/js/panels.js', '/js/pip.js', '/js/room.js', '/js/notices.js', '/js/mic-worklet.js', '/js/icons.js', '/js/wake.js', '/js/wake-worklet.js', '/js/calendar-ui.js', '/js/passkeys-ui.js', '/js/share-ui.js', '/js/voice-warm.js', '/js/talk-ui.js', '/js/media-ui.js', '/js/turns.js', '/js/cards.js', '/js/sounds.js', '/js/extras.js', '/js/speech-text.js', '/js/math.js', '/js/energy.js', '/js/hello-ui.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'brumm-shell-v25';
+const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/bear.js', '/js/svgsafe.js', '/js/audio.js', '/js/ui.js', '/js/skills-ui.js', '/js/workshop.js', '/js/self-ui.js', '/js/panels.js', '/js/pip.js', '/js/room.js', '/js/notices.js', '/js/mic-worklet.js', '/js/icons.js', '/js/wake.js', '/js/wake-worklet.js', '/js/calendar-ui.js', '/js/passkeys-ui.js', '/js/share-ui.js', '/js/voice-warm.js', '/js/talk-ui.js', '/js/media-ui.js', '/js/turns.js', '/js/cards.js', '/js/sounds.js', '/js/extras.js', '/js/speech-text.js', '/js/math.js', '/js/energy.js', '/js/hello-ui.js', '/js/system-ui.js', '/js/presence-ui.js', '/js/peek-ui.js', '/js/home-ui.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -10,9 +10,22 @@ self.addEventListener('install', (e) => {
 const SENSES_CACHE = 'brumm-senses-mp1.3.0-ort1.31.1-oww0.5.1';
 // three.js (about 3 MB, versioned in its folder) is served from its own cache first too. Bump with the version.
 const THREE_CACHE = 'brumm-three-r187';
+// His picture as he looks right now (outfit and all), sent by the app (peek-ui.js), for his notifications.
+const LOOK_CACHE = 'brumm-look';
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SENSES_CACHE && k !== THREE_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SENSES_CACHE && k !== THREE_CACHE && k !== LOOK_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
+self.addEventListener('message', (e) => {
+  const d = e.data;
+  if (d?.type !== 'look' || typeof d.png !== 'string' || !d.png.startsWith('data:image/png;base64,') || d.png.length > 600_000) return;
+  e.waitUntil(caches.open(LOOK_CACHE).then((c) => c.put('/look', new Response(d.png, { headers: { 'content-type': 'text/plain' } }))));
+});
+const lookNow = () =>
+  caches
+    .open(LOOK_CACHE)
+    .then((c) => c.match('/look'))
+    .then((r) => (r ? r.text() : null))
+    .catch(() => null);
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   const vendored = e.request.method === 'GET' && url.origin === location.origin && /^\/vendor\/(mediapipe|onnx[^/]*|three)\//.test(url.pathname);
@@ -49,13 +62,13 @@ self.addEventListener('push', (e) => {
     d = { body: e.data?.text() };
   }
   e.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+    Promise.all([self.clients.matchAll({ type: 'window', includeUncontrolled: true }), lookNow()]).then(([wins, look]) => {
       // If the app is on screen, the card in the app is enough (the event stream brings it too).
       if (wins.some((w) => w.visibilityState === 'visible')) return;
       return self.registration.showNotification(d.title || 'Your bear', {
         body: d.body || '',
         tag: d.tag,
-        icon: '/icons/icon-192.png',
+        icon: look || '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
         data: { url: d.url || '/', call: !!d.call },
         // His call rings (vibrates) and stays until she answers or says not now.

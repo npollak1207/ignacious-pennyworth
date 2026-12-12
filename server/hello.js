@@ -23,17 +23,33 @@ function since(now) {
   return mins < 30 ? 'You were talking a little while ago.' : mins < 180 ? `You last talked about ${Math.round(mins / 10) * 10} minutes ago.` : mins < 60 * 36 ? `You last talked ${Math.round(mins / 60)} hours ago.` : `You last talked ${Math.round(mins / 1440)} days ago.`;
 }
 
+// He just came over from another of her screens (presence.js): when a written hello is not due, one of these.
+const HOPS = [
+  (k) => `Hopped over from your ${k}. Right here.`,
+  (k) => `Followed you over from your ${k}.`,
+  (k) => `And here I am, fresh off your ${k}.`,
+  (k) => `Beamed across from your ${k}. Hello again.`,
+];
+const hopLine = (kind, now) => HOPS[Math.floor(now / 60_000) % HOPS.length](kind === 'Mac' ? 'Mac' : kind || 'other screen');
+
 // away: how long the app was closed or in the background (ms, from the app); doing: his pastime then; senses: a
-// few words from the camera (when she switched that on).
-export async function hello({ away = 0, doing = null, senses = '', now = Date.now() } = {}) {
+// few words from the camera (when she switched that on); hop: { fromKind } when he just came over from another
+// of her screens.
+export async function hello({ away = 0, doing = null, senses = '', hop = null, now = Date.now() } = {}) {
   const st = readJSON(FILE(), { at: 0, text: '', recent: [] });
-  if (now - (st.at || 0) < MIN_GAP) return { text: '', why: 'soon' };
-  if (spendToday().sleepy) return { text: '', why: 'sleepy' };
+  const fromKind = hop && typeof hop.fromKind === 'string' ? clip(hop.fromKind, 12) : '';
+  if (now - (st.at || 0) < MIN_GAP || spendToday().sleepy) {
+    if (fromKind && now - (st.hopAt || 0) > 90_000) {
+      writeJSON(FILE(), { ...st, hopAt: now });
+      return { text: hopLine(fromKind, now), face: 'happy', hop: true };
+    }
+    return { text: '', why: now - (st.at || 0) < MIN_GAP ? 'soon' : 'sleepy' };
+  }
   const c = config();
   const awayText = !(+away > 0) ? '' : away < 3600_000 ? `She was away from the app for about ${Math.max(1, Math.round(away / 60000))} minutes.` : away < 36 * 3600_000 ? `She was away from the app for about ${Math.round(away / 3600_000)} hours.` : `She was away from the app for ${Math.round(away / 86400_000)} days.`;
   const prompt = `${situationLines({ now, senses, doing, hello: false }).join('\n')}
 
-${since(now)} ${awayText}
+${since(now)} ${awayText}${fromKind ? `\nYou have just hopped over from her ${fromKind}, where she was with you a few minutes ago, onto this screen: you may say so, playfully.` : ''}
 Your last few hellos (say something different): ${(st.recent || []).map((t) => `«${t}»`).join(' ') || '(none yet)'}
 
 ${c.herName} has just opened the app and you are there on her screen. Say hello the way a dear friend looks up when someone they love comes in: ONE short sentence, at most 18 words, in your own voice, fitting the time of day and how you feel. You may pick up ONE thing (something from before, her day, what she is waiting on, or one small thing you did while she was away), or simply be glad to see her. No questions that need a long answer; no emoji; no stage directions.
@@ -56,6 +72,6 @@ Answer with JSON only: {"text": "...", "face": "..."}`;
   const text = clip(noEmoji(String(r?.text || '')).replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim(), 200);
   if (!text) return { text: '' };
   const face = FACES.has(r?.face) ? r.face : 'happy';
-  writeJSON(FILE(), { at: now, text, recent: [...(st.recent || []), text].slice(-5) });
+  writeJSON(FILE(), { ...st, at: now, text, recent: [...(st.recent || []), text].slice(-5) });
   return { text, face };
 }

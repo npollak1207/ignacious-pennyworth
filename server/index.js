@@ -37,7 +37,7 @@ import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js
 import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
-import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn } from './selfwork.js';
+import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn, workingOn } from './selfwork.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
@@ -51,6 +51,11 @@ import { googleStatus, authStart, authFinish, disconnectGoogle, deleteCalendarEv
 import { refreshCalendar } from './calendar.js';
 import { updateMedia } from './media.js';
 import { initTimers, timersNow, cancelTimer } from './timers.js';
+import { initSystem, systemStatus, changelog, checkVersion } from './system.js';
+import { protocol, protocolCheck } from './protocol.js';
+import { initPresence, presence, devicesList } from './presence.js';
+import { aware } from './aware.js';
+import { homeStatus, findBridges, pairBridge, forgetBridge, spotifyConnectUrl, spotifyCallback, forgetSpotify } from './home.js';
 
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -191,6 +196,10 @@ initBedtime({ broadcast });
 initTaste();
 initRemote({ port: PORT });
 initCalendar({ broadcast });
+initPresence({ broadcast });
+initSystem({ broadcast, working: () => workingOn(), devices: () => devicesList() });
+// a change he put in himself (a page change needs no restart): his version goes up at once
+onSelfEvent((ev) => ev?.type === 'reload' && checkVersion().catch(() => {}));
 
 function state() {
   const c = config();
@@ -447,8 +456,43 @@ async function api(req, res, url, p, m) {
   if (p === '/api/hello' && m === 'POST') {
     const b = await readBody(req, 4096);
     const doing = b.doing && typeof b.doing === 'object' ? { kind: String(b.doing.kind || ''), ago: +b.doing.ago } : null;
-    return sendJSON(res, 200, await hello({ away: Math.max(0, Math.min(90 * 86400_000, +b.away || 0)), doing, senses: typeof b.senses === 'string' ? clip(b.senses, 160) : '' }));
+    const hop = b.hop && typeof b.hop === 'object' ? { fromKind: String(b.hop.fromKind || '') } : null;
+    return sendJSON(res, 200, await hello({ away: Math.max(0, Math.min(90 * 86400_000, +b.away || 0)), doing, senses: typeof b.senses === 'string' ? clip(b.senses, 160) : '', hop }));
   }
+  // His system: version, what's new, the status readout, the Pennyworth Protocol (system.js, protocol.js).
+  if (p === '/api/system' && m === 'GET') return sendJSON(res, 200, { status: systemStatus(), changelog: changelog(), protocol: protocol() });
+  // The app was opened: a piece of the Protocol may come back now.
+  if (p === '/api/system/open' && m === 'POST') return sendJSON(res, 200, { status: systemStatus(), fresh: protocolCheck() });
+  // Which of her screens she is using (presence.js): he hops to it.
+  if (p === '/api/presence' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    return sendJSON(res, 200, presence({ device: b.device, kind: b.kind, visible: b.visible !== false, active: b.active !== false }));
+  }
+  // Noticing something in the moment while she has the app open (aware.js).
+  if (p === '/api/aware' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    const battery = b.battery && typeof b.battery === 'object' ? { level: +b.battery.level, charging: !!b.battery.charging } : null;
+    return sendJSON(res, 200, await aware({ battery, sessionMs: Math.max(0, Math.min(86400_000, +b.sessionMs || 0)) }));
+  }
+  // Her lights and music (home.js).
+  if (p === '/api/home' && m === 'GET') return sendJSON(res, 200, { ...homeStatus(), here: isLocal(req) });
+  if (p === '/api/home/hue/find' && m === 'POST') return sendJSON(res, 200, await findBridges());
+  if (p === '/api/home/hue/pair' && m === 'POST') return sendJSON(res, 200, await pairBridge((await readBody(req, 512)).ip));
+  if (p === '/api/home/hue' && m === 'DELETE') return sendJSON(res, 200, forgetBridge());
+  if (p === '/api/home/spotify/connect' && m === 'GET') {
+    if (!isLocal(req)) return sendJSON(res, 403, { error: 'Connect Spotify on the computer he lives on.' });
+    const to = spotifyConnectUrl();
+    if (!to) return sendJSON(res, 400, { error: 'Spotify is not set up on this computer yet.' });
+    res.writeHead(302, { location: to, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (p === '/api/home/spotify/callback' && m === 'GET') {
+    const r = isLocal(req) ? await spotifyCallback({ code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') }) : { ok: false };
+    if (!r.ok) log('spotify sign-in failed', clip(r.error || '', 160));
+    res.writeHead(302, { location: `/?spotify=${r.ok ? 'connected' : 'failed'}`, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (p === '/api/home/spotify' && m === 'DELETE') return sendJSON(res, 200, forgetSpotify());
   // Something he did on her screen has ended (a pastime, a visit to his furniture): his own life moves on.
   if (p === '/api/hisday/did' && m === 'POST') {
     const b = await readBody(req, 4096);

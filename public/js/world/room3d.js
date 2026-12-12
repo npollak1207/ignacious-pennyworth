@@ -249,6 +249,13 @@ export class Room3D {
     this.retarget();
   }
 
+  // "Lights down", "make it pink": his lamps follow what she asked for her own lights (daylight through the
+  // window does not). level 0..1 (1 = as they would be), color a CSS colour or null for their own.
+  setMoodLight({ on = true, level = 1, color = null } = {}) {
+    this.moodTo = on ? Math.max(0.05, Math.min(1.2, +level || 1)) : 0.06;
+    this.moodCol = color ? new THREE.Color(color) : null;
+  }
+
   windowAnchor() {
     return this._win;
   }
@@ -481,6 +488,25 @@ export class Room3D {
     if (this.life) lamp.color.copy(this.life.lampCol);
     this.lights.key.intensity = gP(P, 'key');
     cP(P, 'keyCol', this.lights.key.color);
+    // her lights (setMoodLight): the room dims as a whole; a colour switches his lamp on in it, even by day
+    this.moodK = 1;
+    if (this.moodTo !== undefined) {
+      const k = 1 - Math.exp(-dt * 2.5);
+      this.moodL = (this.moodL ?? 1) + (this.moodTo - (this.moodL ?? 1)) * k;
+      this.moodTint = (this.moodTint ?? 0) + ((this.moodCol ? 1 : 0) - (this.moodTint ?? 0)) * k;
+      const m = Math.min(1, this.moodL);
+      lamp.intensity = Math.max(lamp.intensity, 2.4 * this.moodTint) * this.moodL;
+      hemi.intensity *= 0.3 + 0.7 * m;
+      bounce.intensity *= 0.35 + 0.65 * m;
+      this.lights.key.intensity *= 0.4 + 0.6 * m;
+      if (this.moodCol) {
+        lamp.color.lerp(this.moodCol, 0.85);
+        hemi.color.lerp(this.moodCol, 0.34 * this.moodTint);
+        bounce.color.lerp(this.moodCol, 0.42 * this.moodTint);
+        this.lights.key.color.lerp(this.moodCol, 0.18 * this.moodTint);
+      }
+      this.moodK = 0.55 + 0.45 * m;
+    }
     lamp.shadow.autoUpdate = lamp.intensity > 0.05;
     // Faint moonlight does not need a fresh shadow every frame: a third of the frames is plenty, and saves
     // a whole shadow pass on the others (daylight shadows still update every frame).
@@ -539,8 +565,8 @@ export class Room3D {
 
     // exposure, image-based light and bloom belong to the room while it is showing
     if (stage) {
-      stage.renderer.toneMappingExposure = gP(P, 'exposure');
-      stage.scene.environmentIntensity = gP(P, 'env');
+      stage.renderer.toneMappingExposure = gP(P, 'exposure') * this.moodK;
+      stage.scene.environmentIntensity = gP(P, 'env') * this.moodK;
       if (stage.bloom) {
         stage.bloom.strength = gP(P, 'bloomS');
         stage.bloom.threshold = gP(P, 'bloomT');

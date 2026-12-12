@@ -279,6 +279,8 @@ export class Stage {
     this.clock.last = now;
     for (const it of this.items) it.update?.(dt, now, this);
     this.render();
+    // (things that copy the finished frame: his floating window on a phone, his picture for notifications)
+    if (this.afterDraw?.size) for (const fn of this.afterDraw) fn(this.canvas);
     this.adapt(now - (this._prev || now), this.fps || 60);
     this._prev = now;
   }

@@ -1771,6 +1771,12 @@ function canStart() {
   if (busy) return { ok: false, busy: true, error: `I am already working on myself: ${clip(busy.goal, 120)}`, job: publicJob(busy) };
   return null;
 }
+// What he is working on right now, in a few words (the System panel), or null.
+export function workingOn() {
+  const j = load().find((x) => x.status === 'working' || x.status === 'checking');
+  return j ? clip(j.title || j.what || j.goal || '', 80) : null;
+}
+
 export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what } = {}) {
   const text = clip(String(goal || '').trim(), 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };

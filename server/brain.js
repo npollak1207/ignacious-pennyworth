@@ -34,6 +34,8 @@ import { listDeclarations, LIST_TOOLS, runListTool } from './lists.js';
 import { watchDeclarations, WATCH_TOOLS, watchVideo, youtubeLinks } from './watch.js';
 import { studioDeclarations, STUDIO_TOOLS, runStudioTool } from './studio.js';
 import { googleDeclarations, GOOGLE_TOOLS, runGoogleTool, gmailReady, gcalReady } from './google.js';
+import { homeDeclarations, HOME_TOOLS, runHomeTool } from './home.js';
+import { withSteps } from './steps.js';
 
 export const MOODS = ['neutral', 'happy', 'excited', 'love', 'curious', 'thinking', 'shy', 'sad', 'surprised', 'sleepy', 'proud', 'silly', 'focused'];
 export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin', 'giggle', 'shrug', 'clap', 'celebrate', 'peek', 'think'];
@@ -355,7 +357,7 @@ function baseDeclarations(mode) {
 
 export function tools(mode = 'live', { search = true } = {}) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
-  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...abilities] }];
+  const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
   return out;
 }
@@ -364,13 +366,14 @@ export function tools(mode = 'live', { search = true } = {}) {
 // instead of running it (return undefined to run it normally), so an eval never starts a real build.
 export const toolHooks = { onCall: null, stub: null };
 
-// Runs one tool call. `fx` sends visual/UI effects to her screen.
+// Runs one tool call. `fx` sends visual/UI effects to her screen (including a line saying what he is doing,
+// steps.js, so she can watch him work).
 export async function executeTool(name, args = {}, fx = () => {}) {
   const c = config();
   toolHooks.onCall?.(name, args);
   const stubbed = toolHooks.stub?.(name, args);
   if (stubbed !== undefined) return stubbed;
-  const result = await runTool(name, args, fx, c);
+  const result = await withSteps(name, args, fx, () => runTool(name, args, fx, c));
   try {
     noteToolResult(name, args, result);
   } catch {}
@@ -390,6 +393,7 @@ async function runTool(name, args, fx, c) {
     if (WATCH_TOOLS.has(name)) return await watchVideo(args, fx, { recent });
     if (STUDIO_TOOLS.has(name)) return runStudioTool(name, args);
     if (GOOGLE_TOOLS.has(name)) return await runGoogleTool(name, args);
+    if (HOME_TOOLS.has(name)) return await runHomeTool(name, args, fx);
     switch (name) {
       case 'express': {
         fx({ type: 'express', mood: MOODS.includes(args.mood) ? args.mood : undefined, action: ACTIONS.includes(args.action) ? args.action : undefined });
@@ -640,6 +644,7 @@ export async function textTurn({ text, image, images, picIds, docIds, onDelta, f
   };
   let reply = '';
   let grounding = null;
+  const searchedFor = new Set();
   for (let round = 0; round < 6; round++) {
     let stream;
     const tr = Date.now();
@@ -692,6 +697,11 @@ export async function textTurn({ text, image, images, picIds, docIds, onDelta, f
       marks.chunk ??= Date.now() - tr;
       const gm = chunk.candidates?.[0]?.groundingMetadata;
       if (searched(gm)) grounding = mergeGrounding(grounding, gm);
+      for (const wq of gm?.webSearchQueries || []) {
+        if (!wq || searchedFor.has(wq)) continue;
+        searchedFor.add(wq);
+        fx?.({ type: 'step', id: `web${searchedFor.size}`, text: `Searching the web: “${clip(wq, 44)}”`, phase: 'end', ok: true });
+      }
       for (const p of chunk.candidates?.[0]?.content?.parts || []) {
         if (p.thought) marks.thought ??= Date.now() - tr;
         else if (p.text) marks.text ??= Date.now() - tr;

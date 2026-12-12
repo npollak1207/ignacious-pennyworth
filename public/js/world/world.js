@@ -181,6 +181,11 @@ export class BearFacade {
   get talking() {
     return !!this.b.talking;
   }
+  // Leaving for (or arriving from) another of her screens: he narrows into light, or grows out of it.
+  beam(dir) {
+    this.b.beam?.(dir);
+    this.stage.wake(1500);
+  }
   // Outfits from the server carry `pieces` (3D garments). Older ones only have SVG slots: he wears his scarf.
   setOutfit(outfit) {
     this.b.setOutfit(outfit?.pieces?.length ? { pieces: outfit.pieces } : null);

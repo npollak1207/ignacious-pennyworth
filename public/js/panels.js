@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { wakeSupported, TAKES } from './wake.js';
 import { faceSupported } from './senses/face.js';
 import { renderCalendar } from './calendar-ui.js';
+import { renderHome } from './home-ui.js';
 import { renderPasskeys } from './passkeys-ui.js';
 import { renderShared } from './share-ui.js';
 import { renderKnows } from './knows-ui.js';
@@ -259,6 +260,7 @@ export class Panels {
     if (this.app.senses) this.app.senses.face.onChange = () => this.renderSee();
     this.renderPush();
     renderCalendar(this.app);
+    renderHome();
     renderPasskeys(this.app);
     const creator = st.creatorName || '';
     $('#approvalCreator').textContent = creator ? `${creator} does` : 'The person who made him does';

@@ -37,11 +37,15 @@ export function setupHello(app) {
   }
 
   async function greet(ms, { first = false } = {}) {
-    react(ms);
-    if (!first && ms < WORDS_AFTER) return;
+    // after his start-up (system-ui.js), and knowing whether he just hopped over from another of her screens
+    if (first) await app.system?.ready;
+    const hop = await app.presence?.arrive?.();
+    if (app.away) return;
+    if (!hop) react(ms);
+    if (!first && ms < WORDS_AFTER && !hop) return;
     let r = null;
     try {
-      r = await api('/api/hello', { away: ms, doing: app.bear?.doing?.() || null, senses: app.senses?.summary?.() || '' });
+      r = await api('/api/hello', { away: ms, doing: app.bear?.doing?.() || null, senses: app.senses?.summary?.() || '', hop: hop ? { fromKind: hop.fromKind } : null });
     } catch {}
     if (!r?.text || !free() || document.hidden) return;
     // a new moment: what was said hours ago leaves the card (it is still in the chat)

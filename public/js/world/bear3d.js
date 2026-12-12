@@ -667,6 +667,14 @@ export class Bear3D {
   }
 
   // ------------------------------------------------------------------------------------------------- frame
+  // Hopping between her screens: he narrows into a thin column of light and is gone ('out'), or the same
+  // backwards ('in'). The app draws the light itself.
+  beam(dir = 'out', len = 0.75) {
+    this.beaming = { dir, start: this.time, len };
+    this.group.visible = true;
+    this.busyUntil = Math.max(this.busyUntil || 0, this.time + len + 0.5);
+  }
+
   update(dt, now, stage) {
     if (stage && !this.stage) this.stage = stage;
     dt = clamp(dt || 1 / 60, 1 / 240, 1 / 20);
@@ -675,6 +683,19 @@ export class Bear3D {
     const T = this.T;
     const S = this.S;
     const still = this.still;
+
+    if (this.beaming) {
+      const b = this.beaming;
+      const k = clamp((t - b.start) / b.len, 0, 1);
+      const e = k * k * (3 - 2 * k);
+      const a = b.dir === 'out' ? e : 1 - e; // 0: all of him, 1: a thin line of light
+      this.group.scale.set(1 - 0.97 * a, 1 + 0.12 * a, 1 - 0.97 * a);
+      if (k >= 1) {
+        this.group.scale.set(1, 1, 1);
+        this.group.visible = b.dir !== 'out';
+        this.beaming = null;
+      }
+    }
 
     // timers
     if (this.timers?.length) {

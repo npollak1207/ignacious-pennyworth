@@ -17,6 +17,8 @@ import { highlights } from './lifemap.js';
 import { lastTopic } from './talkbook.js';
 import { intentionsLine } from './reflect.js';
 import { history } from './memory.js';
+import { upgradeLine } from './system.js';
+import { protocolLine } from './protocol.js';
 
 const DAY = 86400_000;
 
@@ -256,5 +258,9 @@ export function situationLines({ now = Date.now(), senses = '', text = '', doing
   if (talk) out.push(talk);
   const plans = intentionsLine({ now });
   if (plans) out.push(plans);
+  const up = upgradeLine(now);
+  if (up) out.push(up);
+  const pp = protocolLine(now);
+  if (pp) out.push(pp);
   return out;
 }

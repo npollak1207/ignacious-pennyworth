@@ -1,6 +1,8 @@
 // Sounds made right here in the app (Web Audio, no recordings): rain, a crackling fire, ocean waves, wind, a
 // summer night, soft noise, and music-box lullabies (old tunes everyone may use: Brahms' Lullaby, Twinkle
-// Twinkle, Frère Jacques). Also the timer chime and his ringtone when he calls.
+// Twinkle, Frère Jacques). Also the timer chime, his ringtone when he calls, and his own small system sounds
+// (sig: his signature when he powers on, a tick while he works, a blip when he saves a memory, an upgrade, a hop
+// between screens, a glitch).
 // While he talks, whatever is playing dips so she can hear him.
 export function createSounds() {
   let ctx = null;
@@ -323,6 +325,101 @@ export function createSounds() {
         out.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
         setTimeout(() => out.disconnect(), 800);
       };
+    },
+    // His own sounds, all quiet and short. name: logo | think | done | fail | save | notice | upgrade | hop | glitch | file
+    sig(name) {
+      ensure();
+      const out = gain(0.55);
+      out.connect(ctx.destination);
+      const t = ctx.currentTime + 0.03;
+      const blip = (f, at, len = 0.07, v = 0.09, type = 'sine') => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f, at);
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(v, at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+        o.connect(g).connect(out);
+        o.start(at);
+        o.stop(at + len + 0.05);
+        return o;
+      };
+      const sweep = (at, len, f0, f1, v = 0.06) => {
+        const n = ctx.createBufferSource();
+        n.buffer = noise('pink');
+        const f = ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.Q.value = 6;
+        f.frequency.setValueAtTime(f0, at);
+        f.frequency.exponentialRampToValueAtTime(f1, at + len);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(v, at + len * 0.4);
+        g.gain.linearRampToValueAtTime(0, at + len);
+        n.connect(f).connect(g).connect(out);
+        n.start(at);
+        n.stop(at + len + 0.05);
+      };
+      const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+      let life = 1500;
+      switch (name) {
+        case 'logo':
+          sweep(t, 0.9, 300, 2400, 0.05);
+          [72, 79, 84, 91].forEach((m, i) => tine(m, t + 0.35 + i * 0.11, out));
+          life = 3500;
+          break;
+        case 'think':
+          blip(1320, t, 0.05, 0.035);
+          break;
+        case 'done':
+          blip(hz(88), t, 0.09, 0.05);
+          blip(hz(95), t + 0.07, 0.12, 0.045);
+          break;
+        case 'fail':
+          blip(hz(79), t, 0.1, 0.05, 'triangle');
+          blip(hz(74), t + 0.09, 0.16, 0.05, 'triangle');
+          break;
+        case 'save':
+          blip(hz(84), t, 0.1, 0.06);
+          blip(hz(91), t + 0.08, 0.1, 0.05);
+          blip(hz(96), t + 0.16, 0.22, 0.04);
+          break;
+        case 'notice':
+          tine(79, t, out);
+          life = 3000;
+          break;
+        case 'upgrade':
+          sweep(t, 1.2, 200, 3200, 0.05);
+          [67, 72, 76, 79, 84, 88].forEach((m, i) => tine(m, t + 0.2 + i * 0.09, out));
+          life = 4000;
+          break;
+        case 'hop':
+          sweep(t, 0.55, 500, 4000, 0.08);
+          blip(hz(91), t + 0.45, 0.12, 0.05);
+          break;
+        case 'glitch': {
+          const n = ctx.createBufferSource();
+          n.buffer = noise('white');
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, t);
+          for (let i = 0; i < 8; i++) g.gain.setValueAtTime(i % 2 ? 0 : 0.05, t + i * 0.035);
+          g.gain.setValueAtTime(0, t + 0.3);
+          n.connect(g).connect(out);
+          n.start(t);
+          n.stop(t + 0.35);
+          blip(110, t + 0.02, 0.25, 0.04, 'square');
+          break;
+        }
+        case 'file':
+          blip(hz(45), t, 1.4, 0.05, 'sine');
+          [81, 77, 74, 81].forEach((m, i) => tine(m, t + 0.25 + i * 0.22, out));
+          life = 4000;
+          break;
+        default:
+          break;
+      }
+      setTimeout(() => out.disconnect(), life);
     },
     names: Object.keys(SCAPES),
   };

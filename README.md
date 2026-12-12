@@ -139,6 +139,12 @@ whether the guard is active.
 | Songs and videos | `server/studio.js`, `public/js/media-ui.js` | `make_song` (Lyria: a two-minute song or a 30-second clip, with lyrics or instrumental) and `make_video` (Gemini Omni Flash: 3 to 10 seconds, tall or wide, or bringing her last picture to life), made in the background and delivered as cards. Daily limits (5 songs, 2 videos) and the budget cap apply; videos are 720p unless `budget.videoResolution` is `360p`. |
 | Her Google account | `server/google.js`, `public/js/calendar-ui.js` | Optional (see below): with her OK he reads her Gmail (search and read, never send) and her Google Calendar, and adds events to it (with an Undo on the card). |
 | Backups | `server/backup.js` | A daily `.tar.gz` of `data/` in `~/Ignacious Backups` (21 kept, chmod 600), outside the project folder. |
+| His system | `server/system.js`, `server/steps.js`, `public/js/system-ui.js` | The side of him that feels like a real AI. While he does something (checks her calendar, searches the web, saves a memory) a small line by his name says so, then ticks with what came back ("3 events", "4 sources"). Opening the app after a while plays a short start-up: his systems report in (memories, energy, her screens), with his own sounds (`sounds.js` `sig`: start-up, ticks, done, a memory saved, a recovered file, an upgrade, a hop, a glitch; a switch in the System panel turns them off). His version (3.x) goes up by one whenever his code changes, from git; the fast model writes what is new in his words, and the next time she opens the app she sees "Update installed" with it. The version chip by his name opens the System panel: how long he has been awake, how long they have known each other, what he remembers, his energy, what he is working on, her screens, the Pennyworth Protocol and what is new in him. |
+| Pennyworth Protocol | `server/protocol.js` | A slow mystery: a sealed file about where he came from shows up one day, then a piece comes back every few days, only after she has talked with him since the last one (twelve in all, some "damaged", with a glitch). The last is a message from the one who made him: `protocolFinale` in `data/config.json` replaces the default (it is not editable from the app). He knows what he has recovered and may mention a fresh piece once. |
+| Her screens | `server/presence.js`, `public/js/presence-ui.js`, `server/hello.js` | He is on whichever screen she is using. When she picks up a different one within 15 minutes, the old one shows him narrowing into a beam of light ("On your phone") and the new one shows him beaming in, with a hello that knows he hopped over. Touching the old screen brings him straight back. |
+| Noticing | `server/aware.js` | Every couple of minutes while the app is open and she is not busy, the page says how her phone is (battery) and how long she has been in the app; he may say one short thing: an event about to start, the battery low, still up very late, a long while in the app, or the weather turning. At most every 20 minutes, six a day. |
+| Showing up anywhere | `public/js/peek-ui.js`, `public/js/pip.js`, `public/sw.js` | A picture of him as he looks right now (outfit and all), cut out of his room: he peeks over the top of any open panel with what he says in a bubble, and his notifications show him instead of the app icon. On a phone the float button makes him a small live video (him plus his words) over her other apps (video Picture-in-Picture); on a computer it is the Document Picture-in-Picture window as before. |
+| Her lights and music | `server/home.js`, `public/js/home-ui.js` | `lights` (off, on, dim, brighter, a level, a colour, a room) always changes the lamps in his own room; with a Philips Hue bridge paired it changes hers too. `music` plays, pauses, skips and sets the volume on her Spotify. Both are set up in Settings > Home (see below). |
 
 ## Her Google account (optional)
 
@@ -148,6 +154,11 @@ For Gmail and Google Calendar he needs an OAuth client of your own (free):
 2. Google Auth Platform: audience External, add her Google address as a test user, then publish the app to production (test-mode tokens expire after 7 days; an unverified app for one person is fine, she sees a warning once).
 3. Create an OAuth client of type Desktop app and put its id and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then restart the service.
 4. She signs in once, on the Mac itself at http://127.0.0.1:8787: Settings > Google account > Connect. The tokens stay in `data/google.json` (chmod 600); Remove in Settings revokes them.
+
+## Her lights and music (optional)
+
+- **Philips Hue**: Settings > Home > Find my Hue bridge (or type its address), press the round button on the bridge, then Pair, within 30 seconds. Only addresses on the home network are accepted; the bridge's key stays in `data/home.json` (chmod 600).
+- **Spotify** (needs Premium, and Spotify open on one of her devices): create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8787/api/home/spotify/callback`, add her Spotify address as a user, put its client id in `.env` as `SPOTIFY_CLIENT_ID` (no secret: the sign-in uses PKCE) and restart the service. Then, on the Mac itself, Settings > Home > Connect Spotify. The tokens stay in `data/spotify.json` (chmod 600).
 
 ## Safety rails
 
@@ -167,7 +178,8 @@ Everything lives in `data/` (git-ignored): `config.json`, `memory/`, `skills/<id
 `bedtime.json`, `taste.json`, `calendar.json`, `shared.json` + `shared/`, `passkeys.json` (public keys only), `loops.json`, `lifemap.json`, `talkbook.json`, `intentions.json`, `think.json`, `gaps.json`, `offers.json`,
 `push.json` + `vapid.json` (notification keys), `tls/` (home certificate), `lessons.json`, `grants.json`, `starters.json`,
 `trivia.json`, `skill-rations.json`, `skill-speech.json` + `speech-cache/`, `signals.json` (anonymous app-use counts),
-`library/` + `library-state.json`, `prepared.json`, `art.json`, `timers.json`, `research.json` (reports per day), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
+`library/` + `library-state.json`, `prepared.json`, `art.json`, `timers.json`, `research.json` (reports per day), `version.json` (his version and what's new),
+`protocol.json`, `aware.json`, `home.json` (the Hue bridge key) + `spotify.json` (both chmod 600), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
 
 ## Debugging
 

@@ -24,6 +24,9 @@ import { plainText, spokenText } from './speech-text.js';
 import { speechPieces } from './speech-pieces.js';
 import { energyAt } from './energy.js';
 import { setupHello } from './hello-ui.js';
+import { setupSystem } from './system-ui.js';
+import { setupPresence } from './presence-ui.js';
+import { setupPeek } from './peek-ui.js';
 import { setupExtras } from './extras.js';
 
 const app = {
@@ -131,8 +134,18 @@ app.fx = (e) => {
       if (e.action) app.bear.act(e.action);
       break;
     case 'memory':
-      toast(`${app.nick} will remember that`);
+      // a small "Saved to memory" line by his name (system-ui.js)
+      if (app.system) app.system.memory(e.text);
+      else toast(`${app.nick} will remember that`);
       app.bear.act('nod');
+      break;
+    case 'step':
+      // what he is doing right now ("Checking your calendar…"), by his name
+      app.system?.step(e);
+      break;
+    case 'room_lights':
+      // her lights changed (or just his): his room's lamps follow
+      app.world?.room?.setMoodLight?.(e);
       break;
     case 'build':
       app.workshop.watch(e.buildId, { open: false });
@@ -1223,6 +1236,11 @@ async function boot() {
   for (const b of st.builds) app.workshop.watch(b.id, { open: false });
   if (st.spend?.sleepy) goSleepy();
   app.pip = setupPip(app);
+  // his system: the lines by his name, start-up, upgrades, the System panel; him peeking over panels; which of
+  // her screens he is on
+  app.peek = setupPeek(app);
+  app.system = setupSystem(app);
+  app.presence = setupPresence(app);
 
   const events = new EventSource('/api/events');
   events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
@@ -1259,6 +1277,8 @@ async function boot() {
   // A new chat began (maybe on another screen), or an earlier chat was named.
   events.addEventListener('chats', (e) => app.talk?.chatsChanged(JSON.parse(e.data || '{}')));
   events.addEventListener('milestone', () => app.room.load());
+  events.addEventListener('upgrade', (e) => app.system?.upgrade(JSON.parse(e.data)));
+  events.addEventListener('hop', (e) => app.onHop?.(JSON.parse(e.data)));
   events.addEventListener('spend', (e) => {
     const s = JSON.parse(e.data);
     app.state.spend = s;
