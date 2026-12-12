@@ -283,10 +283,10 @@ test('test results are read from the spec reporter', () => {
   assert.match(t.details, /AssertionError/);
 });
 
-test('problems in his log are noticed (the first time, from when he last started); quota limits and one-offs are not', () => {
+test('problems in his log are noticed (the first time, from when he last started); quota limits, being out of credit and one-offs are not', () => {
   fs.writeFileSync(
     path.join(repo, 'logs', 'bear.log'),
-    ['10:00:00 reply suggestions failed old', '10:00:01 Ignacious is awake at http://127.0.0.1:8787', ...Array.from({ length: 300 }, (_, i) => `10:01:${String(i % 60).padStart(2, '0')} all fine ${i}`), '11:00:00 reply suggestions failed Unexpected token 12', '11:05:00 reply suggestions failed Unexpected token 7', '11:06:00 gemini error 429 quota', '11:06:30 gemini error 429 quota', '11:07:00 one odd failure'].join('\n') + '\n',
+    ['10:00:00 reply suggestions failed old', '10:00:01 Ignacious is awake at http://127.0.0.1:8787', ...Array.from({ length: 300 }, (_, i) => `10:01:${String(i % 60).padStart(2, '0')} all fine ${i}`), '11:00:00 reply suggestions failed Unexpected token 12', '11:05:00 reply suggestions failed Unexpected token 7', '11:06:00 gemini error 429 quota', '11:06:30 gemini error 429 quota', '11:06:40 hello failed {"error":{"code":402,"message":"Your prepayment credits are depleted. Please go to AI Studio"}}', '11:06:50 hello failed {"error":{"code":402,"message":"Your prepayment credits are depleted. Please go to AI Studio"}}', '11:06:51 live connect failed Live connection closed before setup completed (code 1011): Your prepayment credits are depleted', '11:06:52 live connect failed Live connection closed before setup completed (code 1011): Your prepayment credits are depleted', '11:07:00 one odd failure'].join('\n') + '\n',
   );
   const n = sw.noticed();
   assert.equal(n.length, 1);
@@ -294,6 +294,34 @@ test('problems in his log are noticed (the first time, from when he last started
   assert.match(n[0].sample, /reply suggestions failed/);
   sw.declineNoticed(n[0].key);
   assert.equal(sw.noticed().length, 0);
+  // (and what was counted before this rule: still not offered)
+  const ledger = path.join(env.data, 'self', 'problems.json');
+  const st = JSON.parse(fs.readFileSync(ledger, 'utf8'));
+  st.keys['hello failed {"error":{"code":N,"message":"Your prepayment'] = { times: [Date.now(), Date.now(), Date.now()], sample: 'hello failed {"error":{"code":402,"message":"Your prepayment credits are depleted."}}' };
+  fs.writeFileSync(ledger, JSON.stringify(st));
+  assert.equal(sw.noticed().length, 0);
+});
+
+test('being out of credit with Google, or a key that stopped working, is not something to fix in his code', () => {
+  const chats = () => sw.noticed().filter((x) => x.source === 'chats' && ['failed', 'dropped'].includes(x.group));
+  const f = path.join(env.data, 'self', 'friction.json');
+  const before = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;
+  const was = chats().length;
+  for (let i = 0; i < 3; i++) {
+    sw.noteFriction('dropped', { text: 'closed 1011 Your prepayment credits are depleted. Please go to AI Studio', via: 'call' });
+    sw.noteFriction('failed', { text: '{"error":{"code":402,"message":"Your prepayment credits are depleted"}}' });
+    sw.noteFriction('failed', { text: 'API key not valid. Please pass a valid API key.' });
+  }
+  // (noted before this rule: left out too)
+  const list = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : [];
+  for (let i = 0; i < 3; i++) list.push({ t: Date.now(), kind: 'dropped', text: 'closed 1011 Your prepayment credits are depleted.', via: 'call' });
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify(list));
+  assert.equal(chats().length, was);
+  // a real problem of his own still counts
+  for (let i = 0; i < 2; i++) sw.noteFriction('failed', { text: 'Cannot read properties of undefined (reading "parts")' });
+  assert.ok(chats().some((x) => x.group === 'failed'));
+  fs.writeFileSync(f, before ?? '[]');
 });
 
 test('a piece of work: look, change, test, look again, talk and listen, finish; a second look; she is asked; it goes in and comes out again', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 200_000 }, async () => {

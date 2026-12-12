@@ -2796,8 +2796,12 @@ function logLines(bytes) {
   }
 }
 const PROBLEM = /\b(fail(ed|s|ure)?|errors?|could not|couldn't|refused|timed out|crash(ed)?|not supported|unexpected|exception|invalid|slow to start|cannot)\b/i;
-// Not something a change to his code can fix: Google's daily limits, wrong passphrases, the network.
-const NOT_CODE = /resting|\b429\b|quota|rate.?limit|login locked|wrong passphrase|ENOTFOUND|EAI_AGAIN|fetch failed|ECONNRESET|network/i;
+// Not something a change to his code can fix: Google's limits and its bill (out of credit, a key that no longer
+// works), wrong passphrases, the network.
+export const NOT_CODE =
+  /resting|\b429\b|\b402\b|quota|rate.?limit|prepayment|credits? (are |is )?(depleted|exhausted|used up)|billing|api.?key (is )?(not valid|invalid|expired)|API_KEY_INVALID|login locked|wrong passphrase|ENOTFOUND|EAI_AGAIN|fetch failed|ECONNRESET|network/i;
+// (failed replies and dropped calls are kept with Google's or the network's words: those count only if his code could help)
+const byCode = (x) => !(['failed', 'dropped'].includes(x.kind) && NOT_CODE.test(x.text || ''));
 // Each kind of problem line in some lines of his log, with how often it came and the last one.
 function problemsIn(lines, declined = new Set()) {
   const counts = new Map();
@@ -2878,7 +2882,7 @@ export function noticed(now = Date.now()) {
   const recent = st.headAt && st.headAt > now - LEDGER_DAYS * DAY_MS;
   const from = Math.max(now - LEDGER_DAYS * DAY_MS, st.headAt || 0);
   const inLog = Object.entries(st.keys || {})
-    .filter(([key]) => !declined.has(key))
+    .filter(([key, k]) => !declined.has(key) && !NOT_CODE.test(k.sample || key))
     .map(([key, k]) => ({ key, count: k.times.filter((t) => t >= from).length, sample: k.sample, last: k.last, since: recent ? 'code' : 'week' }))
     .filter((c) => c.count >= 2)
     .sort((a, b) => b.count - a.count)
@@ -3154,6 +3158,7 @@ export function noteFriction(kind, { text = '', ms, via } = {}) {
     if (config().selfWork === false) return;
     if (kind === 'said' && !COMPLAINT.test(String(text))) return;
     if (kind === 'heard' && !HEARD.test(String(text))) return;
+    if (!byCode({ kind, text: String(text) })) return;
     const now = Date.now();
     const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 30 * 86400_000);
     list.push({ t: now, kind, text: clip(String(text || '').replace(/\s+/g, ' ').trim(), 240), ...(ms ? { ms: Math.round(ms) } : {}), ...(via ? { via } : {}) });
@@ -3174,7 +3179,7 @@ function weekOf(t) {
   return `${y}-W${String(Math.ceil(((d - Date.UTC(y, 0, 1)) / 86400_000 + 1) / 7)).padStart(2, '0')}`;
 }
 export function frictionNoticed(now = Date.now()) {
-  const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 7 * 86400_000);
+  const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 7 * 86400_000 && byCode(x));
   if (!list.length) return [];
   // After he worked on one of these, only what came after counts.
   const worked = {};

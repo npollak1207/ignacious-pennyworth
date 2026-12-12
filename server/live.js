@@ -12,7 +12,7 @@ import { sourcesFrom, saveSources, landSources, mergeGrounding, searched } from 
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses, doingLine } from './situation.js';
 import { noteReply } from './gaps.js';
-import { noteFriction, noteTurn, noteCallWords, SLOW_CALL_MS } from './selfwork.js';
+import { noteFriction, noteTurn, noteCallWords, SLOW_CALL_MS, NOT_CODE } from './selfwork.js';
 import { thinkLimits } from './think.js';
 import { setReaction, shareLabel } from './share.js';
 import { onBuildEvent } from './builder.js';
@@ -230,7 +230,7 @@ export class LiveSession {
     } else {
       this.send({ type: 'error', message: 'The voice connection keeps dropping', detail: clip(reason, 200) });
       // (a dropped call, for his own work on himself; not the network, or Google's daily limits)
-      if (!/quota|\b429\b|rate.?limit|resting|ENOTFOUND|EAI_AGAIN|ECONNRESET|network/i.test(reason)) noteFriction('dropped', { text: `closed ${code ?? ''} ${clip(reason, 120)}`.trim(), via: 'call' });
+      if (!NOT_CODE.test(reason)) noteFriction('dropped', { text: `closed ${code ?? ''} ${clip(reason, 120)}`.trim(), via: 'call' });
       this.ws.close(1011, 'upstream');
     }
   }
