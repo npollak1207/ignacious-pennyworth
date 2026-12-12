@@ -52,6 +52,22 @@ if ! command -v cloudflared >/dev/null; then
   dpkg -i /tmp/cloudflared.deb && rm /tmp/cloudflared.deb
 fi
 
+echo "== a memory cushion on small servers (2 GB of swap when there is less than 4 GB of memory)"
+if [ "$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)" -lt 3900 ] && ! swapon --show=NAME --noheadings | grep -q .; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  sysctl -q vm.swappiness=10 && echo 'vm.swappiness=10' > /etc/sysctl.d/90-ignacious-swap.conf
+fi
+swapon --show
+
+echo "== the firewall: only SSH comes in (he is reached through the tunnel, which goes out)"
+if command -v ufw >/dev/null; then
+  ufw allow OpenSSH >/dev/null
+  ufw default deny incoming >/dev/null
+  ufw --force enable >/dev/null
+  ufw status | head -5
+fi
+
 echo "== his services keep running when nobody is logged in"
 loginctl enable-linger "$SUDO_USER"
 
