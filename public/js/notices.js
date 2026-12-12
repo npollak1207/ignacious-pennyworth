@@ -4,9 +4,9 @@
 import { $, esc, api, toast, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
-const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon', call: 'phone', task: 'clock' };
-const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime', call: 'Missed call', task: 'Your task' };
-const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy', call: 'curious', task: 'proud' };
+const ICON = { morning: 'sun', reminder: 'bell', checkin: 'heart', idea: 'bulb', outfit: 'hanger', repair: 'wrench', skill: 'sparkle', test: 'bell', note: 'mail', milestone: 'star', bedtime: 'moon', call: 'phone', task: 'clock', memory: 'sparkle' };
+const KIND = { morning: 'Good morning', reminder: 'Reminder', checkin: 'Thinking of you', idea: 'An idea', outfit: 'Wardrobe', repair: 'From the workshop', skill: 'From one of his apps', test: 'Test', note: 'A note', milestone: 'A milestone', bedtime: 'Bedtime', call: 'Missed call', task: 'Your task', memory: 'On this day' };
+const MOOD = { morning: 'happy', reminder: 'curious', checkin: 'love', idea: 'excited', outfit: 'proud', repair: 'proud', skill: 'happy', test: 'happy', note: 'happy', milestone: 'love', bedtime: 'drowsy', call: 'curious', task: 'proud', memory: 'love' };
 
 export class Notices {
   constructor(app) {
@@ -43,6 +43,18 @@ export class Notices {
     $('#noticeText').textContent = it.text;
     const btns = [];
     const a = it.action || {};
+    // A picture that goes with it (a memory of one she shared): only her own pictures, from this server.
+    let pic = $('#noticePic');
+    if (!pic) {
+      pic = document.createElement('img');
+      pic.id = 'noticePic';
+      pic.className = 'n-pic';
+      pic.alt = '';
+      $('#noticeText').after(pic);
+    }
+    pic.hidden = !(typeof a.picture === 'string' && /^\/api\/media\/m[a-z0-9]{6,20}\/[^/]+$/.test(a.picture));
+    if (!pic.hidden) pic.src = a.picture;
+    else pic.removeAttribute('src');
     if (a.type === 'open_skill' && this.app.skills.map.get(a.skillId)) btns.push(['open', 'Open it', 'primary']);
     if (a.type === 'suggest') btns.push(['yes', 'Yes, make it', 'primary'], ['no', 'Not now', 'ghost']);
     if (it.kind === 'bedtime') btns.push(['talk', 'Yes, tell me one', 'primary']);

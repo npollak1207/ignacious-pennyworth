@@ -269,6 +269,7 @@ Write 2-5 tests that walk the real flows from an empty start (each test reloads 
 
 ## ui.html (the frame is locked down)
 - One self-contained HTML file with inline <style> and <script>. Forbidden (they fail): external files, fonts, CDNs, images by URL, fetch/XHR/WebSocket, localStorage/sessionStorage/indexedDB/cookies, alert/confirm/prompt (use bear.ui.confirm / bear.ui.ask), eval/new Function, iframes. Forms never really submit: the frame turns a submit-button tap or Enter in a field into a submit event, so use onsubmit with preventDefault (or plain type="button" buttons).
+- 3D (a model of the solar system, a 3D game): three.js r187 is the one library you may use, served for you: \`<script type="module">import * as THREE from 'three';</script>\` (the import map is set up). There is no OrbitControls: turn the view with your own pointer and touch handlers (drag to rotate, pinch or wheel to zoom). Keep it light: renderer.setPixelRatio(Math.min(devicePixelRatio, 2)), stop rendering when nothing moves, and show a calm message if WebGL is not available. Everything else is still forbidden.
 - The host draws close and talk buttons in the top-right 64 x 120 px: keep that corner free (.bk-header does).
 - When the two of them talk while the app is open, ${first} pops up in the bottom-left corner with a speech bubble for a moment.
 - Load saved data before the first render, show a lovely empty state, never lose data, and cope with missing or old saved data.

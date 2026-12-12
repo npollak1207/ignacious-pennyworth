@@ -117,8 +117,22 @@ const why = (e) => {
   return clip(m, 120) || 'it would not open';
 };
 
-// Swappable in tests.
-export const web = { fetchPage };
+// Swappable in tests. render: a page opened in his own browser (webagent.js), for pages built by scripts.
+export const web = { fetchPage, render: (u) => import('./webagent.js').then((m) => m.renderedText(u)) };
+
+// Opens the page in his browser when a plain request cannot read it. null when that does not work either.
+async function rendered(u) {
+  try {
+    const r = await web.render(u);
+    const text = String(r?.text || '').trim();
+    if (text.length < 80) return null;
+    const max = 40_000;
+    return { ok: true, url: r.url || u, site: siteOf(r.url || u), title: clip(r.title || '', 200), text: text.slice(0, max), ...(text.length > max ? { truncated: true } : {}), via: 'browser' };
+  } catch (e) {
+    log('reading in the browser failed', clip(e.message, 120));
+    return null;
+  }
+}
 
 export async function readLink({ url } = {}) {
   const u = okUrl(url);
@@ -129,13 +143,23 @@ export async function readLink({ url } = {}) {
   try {
     r = await web.fetchPage(u, { timeoutMs: 10000, maxBytes: 3_000_000 });
   } catch (e) {
+    // Turned away (sites that only let browsers in): his own browser may still read it.
+    const viaBrowser = /HTTP (401|403|429|503)/.test(String(e?.message || '')) ? await rendered(u) : null;
+    if (viaBrowser) return keep(u, viaBrowser);
     return { ok: false, error: `It would not open: ${why(e)}.` };
   }
   if (!r.body) return { ok: false, url: r.url, error: `That is ${r.type ? `a ${r.type.split(';')[0]} file` : 'not a web page'}, not a page I can read.` };
   const meta = parseMeta(r.body);
   const { text, truncated } = pageText(r.body);
-  if (text.length < 80) return { ok: false, url: r.url, title: meta.title, error: 'The page has almost no text without a full browser (it is built by scripts); she will need to open it herself.' };
-  const page = { ok: true, url: r.url, site: meta.site || siteOf(r.url), title: meta.title || '', text, ...(truncated ? { truncated: true } : {}) };
+  if (text.length < 80) {
+    // Built by scripts: open it in his own browser.
+    const viaBrowser = await rendered(u);
+    if (viaBrowser) return keep(u, { ...viaBrowser, title: viaBrowser.title || meta.title || '' });
+    return { ok: false, url: r.url, title: meta.title, error: 'The page has almost no text even in a browser (it may need a login, or it is built for people only); she will need to open it herself.' };
+  }
+  return keep(u, { ok: true, url: r.url, site: meta.site || siteOf(r.url), title: meta.title || '', text, ...(truncated ? { truncated: true } : {}) });
+}
+function keep(u, page) {
   recent.set(u, { at: Date.now(), page });
   if (recent.size > 30) recent.delete(recent.keys().next().value);
   return page;

@@ -19,7 +19,7 @@
 //   GET  /api/prepared              what he is preparing ahead, and today's speculative spending; POST /api/prepare { request, kind }
 import { sendJSON, readBody, clip, dataPath, readJSON, writeJSON, today, log, noEmoji } from './util.js';
 import { getSkill, manifestOf, checkFrameToken, publicSkill, listSkills } from './skills.js';
-import { buildFrameHtml, FRAME_CSP } from './frame.js';
+import { buildFrameHtml, FRAME_CSP, frameCsp, originOf } from './frame.js';
 import { draftHtml } from './builder.js';
 import { runAbility } from './abilities.js';
 import * as grants from './grants.js';
@@ -94,7 +94,7 @@ export async function extraRoutes(req, res, url, { isAuthed }) {
       res.end('<!doctype html><body style="margin:0;background:#efe8dd"></body>');
       return true;
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': FRAME_CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': frameCsp(originOf(req)), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     res.end(html);
     return true;
   }

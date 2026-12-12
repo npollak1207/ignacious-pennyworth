@@ -13,6 +13,7 @@ import { runCode, languages, resolveLanguage } from './coderun.js';
 import { makeImage, spendToday } from './gemini.js';
 import { PACER } from './frame.js';
 import { history } from './memory.js';
+import { threeImportMap } from './frame.js';
 
 const DIR = () => dataPath('media');
 const dirOf = (id) => path.join(DIR(), id);
@@ -112,8 +113,10 @@ export function mediaFrameHtml(id) {
   const html = String(item.html);
   // The same frame pacing as skill apps: at most 60 frames a second, none while hidden.
   const base = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:#fbf8f3;color:#241d18;font:15px/1.5 Georgia,serif}</style><script>${PACER.replace(/<\/script/gi, '<\\/script')}</script>`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + base);
-  return `<!doctype html><html><head>${base}</head><body>${html}</body></html>`;
+  // 3D (three.js from this server) works here as in his apps.
+  const head = base + threeImportMap(html);
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + head);
+  return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
 }
 
 // ---------- the four things he can do ----------
@@ -238,7 +241,7 @@ export function mediaDeclarations(mode) {
   return [
     {
       name: 'run_code',
-      description: `Write a program and run it on the Mac, in a locked sandbox (no internet, no files of hers; up to 20 seconds). Use it whenever code would get the answer right: maths, dates, money, statistics, unit conversions, puzzles, simulations, text and data processing, checking an idea; and whenever she asks you to write or test code. A program can make a chart or picture by writing a .svg, .png or .html file in its folder; it is shown with the code. She sees the code and its output on her screen${live ? ', so never read code out: say what it found in plain words' : ''}. Installed: ${langs.join(', ')}. If the numbers feed a decision, run the sums here and pass the results to think_deeply. If it fails, read the error, fix the code and run it once more; if it fails twice, tell her plainly.`,
+      description: `Write a program and run it on the Mac, in a locked sandbox (no internet, no files of hers; up to 20 seconds). Use it whenever code would get the answer right: maths, dates, money, statistics, unit conversions, puzzles, simulations, text and data processing, checking an idea; and whenever she asks you to write or test code. A program can make a chart or picture by writing a .svg, .png or .html file in its folder; it is shown with the code. She sees the code and its output on her screen${live ? ', so never read code out: say what it found in plain words' : ''}. Installed: ${langs.join(', ')}. Only each language's standard library is there (Python has no numpy or matplotlib): for charts, plots and diagrams (an orbit, a graph of the numbers) use ${langs.includes('r') ? "R's built-in graphics (png(\"plot.png\", width=900, height=900); plot(...); dev.off()) or " : ''}write an .svg yourself. If the numbers feed a decision, run the sums here and pass the results to think_deeply. If it fails, read the error, fix the code and run it once more; if it fails twice, tell her plainly.`,
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -273,7 +276,7 @@ export function mediaDeclarations(mode) {
     },
     {
       name: 'show_graphic',
-      description: 'Show a graphic you write yourself: a diagram, chart, timeline, map, plan or explainer as one <svg>; or something interactive or animated (a chart she can tap, a small demo, a visual explanation) as a self-contained HTML page with inline <style> and <script> and no internet. Use it when a picture explains better than words and exact shapes, labels or numbers matter; give svg or html, not both. For a painted picture use draw_picture; for a chart computed from data, run_code can draw it.',
+      description: 'Show a graphic you write yourself: a diagram, chart, timeline, map, plan or explainer as one <svg>; or something interactive or animated (a chart she can tap, a small demo, a visual explanation) as a self-contained HTML page with inline <style> and <script> and no internet (for 3D, import * as THREE from "three" in a module script works: three.js is served for you). Use it when a picture explains better than words and exact shapes, labels or numbers matter; give svg or html, not both. For a painted picture use draw_picture; for a chart computed from data, run_code can draw it.',
       parametersJsonSchema: {
         type: 'object',
         properties: {

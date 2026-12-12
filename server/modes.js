@@ -21,6 +21,10 @@ export const MODES = {
     name: 'Language practice',
     line: "Language practice: she is practising a language (the topic says which, and how good she is). Talk mostly in that language, at her level: short, clear sentences about everyday things, and questions that get her talking. Correct one mistake at a time, gently: say it the better way, then carry on (don't stop the conversation for it). When she is stuck or asks, explain briefly in English. On a call, speak a little slowly and clearly. If she wants a role-play (ordering in a café, checking in at a hotel, a job interview), play the other person. New words and phrases from your talk become quiz cards for her afterwards.",
   },
+  cooking: {
+    name: 'Cooking',
+    line: 'She is cooking, with the recipe card on her screen and busy hands. Keep every reply very short and plain: the step, a quick tip only if it really helps, then stop. "Next", "what\'s next", "back", "again", "how much flour?", "I\'m done": use cooking_step (ingredients for amounts). Timers for steps with a time start by themselves; for any other timer she asks for, set_timer. No questions back unless something is unclear.',
+  },
   study: {
     name: 'Study',
     line: "Study mode: be her patient tutor. Don't just give answers: ask her questions, give hints, check she understands, explain step by step when she is stuck, praise real progress. Use make_quiz for cards on what she is learning and quiz / mark_answer to practise them, one question at a time.",
@@ -69,7 +73,7 @@ export function modeDeclarations() {
   return [
     {
       name: 'set_mode',
-      description: `Switch how you talk for a while, when she asks: cheeky (extra playful), roast (she wants roasting), debate (you take the other side), story (an interactive story with choices), study (tutor and quizzes), language (practising a language she is learning: give the language and her level as the topic, e.g. "Spanish, beginner"), or normal to go back. Her screen shows the mode.`,
+      description: `Switch how you talk for a while, when she asks: cheeky (extra playful), roast (she wants roasting), debate (you take the other side), story (an interactive story with choices), study (tutor and quizzes), language (practising a language she is learning: give the language and her level as the topic, e.g. "Spanish, beginner"), or normal to go back. Her screen shows the mode. (Cooking starts with start_cooking, which sets it.)`,
       parametersJsonSchema: { type: 'object', properties: { mode: { type: 'string', enum: [...Object.keys(MODES), 'normal'] }, topic: { type: 'string', description: 'What to debate, the story idea, what she is studying, or the language and her level' } }, required: ['mode'] },
     },
   ];

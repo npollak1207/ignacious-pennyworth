@@ -27,6 +27,9 @@ import { setupHello } from './hello-ui.js';
 import { setupSystem } from './system-ui.js';
 import { setupPresence } from './presence-ui.js';
 import { startWhere } from './where-ui.js';
+import { setupCooking } from './cooking-ui.js';
+import { showSetupStep } from './setup-ui.js';
+import { keepPocket, catchUp, showAway, watchConnection, forgetPocket } from './pocket.js';
 import { setupPeek } from './peek-ui.js';
 import { setupToday, setupCanvas, setupMode, setupErrand } from './assist-ui.js';
 import { setupExtras } from './extras.js';
@@ -200,6 +203,10 @@ app.fx = (e) => {
       break;
     case 'mode':
       app.mode?.show(e.mode ? { mode: e.mode, name: e.name } : null);
+      break;
+    case 'setup':
+      // setup_guide: the step he is talking about, open and lit up in Settings
+      showSetupStep(app, e.step);
       break;
     case 'sound':
       app.playSound?.(e);
@@ -1259,6 +1266,8 @@ async function boot() {
     st = await api('/api/state');
   } catch (e) {
     if (e.status === 401) return showLock();
+    // The Mac is off or out of reach: what her phone kept (pocket.js).
+    if (e.offline) return showAway(app);
     toast('The bear is not awake (server unreachable)');
     return;
   }
@@ -1304,7 +1313,15 @@ async function boot() {
   app.mode = setupMode(app);
   const errand = setupErrand(app);
 
+  // the recipe card while she cooks
+  app.cooking = setupCooking(app);
+
   const events = new EventSource('/api/events');
+  events.addEventListener('cooking', (e) => app.cooking.set(JSON.parse(e.data)));
+  // the Mac going to sleep while the app is open: her lists stay in reach; what she did meanwhile goes through after
+  watchConnection(app, events);
+  keepPocket();
+  catchUp(app);
   events.addEventListener('build', (e) => app.workshop.onEvent(JSON.parse(e.data)));
   events.addEventListener('self', (e) => app.selfWork.onEvent(JSON.parse(e.data)));
   events.addEventListener('skill', (e) => {
@@ -1549,6 +1566,8 @@ async function boot() {
 
 function showLock() {
   hydrateIcons();
+  // locked out on this device: the copy kept for when the Mac is off goes too
+  forgetPocket();
   $('#lock').hidden = false;
   $('#app').inert = true;
   new Bear($('#lockBear')).setMood('curious', 0);

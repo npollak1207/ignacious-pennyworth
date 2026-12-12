@@ -50,6 +50,32 @@ test('read_link reads a page once, and says plainly why one would not open', asy
   assert.match((await webm.readLink({ url: 'javascript:alert(1)' })).error, /not a web address/);
 });
 
+test('a page built by scripts, or one that turns plain requests away, is read in his own browser instead', async () => {
+  webm.web.fetchPage = async (url) => {
+    if (url.includes('walled')) throw new Error('HTTP 403');
+    return { url, type: 'text/html', body: '<html><head><title>Shared chat</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>' };
+  };
+  const opened = [];
+  webm.web.render = async (u) => {
+    opened.push(u);
+    if (u.includes('empty')) return { url: u, title: 'Sign in', text: 'Sign in' };
+    return { url: u, title: 'A shared chat', text: `Mars transfer orbits. ${'The Hohmann transfer is the cheapest path. '.repeat(10)}` };
+  };
+  const a = await webm.readLink({ url: 'https://chat.example/share/abc' });
+  assert.deepEqual([a.ok, a.via, a.title], [true, 'browser', 'A shared chat']);
+  assert.match(a.text, /Hohmann transfer/);
+  const b = await webm.readLink({ url: 'https://walled.example/page' });
+  assert.equal(b.via, 'browser');
+  const c = await webm.readLink({ url: 'https://empty.example/x' });
+  assert.equal(c.ok, false);
+  assert.match(c.error, /even in a browser/);
+  await webm.readLink({ url: 'https://chat.example/share/abc' });
+  assert.equal(opened.filter((u) => u.includes('chat.example')).length, 1, 'read once, then remembered for a while');
+  webm.web.render = async () => {
+    throw new Error('browser not available');
+  };
+});
+
 test('show_link never shows a link that does not open, but does show a real page that turns robots away', async () => {
   webm.web.fetchPage = async (url) => {
     if (url.includes('made-up')) throw new Error('HTTP 404');

@@ -24,8 +24,12 @@ const load = () => {
 };
 const save = (d) => writeJSON(FILE, { ...d, gaps: d.gaps.slice(-MAX_GAPS), needs: d.needs.slice(-MAX_NEEDS), ideas: d.ideas.slice(-12) });
 
+// Requests he turned down on purpose (to hurt, demean or threaten someone): not something to learn to do.
+const HURTFUL = /\b(trash[- ]?talk|insult|humiliate|bully|belittle|demean|threaten|harass)\w*\b|\bregret (living|being born|existing)\b|\b(kill|hurt|harm) (her|him|them|my|your)sel(f|ves)\b|\bmake (her|him|them) (cry|suffer|feel worthless)\b|\b(wish|want) (she|he|they) (was|were) dead\b/i;
+export const declinedOnPurpose = (text) => HURTFUL.test(String(text || ''));
+
 export function gaps() {
-  return load().gaps;
+  return load().gaps.filter((g) => !((g.kind === 'cant-do' || g.kind === 'unserved') && declinedOnPurpose(g.text)));
 }
 export function needs() {
   return load().needs;
@@ -35,6 +39,7 @@ export function needs() {
 export function logGap({ kind = 'cant-do', text, tool, now = Date.now() } = {}) {
   text = clip(noEmoji(String(text || '').replace(/\s+/g, ' ').trim()), 200);
   if (text.length < 4) return null;
+  if ((kind === 'cant-do' || kind === 'unserved') && declinedOnPurpose(text)) return null;
   const d = load();
   const at = new Date(now).toISOString();
   const same = d.gaps.find((g) => g.kind === kind && (g.tool || '') === (tool || '') && similarity(g.text, text) >= 0.6);
@@ -77,7 +82,7 @@ export function noteToolResult(name, args, result, { now = Date.now() } = {}) {
 }
 
 export function gapsBrief({ max = 8, now = Date.now() } = {}) {
-  const recent = load().gaps.filter((g) => now - Date.parse(g.lastAt) < 45 * DAY);
+  const recent = gaps().filter((g) => now - Date.parse(g.lastAt) < 45 * DAY);
   return recent
     .sort((a, b) => (b.n || 1) - (a.n || 1) || b.lastAt.localeCompare(a.lastAt))
     .slice(0, max)

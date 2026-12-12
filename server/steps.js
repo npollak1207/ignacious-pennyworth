@@ -67,6 +67,17 @@ const LABELS = {
   make_quiz: (a) => `Making quiz cards: ${q(a.topic, 32)}`,
   quiz: () => 'Picking a question',
   do_on_web: (a) => `Opening my browser: ${q(a.goal, 36)}`,
+  save_place: (a) => (a.name ? `Saving ${q(a.name, 28)}` : 'Saving the place'),
+  remind_at_place: (a) => (a.place ? `A reminder for ${q(a.place, 28)}` : 'Making a place reminder'),
+  place_reminders: () => 'Checking your places',
+  birthdays: () => 'Checking birthdays',
+  add_spending: (a) => (a.remove_id ? 'Taking that off your spending' : 'Noting what you spent'),
+  spending: () => 'Adding up your spending',
+  link_google_tasks: () => 'Linking your Google Tasks',
+  setup_guide: (a) => (a.skip ? 'Leaving that step out' : 'Checking what is set up'),
+  start_cooking: (a) => `Putting up the recipe: ${q(a.title, 32)}`,
+  cooking_step: (a) => ({ next: 'Next step', back: 'Back a step', repeat: 'Reading it again', goto: `Step ${+a.n || ''}`, ingredients: 'The ingredients', stop: 'Putting the recipe away' })[a.go] || 'The recipe',
+  on_this_day: () => 'Looking back',
 };
 // These show themselves (or say nothing worth a line).
 const SILENT = new Set(['express', 'remember', 'think_deeply', 'mark_answer']);

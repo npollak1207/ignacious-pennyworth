@@ -283,6 +283,13 @@
     <div class="grab"></div>
     <header class="sheet-head"><h2>Settings</h2><button class="x" data-close aria-label="Close"><span data-icon="close"></span></button></header>
     <form id="settingsForm" class="settings">
+      <fieldset class="group hidden" id="setupGroup">
+        <legend>Setting <span data-bn>Ignacious</span> up</legend>
+        <p class="fine" id="setupInfo"></p>
+        <ul class="setup-list" id="setupList"></ul>
+        <span class="row"><button type="button" class="ghost" id="setupTalk"><span data-icon="chat"></span>Walk me through it</button></span>
+      </fieldset>
+
       <fieldset class="group">
         <legend>Names</legend>
         <div class="two">
@@ -337,6 +344,7 @@
         <label class="switch"><input type="checkbox" name="pCheckins"><span class="sw"></span><span class="lbl">A gentle hello after a few quiet days</span></label>
         <label class="switch"><input type="checkbox" name="pIdeas"><span class="sw"></span><span class="lbl">A weekly idea for something to build</span></label>
         <label class="switch"><input type="checkbox" name="pOutfits"><span class="sw"></span><span class="lbl">Dress for the seasons</span></label>
+        <label class="switch"><input type="checkbox" id="otdToggle"><span class="sw"></span><span class="lbl">Now and then, bring back a happy moment from a month or a year ago</span></label>
         <label class="switch"><input type="checkbox" name="selfRepair"><span class="sw"></span><span class="lbl">Repair his own apps when they break (still needs approval)</span></label>
         <label class="switch"><input type="checkbox" name="sketches"><span class="sw"></span><span class="lbl">Sketch designs for bigger apps before building</span></label>
       </fieldset>
@@ -403,6 +411,21 @@
         <p class="fine" id="pkInfo"></p>
         <div id="pkList"></div>
         <span class="row"><button type="button" class="ghost hidden" id="pkAdd"><span data-icon="lock"></span>Add a passkey for this device</button></span>
+      </fieldset>
+
+      <fieldset class="group" id="offGroup">
+        <legend>Backup off the Mac</legend>
+        <p class="fine" id="offInfo">Checking…</p>
+        <div class="two" id="offPass">
+          <label class="grow">Backup password<input type="password" id="offPw" autocomplete="new-password" placeholder="10 characters or more"></label>
+          <label class="grow">Once more<input type="password" id="offPw2" autocomplete="new-password"></label>
+        </div>
+        <span class="row"><button type="button" class="ghost" id="offPwSave"><span data-icon="lock"></span>Set the backup password</button><button type="button" class="ghost hidden" id="offPwChange"><span data-icon="lock"></span>Change the password</button></span>
+        <div id="offWhere" class="hidden">
+          <label class="switch"><input type="checkbox" id="offDrive"><span class="sw"></span><span class="lbl">Every night to my Google Drive</span></label>
+          <label>Every night to a USB drive<select id="offFolder"></select></label>
+          <span class="row"><button type="button" class="ghost" id="offNow"><span data-icon="shield"></span>Back up now</button></span>
+        </div>
       </fieldset>
 
 

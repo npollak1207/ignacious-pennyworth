@@ -215,6 +215,36 @@ test('where she is, birthdays, Google Tasks and Photos: behind the login, and ho
   assert.equal((await authed('/api/photos/nope-nope', { method: 'GET' })).status, 404);
 });
 
+test('set-up steps, the backup off the Mac, the phone copy, the recipe card, On this day: behind the login', async () => {
+  for (const p of ['/api/setup', '/api/offsite', '/api/pocket', '/api/cooking', '/api/onthisday']) assert.equal((await get(p)).status, 401, p);
+  const su = await authed('/api/setup');
+  assert.equal(su.status, 200);
+  assert.equal(su.json.steps.length, 6);
+  assert.equal((await authed('/api/setup/skip', { method: 'POST', body: { id: 'nope' } })).status, 400);
+  assert.ok((await authed('/api/setup/skip', { method: 'POST', body: { id: 'backup' } })).json.left.every((x) => x !== 'backup'));
+  await authed('/api/setup/skip', { method: 'POST', body: { id: 'backup', skip: false } });
+  const off = await authed('/api/offsite');
+  assert.deepEqual([off.status, off.json.ready], [200, false]);
+  assert.equal((await authed('/api/offsite', { method: 'POST', body: { passphrase: 'short' } })).status, 400);
+  const now = await authed('/api/offsite/now', { method: 'POST', body: {} });
+  assert.equal(now.status, 400);
+  assert.match(now.json.error, /password first/);
+  const pk = await authed('/api/pocket');
+  assert.equal(pk.status, 200);
+  assert.ok(Array.isArray(pk.json.lists) && Array.isArray(pk.json.chat) && Array.isArray(pk.json.coming));
+  assert.deepEqual((await authed('/api/pocket/catch-up', { method: 'POST', body: { ops: [{ op: 'weird' }] } })).json.skipped, 1);
+  assert.equal((await authed('/api/cooking')).json.cooking, null);
+  assert.equal((await authed('/api/cooking', { method: 'POST', body: { go: 'next' } })).status, 400, 'nothing cooking');
+  assert.equal((await authed('/api/cooking', { method: 'POST', body: { go: 'rm -rf' } })).status, 400);
+  assert.equal((await authed('/api/onthisday')).json.on, true);
+  assert.equal((await authed('/api/onthisday', { method: 'POST', body: { on: false } })).json.on, false);
+  // three.js for his 3D apps: readable from their sandboxed frames (no origin of their own).
+  const three = await get('/vendor/three/three.module.js');
+  assert.equal(three.status, 200);
+  assert.equal(three.headers['access-control-allow-origin'], '*');
+  assert.equal((await get('/js/app.js')).headers['access-control-allow-origin'], undefined, 'only the 3D library');
+});
+
 test('the server stays up and never logged a blocked network call', async () => {
   assert.equal((await get('/')).status, 200);
   assert.equal(srv.alive, true);

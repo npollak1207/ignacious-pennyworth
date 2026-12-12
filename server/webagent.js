@@ -272,6 +272,21 @@ const countToday = () => {
   return c.day === today(config().timezone) ? c.runs || 0 : 0;
 };
 
+// A page as a person sees it in a browser (for read_link, when a page is built by scripts or turns plain
+// requests away): his own locked-down browser opens it, waits for it to settle, and reads its text.
+// Only public addresses, nothing typed or clicked, no downloads.
+export async function renderedText(url, { timeoutMs = 20_000 } = {}) {
+  if (!(await publicHost(url))) throw new Error('not public');
+  const { page, close } = await launch();
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await page.waitForNetworkIdle({ idleTime: 800, timeout: 8000 }).catch(() => {});
+    return await page.evaluate(() => ({ url: location.href, title: document.title, text: (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim() }));
+  } finally {
+    await close();
+  }
+}
+
 export async function runWebErrand({ goal, start = '' }) {
   const cfg = config();
   const t0 = webHooks.now();

@@ -14,7 +14,7 @@ const SPEECH_PIECE = 1100;
 import { textTurn } from './brain.js';
 import { publicFacts, diary, history, historyPage, forget, setPinned } from './memory.js';
 import * as skills from './skills.js';
-import { buildFrameHtml, FRAME_CSP } from './frame.js';
+import { buildFrameHtml, frameCsp, originOf } from './frame.js';
 import { getMedia, mediaFile, publicItem, mediaFrameHtml, checkMediaToken } from './media.js';
 import { languages as codeLanguages, detectLanguages } from './coderun.js';
 import { startBuild, buildSnapshot, onBuildEvent, activeBuilds, recentBuilds, setBaseUrl } from './builder.js';
@@ -62,6 +62,11 @@ import { initBirthdays, birthdayStatus, birthdaySettings, importContacts } from 
 import { startPick, pickResult, cancelPick } from './photos.js';
 import { initGoogleTasks, tasksLinkStatus, linkTasks, unlinkTasks, googleTaskLists } from './gtasks.js';
 import { initPractice } from './practice.js';
+import { setupSteps, setupSummary, skipStep, initSetup } from './setup.js';
+import { offsiteStatus, offsiteSettings, offsiteNow, initOffsite } from './offsite.js';
+import { pocket, catchUp } from './pocket.js';
+import { publicCooking, cookingStep } from './cooking.js';
+import { onThisDaySettings, onThisDayStatus, initOnThisDay } from './onthisday.js';
 import { briefingToday, makeBriefing, markBriefingSeen, briefingOn } from './briefing.js';
 import { listCanvases, getCanvas, publicCanvas, createCanvas, saveCanvasText, undoCanvas, deleteCanvas, reviseCanvas, noteFocus } from './canvas.js';
 import { listProjects, getProject, createProject, updateProject, deleteProject, openProject, addToProject, activeProjectId, activeProject } from './projects.js';
@@ -170,9 +175,11 @@ function serveStatic(req, res, pathname) {
     'cache-control': code ? 'no-cache' : 'public, max-age=300',
     etag,
     'x-content-type-options': 'nosniff',
+    // three.js is loaded by his apps, whose sandboxed frames have no origin of their own (frame.js frameCsp).
+    ...(rel.startsWith('/vendor/three/') ? { 'access-control-allow-origin': '*' } : {}),
   };
   if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304, { 'cache-control': headers['cache-control'], etag });
+    res.writeHead(304, { 'cache-control': headers['cache-control'], etag, ...(headers['access-control-allow-origin'] ? { 'access-control-allow-origin': '*' } : {}) });
     res.end();
     return true;
   }
@@ -219,6 +226,9 @@ initLocation();
 initBirthdays();
 initGoogleTasks();
 initPractice();
+initSetup();
+initOffsite();
+initOnThisDay();
 // a change he put in himself (a page change needs no restart): his version goes up at once
 onSelfEvent((ev) => ev?.type === 'reload' && checkVersion().catch(() => {}));
 
@@ -248,6 +258,8 @@ function state() {
     pushDevices: moments.pushDevices(),
     unseen: moments.unseen().length,
     backups: { dir: BACKUP_DIR, last: listBackups()[0]?.at || null, count: listBackups().length },
+    setup: setupSummary(),
+    cooking: publicCooking(),
     lan: LAN && tlsReady() ? { urls: lanUrls() } : null,
     weather: weather(),
     units: c.units === 'C' ? 'C' : 'F',
@@ -321,7 +333,7 @@ async function route(req, res) {
       if (!html) return sendJSON(res, 404, { error: 'no ui' });
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
-        'content-security-policy': FRAME_CSP,
+        'content-security-policy': frameCsp(originOf(req)),
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
@@ -339,7 +351,7 @@ async function route(req, res) {
     if (!checkMediaToken(mm[1], url.searchParams.get('t'))) return sendJSON(res, 403, { error: 'bad token' });
     const html = mediaFrameHtml(mm[1]);
     if (!html) return sendJSON(res, 404, { error: 'not found' });
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': FRAME_CSP, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': frameCsp(originOf(req)), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin' });
     return res.end(html);
   }
 
@@ -682,6 +694,44 @@ async function api(req, res, url, p, m) {
     }
   }
   if (p === '/api/gtasks' && m === 'DELETE') return sendJSON(res, 200, { ...unlinkTasks(), ...tasksLinkStatus() });
+  // Setting him up, step by step (setup.js).
+  if (p === '/api/setup' && m === 'GET') return sendJSON(res, 200, { steps: setupSteps(), ...setupSummary() });
+  if (p === '/api/setup/skip' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    if (!['notifications', 'google', 'places', 'wifi', 'unlock', 'backup'].includes(b.id)) return sendJSON(res, 400, { error: 'No such step.' });
+    return sendJSON(res, 200, skipStep(b.id, b.skip !== false));
+  }
+  // A locked backup off the Mac (offsite.js).
+  if (p === '/api/offsite' && m === 'GET') return sendJSON(res, 200, offsiteStatus());
+  if (p === '/api/offsite' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    const r = offsiteSettings({ ...(typeof b.passphrase === 'string' ? { passphrase: b.passphrase } : {}), ...(typeof b.drive === 'boolean' ? { drive: b.drive } : {}), ...(typeof b.folder === 'string' ? { folder: b.folder } : {}) });
+    return sendJSON(res, r.ok ? 200 : 400, r);
+  }
+  if (p === '/api/offsite/now' && m === 'POST') {
+    const r = await offsiteNow();
+    return sendJSON(res, r.ok ? 200 : 400, { ...r, ...offsiteStatus(), ...(r.ok ? {} : { error: r.error || `Not saved: ${r.problem}.` }) });
+  }
+  // The copy her phone keeps for when the Mac is off, and what she did meanwhile (pocket.js).
+  if (p === '/api/pocket' && m === 'GET') return sendJSON(res, 200, pocket());
+  if (p === '/api/pocket/catch-up' && m === 'POST') {
+    const b = await readBody(req, 256 * 1024);
+    return sendJSON(res, 200, await catchUp(b.ops));
+  }
+  // The recipe card (cooking.js).
+  if (p === '/api/cooking' && m === 'GET') return sendJSON(res, 200, { cooking: publicCooking() });
+  if (p === '/api/cooking' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    if (!['next', 'back', 'repeat', 'goto', 'stop'].includes(b.go)) return sendJSON(res, 400, { error: 'next, back, goto or stop' });
+    const r = cookingStep({ go: b.go, n: +b.n || undefined });
+    return sendJSON(res, r.ok ? 200 : 400, { ...r, cooking: publicCooking() });
+  }
+  // "On this day" notes (onthisday.js).
+  if (p === '/api/onthisday' && m === 'GET') return sendJSON(res, 200, onThisDayStatus());
+  if (p === '/api/onthisday' && m === 'POST') {
+    const b = await readBody(req, 512);
+    return sendJSON(res, 200, onThisDaySettings({ on: typeof b.on === 'boolean' ? b.on : undefined }));
+  }
   // Noticing something in the moment while she has the app open (aware.js).
   if (p === '/api/aware' && m === 'POST') {
     const b = await readBody(req, 1024);

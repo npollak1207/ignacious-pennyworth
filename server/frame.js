@@ -22,6 +22,24 @@ export const FRAME_CSP = [
   'sandbox allow-scripts allow-pointer-lock',
 ].join('; ');
 
+// The same, plus one library the app may load: three.js (for 3D), from this server's own /vendor/three/ folder
+// and nowhere else. origin is where the frame was served from (http(s)://host:port); anything odd gets the
+// plain policy.
+export const THREE_PATH = '/vendor/three/';
+export function frameCsp(origin) {
+  if (!/^https?:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d{1,5})?$/i.test(String(origin || ''))) return FRAME_CSP;
+  return FRAME_CSP.replace("script-src 'unsafe-inline'", `script-src 'unsafe-inline' ${origin}${THREE_PATH}`);
+}
+// Where a request was served from, for frameCsp (behind the Tailscale proxy, its https name).
+export function originOf(req) {
+  const proto = req.socket?.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+  return `${proto}://${req.headers.host || ''}`;
+}
+// An app that uses 3D gets an import map, so `import * as THREE from 'three'` works.
+const IMPORT_MAP = `<script type="importmap">{"imports":{"three":"${THREE_PATH}three.module.js","three/addons/":"${THREE_PATH}addons/"}}</script>`;
+// The import map, for a page that imports three.js ('' otherwise). Graphics in the chat use it too (media.js).
+export const threeImportMap = (html) => (/from\s*['"]three(\/addons\/[\w./-]+)?['"]|import\(\s*['"]three/.test(String(html || '')) ? IMPORT_MAP : '');
+
 // Pretend answers on the test bench, so tests never cost money or wait for her.
 const TEST_QUIZ = [
   { q: 'Which drink does he make on rainy afternoons?', choices: ['Tea', 'Lemonade', 'Cocoa', 'Coffee'], answer: 0, note: 'Tea, of course.' },
@@ -351,6 +369,7 @@ export function composeFrame(html, { test = false, assets = {}, lib = [] } = {})
   const libJs = lib.map((c) => `try {\n${c.js || ''}\n} catch (e) { console.error('library component ${String(c.name).replace(/[^a-z0-9-]/g, '')}: ' + e.message); }`).join('\n');
   const inject =
     `<meta charset="utf-8">` +
+    threeImportMap(html) +
     (/<meta[^>]+name=["']?viewport/i.test(html) ? '' : `<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">`) +
     `<style>${THEME_CSS}\n${KIT_CSS}${libCss ? `\n${noClose(libCss)}` : ''}</style>` +
     `<script>${script.replace(/<\/script/gi, '<\\/script')}</script>` +

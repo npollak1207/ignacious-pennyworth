@@ -6,6 +6,7 @@ import { faceSupported } from './senses/face.js';
 import { renderCalendar } from './calendar-ui.js';
 import { renderHome } from './home-ui.js';
 import { renderWhere } from './where-ui.js';
+import { renderSetup, renderOffsite, renderOnThisDay } from './setup-ui.js';
 import { renderPasskeys } from './passkeys-ui.js';
 import { renderShared } from './share-ui.js';
 import { renderKnows } from './knows-ui.js';
@@ -265,6 +266,9 @@ export class Panels {
     renderHome();
     renderWhere();
     renderPasskeys(this.app);
+    renderSetup(this.app);
+    renderOffsite();
+    renderOnThisDay();
     const creator = st.creatorName || '';
     $('#approvalCreator').textContent = creator ? `${creator} does` : 'The person who made him does';
     this.dirty = false;

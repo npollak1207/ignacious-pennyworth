@@ -9,7 +9,7 @@ import path from 'node:path';
 const env = isolate('frame', { config: { bearName: 'Ignacious Pennyworth III', herName: 'Sam', budget: { dailyUsd: 0 } } });
 after(() => env.cleanup());
 const skills = await load('server/skills.js');
-const { buildFrameHtml, FRAME_CSP } = await load('server/frame.js');
+const { buildFrameHtml, FRAME_CSP, frameCsp, composeFrame } = await load('server/frame.js');
 const { updateConfig } = await load('server/config.js');
 
 async function makeSkill(name, uiHtml) {
@@ -43,6 +43,21 @@ test('the frame CSP blocks network, frames, forms and workers, and sandboxes scr
   assert.match(d.sandbox, /^allow-scripts\b/);
   assert.doesNotMatch(d.sandbox, /allow-same-origin|allow-top-navigation|allow-popups|allow-forms/);
   assert.doesNotMatch(FRAME_CSP, /https?:|\*/, 'no remote sources at all');
+});
+
+test('3D: an app may load three.js from the server’s own library folder, and nothing else', () => {
+  const csp = frameCsp('https://bear.example.ts.net');
+  const d = Object.fromEntries(csp.split(';').map((x) => x.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
+  assert.equal(d['script-src'], "'unsafe-inline' https://bear.example.ts.net/vendor/three/");
+  assert.equal(d['connect-src'], "'none'", 'still no network');
+  assert.equal(csp.replace(' https://bear.example.ts.net/vendor/three/', ''), FRAME_CSP, 'only that one source is added');
+  assert.match(frameCsp('http://127.0.0.1:8787'), /script-src 'unsafe-inline' http:\/\/127\.0\.0\.1:8787\/vendor\/three\/;/);
+  // A made-up Host header cannot smuggle in more sources.
+  for (const bad of ['https://a.com/ *', "https://a.com 'unsafe-eval'", 'javascript:1', '', 'https://a.com;script-src *']) assert.equal(frameCsp(bad), FRAME_CSP, bad);
+  const three = composeFrame('<html><head></head><body><script type="module">import * as THREE from \'three\';</script></body></html>');
+  assert.match(three, /<script type="importmap">\{"imports":\{"three":"\/vendor\/three\/three\.module\.js","three\/addons\/":"\/vendor\/three\/addons\/"\}\}<\/script>/);
+  assert.ok(three.indexOf('importmap') < three.indexOf('type="module"'), 'the import map comes before any module');
+  assert.doesNotMatch(composeFrame('<html><head></head><body><p>three little pigs</p></body></html>'), /importmap/, 'only for apps that use it');
 });
 
 test('test mode: the bridge exposes bear.nickname, bear.user and an in-memory storage', async () => {
