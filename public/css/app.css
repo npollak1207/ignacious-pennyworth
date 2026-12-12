@@ -320,8 +320,14 @@ body.reviewing .runner iframe { height: calc(100% - 108px - var(--safe-b)); }
 .remote { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 10px; }
 .remote b { color: var(--ink); font-weight: 600; }
 .remote code { font: 12.5px var(--mono); background: var(--paper-2); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
-.save-row { position: sticky; bottom: calc(-24px - var(--safe-b)); padding: 10px 0 calc(6px + var(--safe-b)); background: linear-gradient(rgba(251,248,243,0), var(--paper) 30%); z-index: 2; }
-.save-row .primary { width: 100%; }
+/* Settings: a few headings to find things by, and a quiet "Saved" (everything saves as she changes it) */
+.settings .set-sec { margin: 10px 2px -4px; font: 600 19px/1.2 var(--serif); color: var(--ink); }
+.settings .set-sec:first-of-type { margin-top: 0; }
+/* (a row of buttons that are all hidden takes no room) */
+.settings .row:not(:has(> :not(.hidden):not([hidden]))) { display: none; }
+.settings .group .sub-top { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.settings .save-note { transition: color .2s; padding-bottom: calc(8px + var(--safe-b)); }
+.settings .save-note.flash { color: var(--forest); font-weight: 600; }
 .wake-train { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45; }
 .wake-train .takes { display: flex; gap: 6px; }
 .wake-train .takes i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
@@ -770,7 +776,7 @@ body.dropping::after { content: 'Drop the pictures to show them to him'; positio
 .settings .b-s { font-size: 13px; color: var(--ink-3); }
 .settings details.behind > .inner { border: 0; margin: 0; padding: 0 14px 6px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .settings details.behind > #sysInfo { padding: 0 14px 14px; margin: 0; }
-.settings .save-note { margin: -6px 0 0; }
+.settings .save-note { margin: -4px 0 0; }
 
 /* ---------- comfort: bigger touch areas, press feedback, nothing covering what is tapped ---------- */
 /* Small round buttons keep their look but take a 44px tap. */

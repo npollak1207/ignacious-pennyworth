@@ -16,13 +16,17 @@ export class Panels {
   constructor(app) {
     this.app = app;
     this.tab = 'mem';
-    // Settings keep what she changed however the sheet is closed (Save, the cross, a tap outside, back, or
-    // going on to decorate his room). Only fields that are saved for her count; the device switches apply at once.
+    // Settings save as she changes them: a switch or a choice at once, a box when she leaves it (or presses Enter),
+    // like the switches that only touch this device. Closing the sheet saves anything still waiting.
     this.dirty = false;
     const form = $('#settingsForm');
-    const mark = (e) => e.target.name && (this.dirty = true);
-    form.addEventListener('input', mark);
-    form.addEventListener('change', mark);
+    form.addEventListener('input', (e) => e.target.name && (this.dirty = true));
+    form.addEventListener('change', (e) => {
+      if (!e.target.name) return;
+      this.dirty = true;
+      clearTimeout(this.saveTimer);
+      this.saveTimer = setTimeout(() => this.save(), e.target.type === 'checkbox' || e.target.tagName === 'SELECT' ? 150 : 400);
+    });
     new MutationObserver(() => $('#sheetSettings').hidden && this.dirty && this.save({ closing: true })).observe($('#sheetSettings'), { attributes: true, attributeFilter: ['hidden'] });
     for (const b of $$('#sheetJournal .seg button')) {
       b.setAttribute('role', 'tab');
@@ -35,6 +39,7 @@ export class Panels {
     }
     $('#settingsForm').onsubmit = (e) => {
       e.preventDefault();
+      document.activeElement?.blur?.();
       this.save();
     };
     $('#voicePreview').onclick = () => this.preview();
@@ -150,7 +155,7 @@ export class Panels {
         (notes.length
           ? notes.map((t) => `<div class="mem" data-id="${esc(t.id)}"><p>${esc(t.text)}<small>${t.source === 'creator' ? 'Added by hand' : `Learned ${esc(ago(t.at))}`}</small></p>${t.n > 1 ? `<span class="n" title="Seen this many times">${t.n}×</span>` : ''}<button class="del" aria-label="Forget this" title="Forget">${icon('trash')}</button></div>`).join('')
           : `<p class="muted">Nothing yet. ${name} learns as you keep, change or skip the things he makes.</p>`) +
-        `<form class="taste-add" id="tasteAdd"><input maxlength="200" placeholder="Add one: “Loves sage green”, “No timers”…" aria-label="Add a note about her taste"><button class="primary">Add</button></form>`;
+        `<form class="taste-add" id="tasteAdd"><input maxlength="200" placeholder="Add one: “Loves sage green”, “No timers”…" aria-label="Add a note about your taste"><button class="primary">Add</button></form>`;
       for (const row of $$('.mem', body)) {
         row.querySelector('.del').onclick = async () => {
           if (row.dataset.confirm !== '1') {
@@ -256,8 +261,7 @@ export class Panels {
     f.locationQuery.value = st.location?.name || '';
     f.locationQuery.dataset.was = st.location?.name || '';
     f.keepAwake.checked = st.keepAwake !== false;
-    const w = st.weather;
-    $('#wxInfo').textContent = st.location ? (w ? `Now in ${w.place || st.location.name}: ${Math.round(w.temp)}°${w.units || ''}, ${w.kind}. Only the town's coordinates are sent to Open-Meteo.` : 'Looking outside…') : 'Set her town and his window shows the real weather there.';
+    this.renderWx(st);
     this.renderRemote();
     this.renderWake();
     this.renderSee();
@@ -274,6 +278,7 @@ export class Panels {
     const creator = st.creatorName || '';
     $('#approvalCreator').textContent = creator ? `${creator} does` : 'The person who made him does';
     this.dirty = false;
+    this.lastSaved = null;
     openSheet('sheetSettings');
     try {
       const u = await api('/api/usage');
@@ -288,10 +293,15 @@ export class Panels {
     const el = $('#remoteInfo');
     if (!r) return (el.innerHTML = '');
     el.innerHTML = r.serving && r.url
-      ? `<b>Away from home:</b> on, privately through Tailscale. Her phone (signed in to Tailscale) can open <code>${esc(r.url)}</code> from anywhere.`
+      ? `<b>Away from home:</b> on, privately through Tailscale. Your phone (signed in to Tailscale) can open <code>${esc(r.url)}</code> from anywhere.`
       : r.tailscale
         ? '<b>Away from home:</b> Tailscale is installed. Run <code>npm run tailscale</code> on this computer to switch it on.'
-        : '<b>Away from home:</b> off. Install Tailscale on this computer and her phone, then run <code>npm run tailscale</code>.';
+        : '<b>Away from home:</b> off. Install Tailscale on this computer and your phone, then run <code>npm run tailscale</code>.';
+  }
+
+  renderWx(st) {
+    const w = st.weather;
+    $('#wxInfo').textContent = st.location ? (w ? `Now in ${w.place || st.location.name}: ${Math.round(w.temp)}°${w.units || ''}, ${w.kind}. Only the town's coordinates are sent to Open-Meteo.` : 'Looking outside…') : 'Set your town and his window shows the real weather there.';
   }
 
   renderWake() {
@@ -300,7 +310,8 @@ export class Panels {
     $('#wakeToggle').checked = ok && w.enabled && w.ready;
     $('#wakeToggle').disabled = !ok;
     $('#wakeTrain').hidden = !ok;
-    $('#wakeTrain').lastChild.textContent = w.ready ? 'Teach it again' : 'Teach it my voice';
+    $('#wakeTrain .wt-new').classList.toggle('hidden', !!w.ready);
+    $('#wakeTrain .wt-again').classList.toggle('hidden', !w.ready);
     $('#wakeTest').classList.toggle('hidden', !ok || !w.ready);
     const how = w.emb?.templates?.length ? 'by a small speech model' : 'by a simple sound matcher';
     $('#wakeInfo').textContent = !ok
@@ -428,10 +439,25 @@ export class Panels {
   }
 
   async save({ closing = false } = {}) {
-    if (this.saving) return this.saving;
+    clearTimeout(this.saveTimer);
+    // (a change made while one is being saved goes in straight after it)
+    if (this.saving) return this.saving.then(() => this.dirty && this.save({ closing }));
     this.dirty = false;
     this.saving = this.saveNow({ closing }).finally(() => (this.saving = null));
     return this.saving;
+  }
+
+  // A quiet "Saved" at the foot of the sheet, instead of a message over everything.
+  saved() {
+    const n = $('#savedNote');
+    if (!n) return;
+    n.textContent = 'Saved';
+    n.classList.add('flash');
+    clearTimeout(this.savedTimer);
+    this.savedTimer = setTimeout(() => {
+      n.classList.remove('flash');
+      n.textContent = 'Changes are saved as you make them.';
+    }, 1600);
   }
 
   async saveNow({ closing }) {
@@ -455,13 +481,23 @@ export class Panels {
     if (Object.keys(budget).length) patch.budget = budget;
     const loc = f.locationQuery.value.trim();
     if (loc !== (f.locationQuery.dataset.was || '')) patch.locationQuery = loc;
+    // (closing the sheet right after typing can ask twice for the same thing)
+    const same = JSON.stringify(patch);
+    if (same === this.lastSaved) return;
     try {
       const st = await api('/api/config', patch);
+      this.lastSaved = same;
       const voiceChanged = st.voice !== this.app.state.voice;
       Object.assign(this.app.state, st);
       this.app.applyName(st.bearName);
-      closeSheet('sheetSettings');
-      toast(voiceChanged && this.app.session.on ? 'Saved. The new voice starts next time you tap the microphone.' : closing ? 'Settings saved' : 'Saved');
+      if ('locationQuery' in patch) {
+        f.locationQuery.dataset.was = st.location?.name || '';
+        if (document.activeElement !== f.locationQuery) f.locationQuery.value = st.location?.name || '';
+        this.renderWx(st);
+      }
+      if (voiceChanged && this.app.session.on) toast('The new voice starts next time you tap the microphone.');
+      if (closing) toast('Settings saved');
+      else this.saved();
       this.app.bear.act('nod');
       if (st.spend && !st.spend.sleepy && this.app.sleepy) location.reload();
     } catch (e) {

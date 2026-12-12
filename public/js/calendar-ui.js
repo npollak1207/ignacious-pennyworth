@@ -1,6 +1,6 @@
-// Settings > Her calendar: connect the calendar's secret iCal address (only ever shown masked once saved)
+// Settings > Your calendar: connect the calendar's secret iCal address (only ever shown masked once saved)
 // and choose how he uses it. The switches are saved with the rest of Settings.
-import { $, api, toast, ago } from './ui.js';
+import { $, api, toast, ago, macTodo } from './ui.js';
 
 let wired = false;
 let app = null;
@@ -16,7 +16,7 @@ export async function renderCalendar(a) {
   }
 }
 
-// Settings > Her Google account: once she signs in (on the computer he lives on), he reads her Gmail when she
+// Settings > Your Google account: once she signs in (on the computer he lives on), he reads her Gmail when she
 // asks, puts events straight into her Google Calendar, and reads the calendar without the iCal address.
 let google = null;
 async function renderGoogle() {
@@ -31,6 +31,8 @@ async function renderGoogle() {
   $('#googleConnect').classList.toggle('hidden', !g.configured || (g.connected && !g.broken && !g.more) || !g.here);
   $('#googleConnect').lastChild.textContent = g.broken ? 'Sign in again' : g.more ? 'Connect again' : 'Connect Google';
   $('#googleRemove').classList.toggle('hidden', !g.connected);
+  $('#googleGroup').classList.toggle('hidden', !g.configured && !g.connected);
+  macTodo('google', g.configured || g.connected ? null : 'your Google account (Google sign-in’s client details)');
   if (!g.configured) info.textContent = 'Not set up yet: Google sign-in needs its client details in the computer’s settings file first.';
   else if (g.broken) info.textContent = `Google stopped letting him in${g.email ? ` to ${g.email}` : ''}. Sign in again${g.here ? '' : ' on the computer he lives on'}.`;
   else if (!g.connected) info.textContent = g.here ? 'Sign in once and he can read your Gmail when you ask, write replies into your drafts (you send them), put plans straight into your Google Calendar, find, read and make files in your Google Drive, keep your to-do list in step with Google Tasks, know the birthdays in your contacts, and bring in photos you pick from Google Photos. You can disconnect any time.' : 'Open this page on the computer he lives on to connect it (Google only sends the sign-in back there).';
@@ -53,7 +55,7 @@ function show(st) {
   $('#calConnect').lastChild.textContent = st.connected ? 'Replace' : 'Connect';
   $('#calRemove').classList.toggle('hidden', !st.connected);
   const sel = $('#calHeadsUpMin');
-  sel.innerHTML = (st.choices || [10, 15, 30, 60]).map((m) => `<option value="${m}">${m < 60 ? `${m} min` : `${m / 60} h${m % 60 ? ` ${m % 60} min` : ''}`} before</option>`).join('');
+  sel.innerHTML = (st.choices || [10, 15, 30, 60]).map((m) => `<option value="${m}">${m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`} before</option>`).join('');
   sel.value = String(st.headsUpMin || 30);
   $('#calHeadsUps').checked = st.headsUps !== false;
   $('#calFollowUps').checked = st.followUps !== false;
@@ -63,7 +65,7 @@ function show(st) {
     $('#calUrlLabel').firstChild.textContent = 'Reading your Google Calendar (an iCal address is not needed)';
     info.textContent = st.fetchedAt ? `Read ${ago(st.fetchedAt)}. ${st.upcoming} event${st.upcoming === 1 ? '' : 's'} in the next three weeks.` : 'Reading the calendar…';
   } else if (!st.connected) {
-    info.innerHTML = 'In Google Calendar on a computer: <b>Settings</b> › her calendar › <b>Integrate calendar</b> › copy <b>Secret address in iCal format</b>, paste it here. He can only read it; the address stays on the computer.';
+    info.innerHTML = 'In Google Calendar on a computer: <b>Settings</b> › your calendar › <b>Integrate calendar</b> › copy <b>Secret address in iCal format</b>, paste it here. He can only read it; the address stays on the computer.';
   } else if (st.error) {
     info.textContent = `Couldn’t read it just now: ${st.error}`;
   } else if (!st.fetchedAt) {
@@ -129,14 +131,16 @@ function wire() {
     }
     renderGoogle();
   };
-  // The switches go with the main Save button.
-  $('#settingsForm').addEventListener('submit', () => {
+  // The switches save as she changes them, like the rest of Settings.
+  const saveChoices = () =>
     api('/api/calendar', {
       headsUps: $('#calHeadsUps').checked,
       headsUpMin: +$('#calHeadsUpMin').value || 30,
       followUps: $('#calFollowUps').checked,
       morning: $('#calMorning').checked,
-    }).catch(() => toast('The calendar choices were not saved'));
-  });
+    })
+      .then(() => app?.panels?.saved?.())
+      .catch(() => toast('The calendar choices were not saved'));
+  for (const id of ['#calHeadsUps', '#calHeadsUpMin', '#calFollowUps', '#calMorning']) $(id).onchange = saveChoices;
 }
 

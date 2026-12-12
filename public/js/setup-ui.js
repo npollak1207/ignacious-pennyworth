@@ -33,7 +33,7 @@ export async function renderSetup(app) {
   if (!left.length) return;
   $('#setupInfo').textContent = `${s.done} of ${s.total} done. A minute or two each; he can walk you through them.`;
   $('#setupList').innerHTML = s.steps
-    .filter((x) => !x.blocked)
+    .filter((x) => !x.blocked || x.done)
     .map(
       (x) =>
         `<li class="${x.done ? 'done' : x.skipped ? 'skipped' : ''}"><span class="su-mark" aria-hidden="true">${x.done ? icon('check') : ''}</span><span class="su-title">${esc(x.title)}${x.where === 'mac' && !x.done ? ' <em>(on the Mac)</em>' : ''}${x.skipped ? ' <em>(skipped)</em>' : ''}</span>${

@@ -26,34 +26,34 @@ export function setupSteps() {
   const steps = [
     {
       id: 'notifications',
-      title: 'Notifications on her phone',
+      title: 'Notifications on your phone',
       done: pushDevices() > 0,
       where: 'phone',
       how: 'On her phone: Settings, Notifications on this device, Turn on, then allow them when the phone asks.',
     },
     {
       id: 'google',
-      title: 'Her Google account (calendar, email drafts, Drive, Tasks, contacts, Photos)',
+      title: 'Your Google account (calendar, email drafts, Drive, Tasks, contacts, Photos)',
       done: googleConnected() && !g.more,
       where: 'mac',
       how: googleConfigured()
-        ? 'On the Mac (Google only lets it be done there): Settings, Her Google account, Connect, then sign in and allow each part.'
+        ? 'On the Mac (Google only lets it be done there): Settings, Your Google account, Connect, then sign in and allow each part.'
         : 'Google is not set up on the Mac yet: the person who made him needs to add it first.',
       ...(googleConfigured() ? {} : { blocked: true }),
     },
     {
       id: 'places',
-      title: 'Where she is: sharing her location and saving Home',
+      title: 'Where you are: sharing your location and saving Home',
       done: !!loc.share && home,
       where: 'phone',
-      how: 'On her phone: Settings, Where she is, turn on Share where I am, then add Home (type the address, or tap Use where I am now while at home).',
+      how: 'On her phone: Settings, Where you are, turn on Share where I am, then add Home (type the address, or tap Use where I am now while at home).',
     },
     {
       id: 'wifi',
-      title: 'Home Wi-Fi (so he knows she is home without GPS)',
+      title: 'Home Wi-Fi (so he knows you are home without GPS)',
       done: !!loc.wifiPlace,
       where: 'phone, at home',
-      how: 'On her phone, at home, on the home Wi-Fi: Settings, Where she is, "When my phone is on this Wi-Fi, I\'m at": choose Home.',
+      how: 'On her phone, at home, on the home Wi-Fi: Settings, Where you are, "When my phone is on this Wi-Fi, I\'m at": choose Home.',
     },
     {
       id: 'unlock',
@@ -64,7 +64,7 @@ export function setupSteps() {
     },
     {
       id: 'backup',
-      title: 'A backup off the Mac (to her Google Drive or a USB drive)',
+      title: 'A backup off the Mac (to your Google Drive or a USB drive)',
       done: !!off.ready && (off.drive || !!off.folder),
       where: 'any',
       how: 'Settings, Backup off the Mac: choose a backup password she will keep, then Google Drive and/or a USB drive.',
@@ -74,8 +74,8 @@ export function setupSteps() {
 }
 
 export function setupSummary() {
-  const steps = setupSteps();
-  const left = steps.filter((s) => !s.done && !s.skipped && !s.blocked);
+  const steps = setupSteps().filter((s) => !s.blocked || s.done);
+  const left = steps.filter((s) => !s.done && !s.skipped);
   return { done: steps.filter((s) => s.done).length, total: steps.length, left: left.map((s) => s.id), next: left[0]?.id || null };
 }
 
@@ -147,7 +147,7 @@ export async function nudgeGoogle({ now = Date.now() } = {}) {
   writeJSON(FILE(), { ...d, googleNudgedAt: new Date(now).toISOString() });
   return setupHooks.deliver({
     kind: 'note',
-    text: 'One thing would let me help you much more: your Google account. With it I can see your calendar for your morning news, write emails for you to send, find things in your Drive, keep your Google Tasks in step and look at photos you pick. It has to be done on the Mac (Google only allows it there): Settings, Her Google account, Connect. It takes a minute, and you choose each part.',
+    text: 'One thing would let me help you much more: your Google account. With it I can see your calendar for your morning news, write emails for you to send, find things in your Drive, keep your Google Tasks in step and look at photos you pick. It has to be done on the Mac (Google only allows it there): Settings, Your Google account, Connect. It takes a minute, and you choose each part.',
     action: { type: 'ask', label: 'Show me how', text: 'How do I connect my Google account to you?' },
   });
 }

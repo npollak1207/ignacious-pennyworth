@@ -1,7 +1,7 @@
 // Settings > His phone line (server/phone.js): her mobile number, whether a call she misses in the app rings her
-// real phone, and whether she can text him. And Settings > He knows your voice (server/voiceid.js): she reads a
+// real phone, and whether she can text him. And Settings > Your voice (server/voiceid.js): she reads a
 // few sentences aloud once, so in a voice chat he can tell when someone else is talking.
-import { $, api, toast } from './ui.js';
+import { $, api, toast, macTodo } from './ui.js';
 
 let wired = false;
 let app = null;
@@ -16,13 +16,15 @@ export async function renderPhone(theApp) {
     $('#phoneInfo').textContent = 'Could not check his phone line.';
     return;
   }
+  // Without the phone service's keys on the Mac there is nothing she can do here: hidden, and noted for whoever
+  // looks after him under Behind the scenes.
+  $('#phoneGroup').classList.toggle('hidden', !p.keys);
+  macTodo('phone', p.keys ? null : 'his phone line (a Twilio account and its three keys)');
   $('#phoneNumber').value = p.herPhone || '';
   $('#phoneRing').checked = p.ring;
   $('#phoneTexts').checked = p.texts;
   $('#phoneTest').classList.toggle('hidden', !p.ready);
-  $('#phoneInfo').textContent = !p.keys
-    ? 'Not set up yet: it needs an account with Twilio, a phone service (a number of his own costs about $1 a month, and calls and texts a cent or two each). Whoever looks after him puts its keys in his settings file; then add your number here.'
-    : !p.herPhone
+  $('#phoneInfo').textContent = !p.herPhone
       ? 'His number is ready. Add your mobile number (with the country code, like +1 515 555 0123), and he can text and ring you.'
       : `Ready. Today: ${p.today.calls} of ${p.limits.calls} calls and ${p.today.texts} of ${p.limits.texts} texts. Ask him: “text me that list”, “ring me at 7 to wake me”. Text his number and he texts back.`;
   await renderVoice();

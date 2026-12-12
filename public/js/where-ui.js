@@ -1,4 +1,4 @@
-// Settings > Where she is (her places, place reminders, her phone on the home Wi-Fi, when to leave), Birthdays,
+// Settings > Where you are (her places, place reminders, her phone on the home Wi-Fi, when to leave), Birthdays,
 // and her to-do list kept in step with Google Tasks. And, while the app is open on her phone and she allows it,
 // her position now and then (moved 100 m, or every 5 minutes) for place reminders. See server/location.js,
 // server/birthdays.js, server/gtasks.js.

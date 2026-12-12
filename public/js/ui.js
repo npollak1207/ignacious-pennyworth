@@ -58,6 +58,18 @@ export async function streamPost(path, body, onEvent, { signal } = {}) {
 }
 
 let toastTimer;
+// Settings > Behind the scenes: what is not set up on the Mac yet. Those parts are hidden from her (she can do
+// nothing about them); this one line tells whoever looks after him what is missing.
+const macMissing = new Map();
+export function macTodo(key, text) {
+  if (text) macMissing.set(key, text);
+  else macMissing.delete(key);
+  const el = document.getElementById('macTodo');
+  if (!el) return;
+  el.classList.toggle('hidden', !macMissing.size);
+  el.textContent = macMissing.size ? `Not set up on the Mac yet (the README says how): ${[...macMissing.values()].join('; ')}.` : '';
+}
+
 export function toast(text, ms = 2600) {
   const t = $('#toast');
   t.textContent = text;

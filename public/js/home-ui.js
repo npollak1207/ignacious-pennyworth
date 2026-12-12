@@ -1,6 +1,6 @@
 // Settings > Home: her lights (Philips Hue, paired on the home Wi-Fi by pressing the bridge's button) and her
 // music (Spotify, connected once on the computer he lives on). See server/home.js.
-import { $, api, toast } from './ui.js';
+import { $, api, toast, macTodo } from './ui.js';
 
 let wired = false;
 
@@ -23,11 +23,11 @@ export async function renderHome() {
   const sp = h.spotify || {};
   $('#spotifyConnect').classList.toggle('hidden', !sp.available || sp.connected || !h.here);
   $('#spotifyRemove').classList.toggle('hidden', !sp.connected);
+  $('#spotifyInfo').classList.toggle('hidden', !sp.available && !sp.connected);
+  macTodo('spotify', sp.available || sp.connected ? null : 'Spotify (a Spotify app’s client id)');
   $('#spotifyInfo').textContent = sp.connected
     ? 'Connected. Ask him to play something; Spotify has to be open on one of your devices (and it needs Premium).'
-    : !sp.available
-      ? 'Not set up on this computer yet (it needs a Spotify app’s client id in his settings file).'
-      : h.here
+    : h.here
         ? 'Connect once and he can play, pause and skip your music.'
         : 'Open this page on the computer he lives on to connect it.';
 }

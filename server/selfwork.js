@@ -2306,7 +2306,9 @@ function announce(j, { morning = false } = {}) {
     if (j.status === 'ready' || j.status === 'failed' || j.status === 'plan') j.announceLater = true;
     return save();
   }
-  const asked = j.revisions?.length && j.revisions.at(-1).at > (j.announcedAt || 0);
+  // (asked for since the last time he told her: counted, not timed, so two things in one millisecond cannot fool it)
+  const revs = j.revisions?.length || 0;
+  const asked = revs > 0 && (j.announcedRevs != null ? revs > j.announcedRevs : j.revisions.at(-1).at >= (j.announcedAt || 0));
   const plan = j.planOf && find(j.planOf)?.plan;
   const say =
     j.status === 'plan' && j.plan
@@ -2324,6 +2326,7 @@ function announce(j, { morning = false } = {}) {
             : '';
   if (!say) return;
   j.announcedAt = Date.now();
+  j.announcedRevs = revs;
   save();
   selfHooks.deliver({ kind: 'note', text: say, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
 }

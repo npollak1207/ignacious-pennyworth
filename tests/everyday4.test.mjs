@@ -77,9 +77,15 @@ test('setting him up: what is done, one step shown at a time, skipping, and one 
   const id = process.env.GOOGLE_OAUTH_CLIENT_ID;
   delete process.env.GOOGLE_OAUTH_CLIENT_ID;
   assert.equal(await setup.nudgeGoogle({ now: Date.now() + 2 * 86400_000 }), null, 'not while Google is not set up on the Mac');
+  // A step that cannot be done yet is not shown in Settings, so it is not counted either ("1 of 6 done" for 5 shown).
+  const all = setup.setupSteps();
+  assert.equal(all.find((s) => s.id === 'google').blocked, true);
+  assert.equal(setup.setupSummary().total, all.length - 1);
+  assert.ok(!setup.setupSummary().left.includes('google'));
   process.env.GOOGLE_OAUTH_CLIENT_ID = id;
+  assert.equal(setup.setupSummary().total, setup.setupSteps().length);
   const g = await setup.nudgeGoogle({ now: Date.now() + 2 * 86400_000 });
-  assert.match(g.text, /^One thing would let me help you much more: your Google account\. With it I can see your calendar[\s\S]*Settings, Her Google account, Connect\./);
+  assert.match(g.text, /^One thing would let me help you much more: your Google account\. With it I can see your calendar[\s\S]*Settings, Your Google account, Connect\./);
   assert.equal(g.action.label, 'Show me how');
   assert.equal(await setup.nudgeGoogle({ now: Date.now() + 3 * 86400_000 }), null, 'once');
   // Without a passphrase there is nothing to unlock: that step counts as done.

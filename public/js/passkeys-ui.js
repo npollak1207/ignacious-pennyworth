@@ -104,6 +104,8 @@ export async function renderPasskeys(app) {
     return;
   }
   list(r.passkeys, app);
+  // (no secret word: nothing to unlock, so nothing to show her)
+  $('#pkGroup').classList.toggle('hidden', !r.enabled && !r.passkeys.length);
   if (!r.enabled) {
     info.textContent = 'There is no secret word yet, so only this computer can open the bear and there is nothing to unlock.';
   } else if (!r.here.supported) {
