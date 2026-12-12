@@ -37,7 +37,7 @@ profile ignacious-bwrap /usr/bin/bwrap flags=(unconfined) {
 }
 EOF
 apparmor_parser -r /etc/apparmor.d/ignacious-bwrap
-sudo -u "$SUDO_USER" bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --proc /proc --dev /dev --unshare-all -- /bin/true && echo "sandbox works"
+if sudo -u "$SUDO_USER" bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev --unshare-all -- /bin/true; then echo "sandbox works"; else echo "THE SANDBOX DOES NOT WORK: programs he runs and his work on himself will be refused"; fi
 
 echo "== Chromium (for looking at himself and reading pages)"
 # (Google's Chrome has no Linux build for ARM; Playwright's Chromium does, for both.)
