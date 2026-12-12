@@ -65,9 +65,36 @@ function photoList() {
       aspect: Number.isFinite(+p.aspect) && +p.aspect > 0.2 && +p.aspect < 5 ? +p.aspect : 1,
       focal: { x: Math.min(1, Math.max(0, +p.focalPoint?.x || 0.5)), y: Math.min(1, Math.max(0, +p.focalPoint?.y || 0.4)) },
       tint: /^#[0-9a-f]{6}$/i.test(p.warmTint || '') ? p.warmTint : '#e8c49a',
+      label: label(p.label),
     }))
     .filter((p) => fs.existsSync(at('memories', `${p.id}.webp`)))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+// A slide's handwritten label ("The lake · June, 2025"): short plain text, or none.
+const label = (s) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60) : '');
+
+// A few seconds of film between two photos (memories/film.mp4, no sound): { aspect, after, label } or null.
+function film() {
+  const f = memories()?.film;
+  if (!f || !fs.existsSync(at('memories', 'film.mp4'))) return null;
+  return {
+    aspect: Number.isFinite(+f.aspect) && +f.aspect > 0.2 && +f.aspect < 5 ? +f.aspect : 0.75,
+    after: SLOTS.includes(f.after) ? f.after : SLOTS[5],
+    label: label(f.label),
+  };
+}
+
+// Their song, if there is one (song.m4a / .mp3 / .wav): it plays under the photos instead of the waltz.
+export function songFile() {
+  for (const [f, mime] of [
+    ['song.m4a', 'audio/mp4'],
+    ['song.mp3', 'audio/mpeg'],
+    ['song.wav', 'audio/wav'],
+  ]) {
+    if (fs.existsSync(at(f))) return { file: at(f), name: f, mime };
+  }
+  return null;
 }
 
 export function scoreFile() {
@@ -149,6 +176,8 @@ export function openingShow() {
   const c = config();
   const rec = recorded();
   const score = scoreFile();
+  const song = songFile();
+  const fm = film();
   const v = (f) => {
     try {
       return Math.round(fs.statSync(f).mtimeMs).toString(36);
@@ -162,6 +191,8 @@ export function openingShow() {
     photos: photoList().map((p) => ({ ...p, url: `/api/opening/memories/${p.id}.webp?v=${v(at('memories', `${p.id}.webp`))}` })),
     lines: lines().map((l) => ({ id: l.id, text: l.text, tone: l.tone, url: rec[l.id] ? `/api/opening/voice/${l.id}.wav?v=${rec[l.id].key}` : null, seconds: rec[l.id]?.seconds ?? null })),
     score: score ? `/api/opening/${score.name}?v=${v(score.file)}` : null,
+    film: fm ? { ...fm, url: `/api/opening/memories/film.mp4?v=${v(at('memories', 'film.mp4'))}` } : null,
+    song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, from: Math.max(0, +memories()?.song?.from || 0) } : null,
     framed: !!state().framedAt,
   };
 }
@@ -195,8 +226,8 @@ export function openingFile(name) {
   let mm;
   if ((mm = /^memories\/([0-9]{2}_[a-z_]{2,24})\.webp$/.exec(name)) && SLOTS.includes(mm[1])) return { file: at('memories', `${mm[1]}.webp`), mime: 'image/webp' };
   if ((mm = /^voice\/([a-zA-Z]{2,16})\.wav$/.exec(name)) && LINE_ID.test(mm[1]) && LINES.some((l) => l.id === mm[1])) return { file: at('voice', `${mm[1]}.wav`), mime: 'audio/wav' };
-  const s = scoreFile();
-  if (s && name === s.name) return { file: s.file, mime: s.mime };
+  if (name === 'memories/film.mp4' && fs.existsSync(at('memories', 'film.mp4'))) return { file: at('memories', 'film.mp4'), mime: 'video/mp4' };
+  for (const s of [scoreFile(), songFile()]) if (s && name === s.name) return { file: s.file, mime: s.mime };
   return null;
 }
 

@@ -33,7 +33,22 @@ export class Notices {
     if (!this.cur) this.next();
   }
 
+  // While the opening-night show plays, and for a few minutes after it, nothing pops up: she gets that
+  // time with him. Milliseconds still to wait (0 = go ahead).
+  held() {
+    const a = this.app;
+    return a.opening?.active ? 4000 : Math.max(0, (a.quietUntil || 0) - performance.now());
+  }
+
   next() {
+    const wait = this.held();
+    if (wait > 0) {
+      this.cur = null;
+      $('#notice').classList.add('hidden');
+      clearTimeout(this.holdT);
+      this.holdT = setTimeout(() => !this.cur && this.next(), wait + 50);
+      return;
+    }
     this.cur = this.queue.shift() || null;
     const el = $('#notice');
     if (!this.cur) return el.classList.add('hidden');

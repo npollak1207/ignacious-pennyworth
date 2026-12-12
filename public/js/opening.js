@@ -12,6 +12,9 @@
 // frame. ?opening plays it and changes nothing; &t=45 starts there; &still holds that moment (for screenshots).
 import { $, api } from './ui.js';
 
+// How long nothing pops up after the show (notices.js asks).
+const QUIET_AFTER = 4 * 60 * 1000;
+
 const CUE = {
   spot: 3.0,
   presents: 4.5,
@@ -102,9 +105,10 @@ class Show {
     o.innerHTML = `
       <div class="op-dark"></div>
       <div class="op-follow"></div>
-      <div class="op-beam"></div>
+      <div class="op-beamw"><div class="op-beam"></div></div>
       <canvas class="op-motes"></canvas>
       <div class="op-slides"></div>
+      <div class="op-glow"></div>
       <div class="op-cur l"></div><div class="op-cur r"></div>
       <div class="op-cspot"></div>
       <div class="op-val"><i></i></div>
@@ -159,6 +163,7 @@ class Show {
     for (const e of this.el.querySelectorAll('.op-her')) e.textContent = d.her || 'you';
     this.photos = d.photos;
     this.finale = d.photos[d.photos.length - 1];
+    this.plan();
     await Promise.all(
       d.photos.map(
         (p) =>
@@ -171,6 +176,21 @@ class Show {
           }),
       ),
     );
+    // the film: ready to play before the curtain goes up (or given up on after a few seconds)
+    if (this.film) {
+      const v = document.createElement('video');
+      Object.assign(v, { muted: true, playsInline: true, preload: 'auto', disablePictureInPicture: true });
+      v.setAttribute('muted', '');
+      v.setAttribute('playsinline', '');
+      v.src = this.film.url;
+      this.film.video = v;
+      await new Promise((res) => {
+        const t = setTimeout(res, 6000);
+        v.addEventListener('canplaythrough', () => (clearTimeout(t), res()), { once: true });
+        v.addEventListener('error', () => (clearTimeout(t), (this.film.video = null), res()), { once: true });
+        v.load();
+      });
+    }
     this.buildSlides();
     this.timeLines();
     if (this.still) return;
@@ -184,10 +204,27 @@ class Show {
         return null;
       }
     };
-    const [score, ...voices] = await Promise.all([decode(d.score), ...this.lines.map((l) => decode(l.url))]);
+    const [score, song, ...voices] = await Promise.all([decode(d.score), decode(d.song?.url), ...this.lines.map((l) => decode(l.url))]);
     this.score = score;
+    this.song = song;
     this.lines.forEach((l, i) => (l.buf = voices[i]));
     this.timeLines();
+  }
+
+  // What the lantern shows, in order, and when: the photos with the film (if there is one) after its photo,
+  // evenly between the beam coming on and the last photo lifting away.
+  plan() {
+    const d = this.data;
+    const film = d.film ? { ...d.film, id: 'film', film: true, focal: { x: 0.5, y: 0.5 }, tint: '#e2c39d' } : null;
+    this.film = film;
+    const list = [];
+    for (const p of this.photos) {
+      list.push(p);
+      if (film && p.id === film.after && p !== this.finale) list.push(film);
+    }
+    this.slideLen = (CUE.lift - CUE.slides) / list.length;
+    this.order = list.map((p, i) => ({ p, at: CUE.slides + i * this.slideLen, last: i === list.length - 1 }));
+    this.slotAt = (id) => this.order.find((o) => o.p.id === id)?.at ?? null;
   }
 
   // When each line is said: its own spot, or after the one before (with a breath), never two at once.
@@ -196,7 +233,7 @@ class Show {
     let end = 0;
     for (const l of lines) {
       const dur = l.buf ? l.buf.duration : l.seconds || clamp(0.07 * l.text.length + 0.9, 1.8, 6.5);
-      l.at = Math.max(LINE_AT[l.id] ?? end + 0.3, end + 0.3);
+      l.at = Math.max(this.lineWant(l.id) ?? end + 0.3, end + 0.3);
       l.dur = dur;
       end = l.at + dur;
     }
@@ -210,20 +247,50 @@ class Show {
     this.end = Math.max(CUE.end, this.outro + 3.3);
   }
 
+  // Where a line would like to start. The two about the photos follow the slides: the first as the second
+  // photo comes up, the second over the film (or, without it, over the sixth photo).
+  lineWant(id) {
+    if (id === 'memA') return (this.slotAt?.('02_adventure_a') ?? 49.5) + 0.6;
+    if (id === 'memB') return this.film?.video ? this.slotAt('film') + 2.2 : (this.slotAt?.('06_milestone') ?? 67.5) + 1.0;
+    return LINE_AT[id];
+  }
+
   buildSlides() {
     const box = this.q('.op-slides');
     box.innerHTML = '';
-    this.slides = this.photos.map((p, i) => {
+    const order = this.order.filter((o) => !o.p.film || this.film?.video);
+    if (order.length !== this.order.length) {
+      // the film could not load: the photos share its time
+      this.film = null;
+      this.slideLen = (CUE.lift - CUE.slides) / order.length;
+      order.forEach((o, i) => ((o.at = CUE.slides + i * this.slideLen), (o.last = i === order.length - 1)));
+      this.order = order;
+    }
+    this.slides = order.map(({ p, at, last }) => {
       const s = document.createElement('div');
-      s.className = 'op-slide';
+      s.className = `op-slide${p.film ? ' film' : ''}`;
       s.style.setProperty('--tint', p.tint);
-      const img = document.createElement('img');
-      img.alt = '';
-      img.src = p.url;
+      let img;
+      if (p.film) {
+        img = p.video;
+        img.className = 'op-media';
+      } else {
+        img = document.createElement('img');
+        img.alt = '';
+        img.src = p.url;
+      }
       img.style.transformOrigin = `${(p.focal.x * 100).toFixed(1)}% ${(p.focal.y * 100).toFixed(1)}%`;
       s.append(img);
+      if (p.film) s.insertAdjacentHTML('beforeend', '<i class="op-flick"></i><i class="op-grain"></i>');
+      let lbl = null;
+      if (p.label) {
+        lbl = document.createElement('p');
+        lbl.className = 'op-lbl';
+        lbl.textContent = p.label;
+        s.append(lbl);
+      }
       box.append(s);
-      return { el: s, img, p, at: CUE.slides + i * CUE.slide, last: i === this.photos.length - 1 };
+      return { el: s, img, p, at, last, lbl, video: p.film ? p.video : null };
     });
     this.placeSlides();
   }
@@ -418,16 +485,46 @@ class Show {
     this.t0 = t0;
     this.ctx = ctx;
     this.clock = () => ctx.currentTime - t0;
+    // the music (the waltz, and their song under the photos if there is one) all goes through one gain,
+    // which steps back while he talks
+    const g = ctx.createGain();
+    g.gain.value = 0.9;
+    g.connect(ctx.destination);
+    this.scoreGain = g;
+    const fadeAt = (gain, a, b, from2, to2) => {
+      gain.setValueAtTime(from2, t0 + a);
+      gain.linearRampToValueAtTime(to2, t0 + b);
+    };
+    const songIn = CUE.beam - 0.6;
+    const songOut = CUE.lift + 1.4;
     if (this.score) {
-      const g = ctx.createGain();
-      g.gain.value = 0.9;
-      g.connect(ctx.destination);
       const src = ctx.createBufferSource();
       src.buffer = this.score;
-      src.connect(g);
+      const swap = ctx.createGain();
+      src.connect(swap).connect(g);
+      // with their song playing under the photos, the waltz steps aside until the photo flies to its frame
+      if (this.song) {
+        swap.gain.value = 1;
+        fadeAt(swap.gain, songIn - 1.4, songIn + 1.0, 1, 0);
+        fadeAt(swap.gain, CUE.lift - 0.2, CUE.lift + 1.2, 0, 1);
+      }
       src.start(t0 + Math.max(0, from), Math.max(0, from));
       this.sources.push(src);
-      this.scoreGain = g;
+    }
+    if (this.song && from < songOut) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.song;
+      const sg = ctx.createGain();
+      sg.gain.value = 0;
+      src.connect(sg).connect(g);
+      fadeAt(sg.gain, songIn, songIn + 2.2, 0, 1);
+      fadeAt(sg.gain, CUE.lift - 0.4, songOut, 1, 0);
+      const start = Math.max(from, songIn);
+      src.start(t0 + start, Math.max(0, (this.data.song.from || 0) + (start - songIn)));
+      src.stop(t0 + songOut + 0.2);
+      this.sources.push(src);
+    }
+    {
       // the music steps back while he talks
       for (const l of this.lines) {
         if (!l.buf || l.at < from) continue;
@@ -486,19 +583,22 @@ class Show {
       [CUE.wake, 'wake', () => ((this.mode = 'idle'), b()?.setMode('idle'), b()?.setMood('surprised', 2600), this.look(0, -0.05))],
       [at('wake'), 'l-wake', mood('surprised', 3000)],
       [at('hello'), 'l-hello', () => (b()?.setMood('happy', 4000), b()?.act('wave'))],
-      [at('intro', 0.5), 'l-intro', () => (b()?.setMood('proud', 4500), b()?.act('nod'))],
-      [at('intro', 1.6), 'l-intro2', () => b()?.burst?.('sparkle', 8)],
+      [at('intro', 0.3), 'l-intro', mood('proud', 6000)],
+      // "At your service": a bow
+      [at('intro', Math.max(1.2, (L.intro?.dur || 4) * 0.42)), 'l-bow', () => b()?.act('bow')],
+      [at('intro', Math.max(1.2, (L.intro?.dur || 4) * 0.42) + 2.7), 'l-intro2', () => b()?.burst?.('sparkle', 8)],
+      // "made me": a paw on his heart
       [at('made'), 'l-made', mood('love', 0)],
-      [at('made', 1.8), 'l-made2', () => b()?.burst?.('heart', 5)],
+      [at('made', Math.min(1.4, (L.made?.dur || 4) * 0.3)), 'l-heart', () => b()?.act('heart')],
       [at('lights'), 'l-lights', mood('excited', 5000)],
       [end('lights', -0.9), 'l-clap', () => b()?.act('clap')],
       // once the follow spot has gone, he moves to the front row to watch with her
       [(this.dark || 41) + 0.9, 'up', () => ((this.gaze = 'screen'), document.body.classList.add('op-lantern'), b()?.setMood('curious', 3000))],
       [CUE.slides + 1.2, 's1', mood('love', 4000)],
-      [CUE.slides + CUE.slide * 2 + 1.6, 's3', () => (b()?.act('giggle'), b()?.setMood('happy', 4000))],
+      [Math.max((this.slotAt?.('03_adventure_b') ?? 54) + 1.6, end('memA', 0.15) ?? 0), 's3', () => (b()?.act('giggle'), b()?.setMood('happy', 4000))],
       [at('memA'), 'l-memA', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
       [end('memA', 0.2), 'l-memA2', () => (this.gaze = 'screen')],
-      [CUE.slides + CUE.slide * 5 + 1.0, 's6', () => b()?.act('nod')],
+      [(this.slotAt?.('06_milestone') ?? 67.5) + 1.0, 's6', () => b()?.act('nod')],
       [at('memB'), 'l-memB', () => ((this.gaze = 'her'), b()?.setMood('love', 0))],
       [end('memB', 0.2), 'l-memB2', () => (this.gaze = 'screen')],
       [CUE.lift, 'lift', () => ((this.gaze = 'frame'), document.body.classList.remove('op-lantern'), this.room?.setOpeningFrame?.(this.frameData(), { hidden: true }))],
@@ -607,8 +707,15 @@ class Show {
     tOn('.op-t4', CUE.front);
 
     // the stage: dark but for a spotlight on him; darker for the lantern; the room lights up at the end
-    const fx = box.left + box.width / 2;
-    const fy = box.top + box.height * 0.42;
+    let fx = box.left + box.width / 2;
+    let fy = box.top + box.height * 0.42;
+    // (while the camera looks at his shelf, the light is on the frame)
+    const la = this.lookA || 0;
+    const fr = la > 0 ? this.frameRect() : null;
+    if (fr) {
+      fx += (fr.x + fr.w / 2 - fx) * la;
+      fy += (fr.y + fr.h / 2 - fy) * la;
+    }
     const darkA = t < CUE.lightsUp ? 1 : 1 - smooth(CUE.lightsUp, CUE.lightsUp + 4, t);
     this.set(q('.op-dark'), 'opacity|d', darkA.toFixed(3));
     this.set(q('.op-dark'), 'transform|d', `translate(${Math.round(fx - this.S / 2)}px, ${Math.round(fy - this.S / 2)}px)`);
@@ -628,6 +735,9 @@ class Show {
 
     // the magic lantern
     this.lanternFrame(t);
+    // the camera's close look at the frame, and its glow
+    this.closeLook(t);
+    this.glow(t);
 
     // his eyes: on the pictures with her, on her when he talks to her, on the frame when it arrives
     if (this.gaze && performance.now() - this.gazeAt > 1300) {
@@ -649,7 +759,7 @@ class Show {
     let beam = smooth(CUE.beam, CUE.beam + 0.25, t) * (1 - smooth(CUE.lift, CUE.lift + 0.8, t));
     if (t > CUE.beam && t < CUE.beam + 0.9) beam *= 0.55 + 0.45 * Math.sign(Math.sin(t * 47));
     const flick = 0.93 + 0.07 * noise(t * 6, 1);
-    this.set(q('.op-beam'), 'opacity|b', (beam * flick).toFixed(3));
+    this.set(q('.op-beamw'), 'opacity|b', (0.85 * beam * flick).toFixed(3));
     // which slide is showing (the one fading in counts once it is half there)
     let cur = null;
     for (const s of this.slides) {
@@ -658,7 +768,7 @@ class Show {
       const vout = s.last ? 0 : smooth(next.at - 0.2, next.at + DISSOLVE, t);
       let o = vin * (1 - vout);
       if (o > 0.5 || (!cur && o > 0)) cur = s;
-      const life = clamp((t - s.at) / (CUE.slide + DISSOLVE + (s.last ? 4 : 0)));
+      const life = clamp((t - s.at) / ((this.slideLen || 4.5) + DISSOLVE + (s.last ? 4 : 0)));
       const zoom = 1.03 + 0.09 * life;
       let tf = `scale(${zoom.toFixed(4)})`;
       let boxTf = `translate(${(0.6 * noise(t * 5, 3)).toFixed(2)}px, ${(0.6 * noise(t * 5, 7)).toFixed(2)}px)`;
@@ -680,6 +790,9 @@ class Show {
         o = 1 - smooth(CUE.land, CUE.land + 0.45, t);
       }
       this.set(s.el, `opacity|o${s.p.id}`, o.toFixed(3));
+      // the handwritten label comes up a moment after its picture
+      if (s.lbl) s.lbl.classList.toggle('on', o > 0.5 && t >= s.at + 0.9 && !(s.last && t >= CUE.lift));
+      if (s.video) this.reel(s, t, o);
       if (o > 0) {
         this.set(s.el, `transform|t${s.p.id}`, boxTf);
         this.set(s.img, `transform|i${s.p.id}`, tf);
@@ -695,10 +808,66 @@ class Show {
       const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`;
       if (key !== this.beamKey) {
         this.beamKey = key;
-        this.set(q('.op-beam'), 'clip-path|b', `polygon(${L.x - 7}px ${L.y}px, ${r.x}px ${r.y + r.h}px, ${r.x}px ${r.y}px, ${r.x + r.w}px ${r.y}px, ${r.x + r.w}px ${r.y + r.h}px, ${L.x + 7}px ${L.y}px)`);
+        const bm = q('.op-beam');
+        this.set(bm, 'clip-path|b', `polygon(${L.x - 7}px ${L.y}px, ${r.x}px ${r.y + r.h}px, ${r.x}px ${r.y}px, ${r.x + r.w}px ${r.y}px, ${r.x + r.w}px ${r.y + r.h}px, ${L.x + 7}px ${L.y}px)`);
+        // brightest at the lens, thinning out toward the picture, with faint shafts of light through the dust
+        const d = Math.round(Math.hypot(r.x + r.w / 2 - L.x, r.y + r.h / 2 - L.y));
+        const at = `${Math.round(L.x)}px ${Math.round(L.y)}px`;
+        bm.style.background = `repeating-conic-gradient(from 0deg at ${at}, rgba(255, 242, 214, .08) 0deg .7deg, rgba(255, 242, 214, 0) .7deg 2.1deg), radial-gradient(circle at ${at}, rgba(255, 238, 200, .36), rgba(255, 228, 176, .1) ${Math.round(d * 0.45)}px, rgba(255, 226, 172, .035) ${d}px)`;
       }
       this.motes(t, r, beam);
     } else if (this.motesOn) this.motes(t, null, 0);
+  }
+
+  // The film: it runs while its slide is up, in step with the show's clock, and holds its last frame.
+  reel(s, t, o) {
+    const v = s.video;
+    const want = clamp(t - (s.at - 0.2), 0, Math.max(0, (v.duration || 4.6) - 0.06));
+    if (o <= 0 || this.still) {
+      if (!v.paused) v.pause();
+      if (this.still && o > 0 && Math.abs(v.currentTime - want) > 0.05) v.currentTime = want;
+      return;
+    }
+    if (Math.abs(v.currentTime - want) > 0.3) v.currentTime = want;
+    if (v.paused && want < (v.duration || 4.6) - 0.1) v.play().catch(() => {});
+    // the old projector's flicker
+    this.set(s.el, '--fl', (0.04 + 0.1 * Math.max(0, noise(t * 14, 11))).toFixed(3));
+  }
+
+  // The camera's close look at the frame on his shelf as the photo arrives, then back to him.
+  closeLook(t) {
+    const st = this.app.world?.stage;
+    if (!st?.focusOn) return;
+    const back = Math.max(CUE.land + 3.6, (this.L?.welcome?.at ?? CUE.land + 6.4) - 2.6);
+    const a = ease(smooth(CUE.lift + 0.6, CUE.land - 0.35, t)) * (1 - ease(smooth(back, back + 2.4, t)));
+    this.lookA = a;
+    if (a <= 0.0005) {
+      if (this.looking) {
+        this.looking = false;
+        st.focusOn(null);
+      }
+      return;
+    }
+    const ph = this.app.world?.room?.openingPhoto?.();
+    if (!ph) return;
+    this.looking = true;
+    this._p ||= new ph.position.constructor();
+    ph.getWorldPosition(this._p);
+    st.focusOn({ point: this._p, size: this.tall ? 0.3 : 0.36, amount: a, rise: 0.16 });
+  }
+
+  // A warm glow around the frame as the photo settles into it.
+  glow(t) {
+    const g = this.q('.op-glow');
+    const k = smooth(CUE.land - 0.25, CUE.land + 0.35, t) * (1 - smooth(CUE.land + 1.2, CUE.land + 3.6, t));
+    this.set(g, 'opacity|g', k.toFixed(3));
+    if (k <= 0) return;
+    const r = this.frameRect();
+    if (!r) return;
+    const size = Math.max(r.w, r.h) * (2.6 + 0.5 * k);
+    this.set(g, 'transform|g', `translate(${Math.round(r.x + r.w / 2 - size / 2)}px, ${Math.round(r.y + r.h / 2 - size / 2)}px)`);
+    this.set(g, 'width|g', `${Math.round(size)}px`);
+    this.set(g, 'height|g', `${Math.round(size)}px`);
   }
 
   // Dust in the beam.
@@ -803,6 +972,8 @@ class Show {
   close(quick = false) {
     if (!this.active) return;
     this.active = false;
+    // a few quiet minutes with him afterwards: no notes or offers popping up (notices.js waits)
+    if (this.begun) this.app.quietUntil = performance.now() + QUIET_AFTER;
     cancelAnimationFrame(this.raf);
     for (const s of this.sources) {
       try {
@@ -811,6 +982,8 @@ class Show {
     }
     if (this.app.audio && this.ctx) this.app.audio.nextTime = this.ctx.currentTime;
     removeEventListener('resize', this.onResize);
+    if (this.looking) this.app.world?.stage?.focusOn?.(null);
+    this.film?.video?.pause?.();
     this.restoreUI();
     this.el.classList.add('op-closing');
     setTimeout(() => this.el.remove(), quick ? 700 : 400);

@@ -24,7 +24,7 @@ export const MOODS = {
   focused: { smile: 0.12, lidT: 0.22, lidB: 0.1, browY: -0.15, browTilt: -0.45, blush: 0.12, eye: 1, tilt: 2, open: 0, wide: 0.85 },
 };
 
-export const ACTION_LEN = { wave: 1.8, hug: 2.0, nod: 0.9, shake: 0.9, bounce: 1.0, dance: 2.8, spin: 1.1, giggle: 1.3, shrug: 1.3, clap: 1.5, celebrate: 2.2, peek: 1.6, think: 2.6, hammer: 1.0, yawn: 2.2 };
+export const ACTION_LEN = { wave: 1.8, hug: 2.0, nod: 0.9, shake: 0.9, bounce: 1.0, dance: 2.8, spin: 1.1, giggle: 1.3, shrug: 1.3, clap: 1.5, celebrate: 2.2, peek: 1.6, think: 2.6, hammer: 1.0, yawn: 2.2, bow: 2.6, heart: 3.0 };
 
 // name: [rest, stiffness, damping]. Angles in radians, offsets in metres.
 // Arms: raise = out to the side, fwd = forward, twist = about the arm, elb = elbow flex forward,
@@ -260,6 +260,40 @@ export const CHOREO = {
         S.onImpact?.('hammer');
       }
     }
+  },
+  // A theatrical seated bow: the right paw comes to his chest, the left sweeps out, and he bends from the
+  // waist with his eyes closed; a held beat at the bottom, then up with a smile.
+  bow(p, e, T) {
+    const paw = keys(p, [[0, 0], [0.16, 1], [0.84, 1], [1, 0]]);
+    arm(T, 'r', paw, { Raise: 0.32, Fwd: 0.95, Elb: 1.25, ElbS: -1.05, Twist: 0.35, WrP: 0.25 });
+    const sweep = keys(p, [[0, 0], [0.12, -0.1], [0.3, 1], [0.78, 1], [1, 0]]);
+    arm(T, 'l', Math.max(0, sweep), { Raise: 1.05, Fwd: 0.45, Elb: 0.2, ElbS: 0.55, Twist: -0.4, WrP: -0.35 });
+    const down = keys(p, [[0, 0], [0.18, -0.06], [0.42, 1], [0.66, 1], [0.86, 0], [1, 0]]);
+    T.spinePitch += 0.34 * down;
+    T.headPitch += 0.2 * down;
+    T.rootPitch += 0.06 * down;
+    T.lidTL = Math.max(T.lidTL, 0.85 * Math.max(0, down));
+    T.lidTR = Math.max(T.lidTR, 0.85 * Math.max(0, down));
+    T.smile = Math.max(T.smile, 0.7);
+    T.browY += 0.2 * paw;
+    T.earFL -= 0.25 * Math.max(0, down);
+    T.earFR -= 0.25 * Math.max(0, down);
+  },
+  // A paw on his heart: both paws come to his chest, his head tilts, his eyes close softly, he blushes.
+  heart(p, e, T) {
+    const u = keys(p, [[0, 0], [0.2, 1], [0.82, 1], [1, 0]]);
+    arm(T, 'l', u, { Raise: 0.28, Fwd: 0.9, Elb: 1.3, ElbS: -1.1, Twist: 0.3, WrP: 0.2 });
+    arm(T, 'r', keys(p, [[0, 0], [0.08, 0], [0.3, 1], [0.8, 1], [1, 0]]), { Raise: 0.26, Fwd: 0.95, Elb: 1.25, ElbS: -0.95, Twist: 0.3, WrP: 0.25 });
+    const soft = win(p, 0.25, 0.8, 0.12, 0.16);
+    T.headRoll += 0.16 * u;
+    T.headPitch += 0.06 * u;
+    T.spinePitch += -0.04 * u;
+    T.chestY += 0.003 * Math.sin(e * 2.4) * soft; // a slow breath in
+    T.lidTL = Math.max(T.lidTL, 0.7 * soft);
+    T.lidTR = Math.max(T.lidTR, 0.7 * soft);
+    T.lidB = Math.max(T.lidB, 0.5 * soft);
+    T.smile = Math.max(T.smile, 0.9 * u);
+    T.blush = Math.max(T.blush, 0.95 * u);
   },
   yawn(p, e, T) {
     const u = keys(p, [[0, 0], [0.3, 1], [0.72, 1], [1, 0]]);

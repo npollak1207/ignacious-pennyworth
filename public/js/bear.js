@@ -348,6 +348,8 @@ export class Bear {
   }
 
   act(name) {
+    // (the 3D bear's stage gestures, in this drawing's own words)
+    name = { bow: 'nod', heart: 'hug' }[name] || name;
     if (!ACTION_LEN[name]) return;
     this.actions = this.actions.filter((a) => a.name !== name);
     this.actions.push({ name, start: performance.now(), len: ACTION_LEN[name] * 1000 });

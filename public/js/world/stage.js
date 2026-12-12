@@ -60,6 +60,7 @@ export class Stage {
     this.camera = new THREE.PerspectiveCamera(fovV, 1, 0.02, 60);
     // Looking slightly down at the bear, from a little above his eye line: the toy's-eye view of the room.
     this.viewDir = new THREE.Vector3(0, -0.16, -1).normalize();
+    this._look = new THREE.Vector3();
 
     // A soft studio rig for when there is no room around him (lab pages, wardrobe pictures, the corner bear).
     this.studio = new THREE.Group();
@@ -178,14 +179,42 @@ export class Stage {
     const r = this.frameSpec.rect || { left: W * 0.1, top: H * 0.3, width: W * 0.8, height: H * 0.45 };
     const cam = this.camera;
     cam.aspect = W / H;
+    const fov0 = (this.baseFov ??= cam.fov);
+    const t0 = Math.tan(THREE.MathUtils.degToRad(fov0 / 2));
     const k = Math.max(0.05, r.height / H);
-    const D = this.frameSpec.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * k);
+    const D = this.frameSpec.height / (2 * t0 * k);
     cam.position.copy(this.frameSpec.center).addScaledVector(this.viewDir, -D);
-    cam.lookAt(this.frameSpec.center);
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
-    cam.setViewOffset(W, H, W / 2 - cx, H / 2 - cy, W, H);
+    let ox = W / 2 - cx;
+    let oy = H / 2 - cy;
+    // A close look at something (see focusOn): the camera stays where it is and turns and zooms like a lens,
+    // so nothing in the room can come between, and the bear stays where he sits.
+    const f = this.focusSpec;
+    const a = f ? Math.min(1, Math.max(0, f.amount)) : 0;
+    if (a > 0.0005) {
+      // (and it rises a little, to look at it from just above, over anything hanging in front of it)
+      if (f.rise) cam.position.y += Math.max(0, f.point.y + f.rise - cam.position.y) * a;
+      cam.lookAt(this._look.copy(this.frameSpec.center).lerp(f.point, a));
+      const tF = f.size / (2 * Math.max(0.05, cam.position.distanceTo(f.point)));
+      cam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(t0 ** (1 - a) * tF ** a));
+      ox *= 1 - a;
+      oy *= 1 - a;
+    } else {
+      cam.lookAt(this.frameSpec.center);
+      cam.fov = fov0;
+    }
+    cam.setViewOffset(W, H, ox, oy, W, H);
     cam.updateProjectionMatrix();
+  }
+
+  // Look closely at a point in the room: `size` (world units) of it fills the screen's height at amount 1;
+  // amount 0..1 eases between the usual view and that; `rise` lifts the camera to that far above the point
+  // (if it is lower). focusOn(null) goes back to the usual view.
+  focusOn(spec) {
+    this.focusSpec = spec && spec.amount > 0 ? { point: spec.point.clone(), size: spec.size || 0.3, amount: spec.amount, rise: spec.rise || 0 } : null;
+    this.applyFrame();
+    this.wake(400);
   }
 
   resize() {

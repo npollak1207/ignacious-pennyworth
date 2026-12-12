@@ -21,6 +21,9 @@ screenshots it (phone 412×915 @2x by default, `--desktop` for 1440×900).
   slides the bear into the layout's box; on a phone he fills the middle ~46% of the height, on a wide
   screen he sits left of centre. The room must look composed for both (back wall about 1.4 m behind him,
   room at least ±2.4 m wide, ceiling out of view, a shelf about 0.62 m up the wall behind him, so it stays in frame on phones and desktops).
+- `stage.focusOn({ point, size, amount, rise })` takes a close look at a point (the opening-night show uses it
+  for the frame on his shelf): the camera stays put, turns and narrows its lens so `size` metres fill the
+  screen's height at amount 1, rising to `rise` above the point if it is lower; `focusOn(null)` ends it.
 
 ## Items
 
@@ -34,7 +37,8 @@ Same public API as the SVG bear in `public/js/bear.js`, which the app already ca
 - `setMood(mood, holdMs = 7000)` (0 = hold until changed), `setBaseMood(mood)`; moods: neutral, happy, excited,
   love, curious, thinking, shy, sad, surprised, sleepy, proud, silly, drowsy, focused (see MOODS in bear.js).
 - `setMode(mode)`: idle, listening, thinking, building (spectacles + fountain pen), sleepy (nightcap, dozing).
-- `act(name)`: wave, hug, nod, shake, bounce, dance, spin, giggle, shrug, clap, celebrate, peek, think, hammer, yawn.
+- `act(name)`: wave, hug, nod, shake, bounce, dance, spin, giggle, shrug, clap, celebrate, peek, think, hammer, yawn,
+  bow (a theatrical seated bow), heart (both paws to his heart). The drawn bear does bow as nod and heart as hug.
 - `voice(level 0..1, bright 0..1)`: lip sync from the speaker; `get talking`.
 - `lookAt(x, y)` in −1..1 relative to his face (+x her right on screen, +y down), `lookAt(null)` lets him wander.
 - `setBedtime(on)`: nightcap on, drowsy, still able to talk.

@@ -409,7 +409,7 @@ export function brassPhotoFrame(M, aspect = 0.75) {
   const back = new THREE.Mesh(box(W - f, H - f, 0.0016, 0, H / 2, -0.003), M.oakDark);
   const mount = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * f + 0.0004, H - 2 * f + 0.0004), M.pages);
   mount.position.set(0, H / 2, -0.0016);
-  const photo = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshStandardMaterial({ color: 0xd9c3a0, roughness: 0.42, metalness: 0 }));
+  const photo = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshStandardMaterial({ color: 0xd9c3a0, roughness: 0.86, metalness: 0, envMapIntensity: 0.35 }));
   photo.position.set(0, H / 2, -0.0011);
   photo.name = 'opening-photo';
   const lean = new THREE.Group();

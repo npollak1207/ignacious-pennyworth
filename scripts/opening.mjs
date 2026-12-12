@@ -29,6 +29,8 @@ try {
     const s = state();
     console.log(`photos: ${show ? show.photos.length : 0} of ${SLOTS.length}${ready() ? '' : ' (not ready: every slot needs memories.json and its .webp)'}`);
     console.log(`music: ${show?.score ? 'yes' : 'none yet (node scripts/opening-score.mjs)'}`);
+    console.log(`film: ${show?.film ? `yes, after ${show.film.after}` : 'none (memories/film.mp4 and "film" in memories.json)'}`);
+    console.log(`your song: ${show?.song ? `yes, from ${show.song.from} s, under the photos` : 'none (song.m4a, .mp3 or .wav; "song": { "from": seconds } in memories.json)'}`);
     const rec = show ? show.lines.filter((l) => l.url).length : 0;
     console.log(`his lines recorded: ${rec} of ${show ? show.lines.length : 0}${rec < (show?.lines.length || 0) ? ' (until then the show has surtitles only)' : ''}`);
     const waits = s.armed && !s.withoutVoice && !voiced() ? ', once his lines are recorded' : '';

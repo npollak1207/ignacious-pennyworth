@@ -301,6 +301,7 @@ export class Bear3D {
     this.S.lastHit = 0;
     if (name === 'celebrate') this.burst('confetti', 26);
     if (name === 'hug') this.later(0.6, () => this.burst('heart', 5));
+    if (name === 'heart') this.later(0.9, () => this.burst('heart', 4));
     if (name === 'clap') this.later(0.5, () => this.burst('sparkle', 5));
     if (name === 'dance') this.burst('note', 4);
     if (name === 'giggle') this.burst('sparkle', 3);

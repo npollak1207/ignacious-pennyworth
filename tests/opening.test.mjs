@@ -166,3 +166,32 @@ test('a recorded line is served as a WAV, the show points at it, and now it play
   assert.equal(r.headers['content-type'], 'audio/wav');
   assert.equal(r.text.slice(0, 4), 'RIFF');
 });
+
+test('labels, a few seconds of film and their song: in the show only when there, and only behind the login', async () => {
+  const dir = path.join(srv.data, 'opening');
+  const mem = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
+  let show = json(await get('/api/opening/show'));
+  assert.equal(show.film, null);
+  assert.equal(show.song, null);
+  assert.ok(show.photos.every((p) => p.label === ''));
+  mem.photos[1].label = 'The hill · <b>May</b>, 2026';
+  mem.film = { file: 'film.mp4', after: '06_milestone', aspect: 0.75, label: 'Dancing' };
+  mem.song = { from: 12.5 };
+  fs.writeFileSync(path.join(dir, 'memories.json'), JSON.stringify(mem));
+  // (named in memories.json, but not there yet)
+  assert.equal(json(await get('/api/opening/show')).film, null);
+  fs.writeFileSync(path.join(dir, 'memories', 'film.mp4'), Buffer.from('....ftypisom film'));
+  fs.writeFileSync(path.join(dir, 'song.m4a'), Buffer.from('....ftypM4A song'));
+  show = json(await get('/api/opening/show'));
+  assert.equal(show.photos[1].label, 'The hill · bMay/b, 2026', 'plain text only');
+  assert.deepEqual({ ...show.film, url: undefined }, { aspect: 0.75, after: '06_milestone', label: 'Dancing', url: undefined });
+  assert.match(show.film.url, /^\/api\/opening\/memories\/film\.mp4\?v=/);
+  assert.match(show.song.url, /^\/api\/opening\/song\.m4a\?v=/);
+  assert.equal(show.song.from, 12.5);
+  const film = await get('/api/opening/memories/film.mp4');
+  assert.equal(film.status, 200);
+  assert.equal(film.headers['content-type'], 'video/mp4');
+  assert.equal((await get('/api/opening/song.m4a')).headers['content-type'], 'audio/mp4');
+  for (const p of ['/api/opening/memories/film.mp4', '/api/opening/song.m4a']) assert.equal((await get(p, { auth: false })).status, 401, p);
+  for (const p of ['/api/opening/film.mp4', '/api/opening/song.mp3', '/api/opening/memories/film.mov']) assert.equal((await get(p)).status, 404, p);
+});
