@@ -55,10 +55,12 @@ export function seedNotes() {
   if (!todo.length) return { added: 0 };
   const list = notes();
   let added = 0;
+  // (one time for all of them, so they keep their order: notes are sorted by when they came)
+  const at = new Date().toISOString();
   for (const [id, text] of todo) {
     done.add(id);
     if (list.some((n) => similarity(n.text, text) >= SAME)) continue;
-    list.push({ id: `n-seed-${id}`, text, count: 2, at: new Date().toISOString(), seed: true });
+    list.push({ id: `n-seed-${id}`, text, count: 2, at, seed: true });
     added++;
   }
   list.sort((a, b) => b.count - a.count || Date.parse(b.at) - Date.parse(a.at));

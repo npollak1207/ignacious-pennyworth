@@ -125,6 +125,22 @@ const live = new Map(); // id -> runtime things that are not saved (controller, 
 const listeners = new Set();
 export const selfHooks = { generate, deliver, google: 'https://generativelanguage.googleapis.com' };
 
+// His working time counts only while the computer is awake. A Mac with its lid closed on battery sleeps, and every
+// timer stops with it: the hours it slept are not time he worked (one night, two tries at an idea "ran out of
+// time" after a few minutes of work each). Each tick adds what passed since the last one, but never more than a
+// few ticks' worth, so a gap (asleep) adds almost nothing.
+const TICK_MS = 5_000;
+let awake = 0;
+let lastTick = Date.now();
+export function awakeTick(now = Date.now()) {
+  awake += Math.max(0, Math.min(now - lastTick, TICK_MS * 3));
+  lastTick = now;
+}
+setInterval(() => awakeTick(), TICK_MS).unref?.();
+export const awakeMs = (now = Date.now()) => awake + Math.max(0, Math.min(now - lastTick, TICK_MS * 3));
+// How long this run of a piece of work has been going, awake.
+const workedMs = (j) => (j.runAwake != null ? awakeMs() - j.runAwake : Date.now() - j.runStarted);
+
 function load() {
   if (!jobs) jobs = readJSON(jobsFile(), []);
   return jobs;
@@ -2096,6 +2112,7 @@ export function reviseJob(id, note) {
 function launch(j) {
   j.runStartUsd = j.usd || 0;
   j.runStarted = Date.now();
+  j.runAwake = awakeMs();
   live.set(j.id, { ctl: new AbortController() });
   changed(j);
   run(j)
@@ -2181,7 +2198,7 @@ async function run(j) {
   let warned = false;
   while (!j.done) {
     if (ctl.signal.aborted) return;
-    if (j.turns >= limitsFor(j).turns || Date.now() - j.runStarted > limitsFor(j).minutes * 60_000 || spent(j) >= budgetUsd(j)) {
+    if (j.turns >= limitsFor(j).turns || workedMs(j) > limitsFor(j).minutes * 60_000 || spent(j) >= budgetUsd(j)) {
       j.status = 'failed';
       j.summary = `I ran out of ${spent(j) >= budgetUsd(j) ? 'budget' : 'time'} before I could finish, so I changed nothing.`;
       return;

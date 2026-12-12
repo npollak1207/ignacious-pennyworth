@@ -476,3 +476,19 @@ test('his instructions follow the switch: he decides himself, or asks her first'
   updateConfig({ selfIdeasAsk: false });
   assert.equal(config().selfIdeasAsk, false);
 });
+
+test('his working time counts only while the computer is awake (a night asleep is not time he worked)', async () => {
+  const w = await load('server/selfwork.js');
+  const t = Date.now();
+  w.awakeTick(t);
+  const a = w.awakeMs(t);
+  w.awakeTick(t + 5_000);
+  w.awakeTick(t + 10_000);
+  assert.equal(w.awakeMs(t + 10_000) - a, 10_000, 'awake: every second counts');
+  // eight hours asleep (lid closed on battery: no ticks), then the first tick on waking
+  const woke = t + 10_000 + 8 * 3600_000;
+  w.awakeTick(woke);
+  assert.ok(w.awakeMs(woke) - a <= 25_000, 'asleep: almost nothing');
+  w.awakeTick(woke + 5_000);
+  assert.ok(w.awakeMs(woke + 5_000) - a <= 30_000);
+});
