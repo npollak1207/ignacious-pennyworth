@@ -32,3 +32,19 @@ test('his toolkit: the tools he starts with, and his own (which can replace one)
   assert.equal(book.toolkit().filter((x) => x.name === 'feet-on-floor').length, 1);
   assert.equal(book.toolLine(t), '- feet-on-floor (page): mine');
 });
+
+test('he starts out knowing a few lessons about his own code, each added once (one she crosses out stays out)', () => {
+  const had = book.notes().length;
+  const r = book.seedNotes();
+  assert.ok(r.added >= 6, String(r.added));
+  const seeded = book.notes().filter((n) => n.seed);
+  assert.equal(seeded.length, r.added);
+  assert.ok(seeded.every((n) => n.count === 2 && n.id.startsWith('n-seed-')));
+  assert.ok(seeded.some((n) => /node --test tests\/\*\.test\.mjs/.test(n.text) && /never import server\/index\.js/i.test(n.text)));
+  assert.equal(book.seedNotes().added, 0, 'once');
+  book.removeNote(seeded[0].id);
+  assert.equal(book.seedNotes().added, 0, 'crossed out stays out');
+  assert.equal(book.notes().length, had + r.added - 1);
+  // and they reach the work they fit
+  assert.ok(book.relevantNotes('a test of mine hangs and never ends: a server it starts stays open').some((n) => /closeAllConnections/.test(n.text)));
+});

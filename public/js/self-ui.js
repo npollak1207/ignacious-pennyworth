@@ -4,7 +4,9 @@
 // he put in can be taken out again; for a day after, he watches whether something new goes wrong. Below: what he
 // noticed (in his log, and things that keep going wrong in their chats), and his notebook and measuring tools.
 // She can ask for a change to work that is waiting for her; he can work on what he noticed at night (off unless she
-// switches it on); and a week after a change for something he noticed, he says whether it helped.
+// switches it on); and a week after a change for something he noticed, he says whether it helped. She can try a
+// change for a day before keeping it, and big work comes as a plan in steps she says yes to first. What he
+// noticed includes their calls, and what she kept asking for that he could not do.
 import { $, esc, api, toast, openSheet, isOpen, ago, onlyOnce } from './ui.js';
 import { icon } from './icons.js';
 
@@ -18,9 +20,12 @@ const STATUS = {
   stopped: 'Stopped',
   undone: 'Taken out',
   reverted: 'Taken out again',
+  plan: 'A plan, in steps',
 };
+const STEP = { waiting: 'Not started', working: 'Working on it', checking: 'Working on it', ready: 'Ready for you', applied: 'Put in', failed: 'Did not work out', stopped: 'Stopped', discarded: 'Not put in' };
 const KIND = { think: 'chat', say: 'chat', read: 'book', search: 'search', edit: 'pencil', test: 'check', run: 'play', look: 'eye', log: 'list', gate: 'shield', note: 'star', talk: 'chats', listen: 'ear', tool: 'wrench', review: 'shield', call: 'phone' };
 const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'Tests:', run: 'Measuring with', look: 'Looking at myself:', log: 'Reading', gate: '', note: '', think: '', say: '', talk: 'Talking to my test copy:', listen: 'Listening to myself:', tool: 'Using my tool', review: '', call: 'Calling my test copy:' };
+const TRIED = { problem: 'You tried it for a day; something new went wrong, so he took it out again.', 'no answer': 'You tried it for a day and did not say, so he took it out again.', her: 'You tried it, and took it out again.' };
 const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse: 'It made it worse', unclear: 'Too little to tell' };
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
@@ -100,9 +105,13 @@ export class SelfWork {
     const asks = Object.fromEntries([...body.querySelectorAll('textarea[data-revise-text]')].map((t) => [t.dataset.reviseText, t.value]));
     const now = this.jobs.find(live);
     const ready = this.jobs.filter((j) => j.status === 'ready');
-    const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready').slice(0, 12);
+    const plans = this.jobs.filter((j) => j.status === 'plan' && ['waiting', 'going'].includes(j.plan?.state));
+    const trying = this.jobs.filter((j) => j.status === 'applied' && j.trial && !j.trial.done);
+    const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready' && !plans.includes(j) && !trying.includes(j)).slice(0, 12);
     body.innerHTML = `
       ${now ? this.working(now) : ''}
+      ${trying.map((j) => this.trialCard(j)).join('')}
+      ${plans.map((j) => this.planCard(j)).join('')}
       ${ready.map((j) => this.readyCard(j)).join('')}
       <form class="self-ask" id="selfAsk">
         <h3>What should he get better at?</h3>
@@ -146,10 +155,13 @@ export class SelfWork {
     const clips = (j.clipsShown || []).map((n) => (j.clips || []).find((c) => c.n === n)).filter(Boolean);
     const night = j.origin === 'night' ? `<p class="self-quiet self-line">${icon('moon')}<span>He worked on this while you were asleep.</span></p>` : '';
     const asked = (j.revisions || []).map((r) => `<li>${esc(r.note)}</li>`).join('');
+    const plan = j.planOf && this.jobs.find((x) => x.id === j.planOf)?.plan;
+    const tried = j.trial?.done && j.trial.done !== 'kept' ? `<p class="self-quiet self-line">${icon('undo')}<span>${esc(TRIED[j.trial.done] || 'You tried it, and it was taken out again.')}</span></p>` : '';
     return `<article class="self-card ready" id="self-${j.id}">
-      <p class="self-st">${icon('star')}${STATUS.ready}</p>
+      <p class="self-st">${icon('star')}${STATUS.ready}${plan ? ` · step ${j.step + 1} of ${plan.steps.length}` : ''}</p>
       <h3>${esc(j.title || j.goal)}</h3>
       ${night}
+      ${tried}
       <p class="self-her">${esc(j.forHer || '')}</p>
       ${j.revisionFailed ? `<p class="self-warn">${icon('alert')}<span>He could not make the change you last asked for. In his words: “${esc(j.revisionFailed)}” What is here is what he had before.</span></p>` : ''}
       ${asked ? `<details data-k="asked-${j.id}"><summary>What you asked him to change</summary><ul class="self-asks">${asked}</ul></details>` : ''}
@@ -160,11 +172,42 @@ export class SelfWork {
       ${(j.checks || []).length ? `<details data-k="checks-${j.id}"><summary>What he checked</summary><ul class="self-checks">${j.checks.map((c) => `<li>${icon('check')}${esc(c)}</li>`).join('')}</ul></details>` : ''}
       <details data-k="diff-${j.id}" data-diff="${j.id}"><summary>The changes to his code${j.stat ? ` (${esc(plainStat(j.stat))})` : ''}</summary><pre class="self-diff">Loading…</pre></details>
       ${j.restart ? '<p class="self-quiet">He restarts to put this in (a few seconds); if he does not come back well, it is taken out again by itself.</p>' : ''}
-      <div class="row"><button type="button" class="primary" data-apply="${j.id}">Put it in</button><button type="button" class="ghost" data-discard="${j.id}">Not now</button></div>
+      <div class="row"><button type="button" class="primary" data-apply="${j.id}">Put it in</button>${plan ? '' : `<button type="button" class="ghost" data-trial="${j.id}" title="In for a day; then he asks whether to keep it, and takes it out again if something goes wrong or you do not say">${icon('clock')}Try it for a day</button>`}<button type="button" class="ghost" data-discard="${j.id}">Not now</button></div>
       <details class="self-revise" data-k="revise-${j.id}"><summary>${icon('pencil')}Ask for a change</summary>
         <textarea rows="2" maxlength="2000" data-revise-text="${j.id}" aria-label="What he should change about it" placeholder="Almost: make the steps a little shorter, and keep the bounce…"></textarea>
         <div class="teach-row"><span class="self-quiet">He works on it again and asks you once more.</span><button type="button" class="primary" data-revise="${j.id}">Send</button></div>
       </details>
+    </article>`;
+  }
+
+  // A change she is trying for a day: keep it, or take it out (it then waits for her again).
+  trialCard(j) {
+    const t = j.trial;
+    const left = Math.max(0, t.until - Date.now());
+    const hours = Math.max(1, Math.round(left / 3600000));
+    const when = t.asked ? 'The day is up: keep it?' : `${hours} hour${hours === 1 ? '' : 's'} left; then he asks you whether to keep it.`;
+    return `<article class="self-card trial" id="self-${j.id}">
+      <p class="self-st">${icon('clock')}Trying it for a day</p>
+      <h3>${esc(j.title || j.goal)}</h3>
+      <p class="self-her">${esc(j.forHer || '')}</p>
+      <p class="self-quiet">${esc(when)} If something new goes wrong meanwhile, or you do not say within a day of his asking, he takes it out again by himself.</p>
+      ${j.watch?.flagged ? `<p class="self-warn">${icon('alert')}<span>Since it went in: ${esc(j.watch.flagged.sample)}</span></p>` : ''}
+      <div class="row"><button type="button" class="primary" data-keep="${j.id}">${icon('check')}Keep it</button><button type="button" class="ghost" data-untrial="${j.id}">${icon('undo')}Take it out</button></div>
+    </article>`;
+  }
+
+  // Work too big for one go: the steps he proposes, for her yes; then each step's progress.
+  planCard(j) {
+    const p = j.plan;
+    const going = p.state === 'going';
+    return `<article class="self-card plan" id="self-${j.id}">
+      <p class="self-st">${icon('list')}${going ? 'Working through a plan' : 'A plan, for your yes'}</p>
+      <h3 class="self-goal">${esc(j.what || j.goal)}</h3>
+      ${j.origin === 'night' ? `<p class="self-quiet self-line">${icon('moon')}<span>He looked into this while you were asleep.</span></p>` : ''}
+      ${p.why ? `<p class="self-her">${esc(p.why)}</p>` : ''}
+      <ol class="self-steps">${p.steps.map((s, i) => `<li class="step-${esc(s.state || 'waiting')}"><b>${esc(s.title)}</b><span class="self-quiet">${esc(STEP[s.state] || s.state || '')}${going && p.next === i ? ' · starts as soon as he is free' : ''}</span></li>`).join('')}</ol>
+      ${going ? '<p class="self-quiet">Each step comes to you to put in, like any change; the next one starts after that.</p>' : `<p class="self-quiet">Each step is its own piece of work (about $${(+this.budget || 3).toFixed(0)} at most each), and comes to you to put in before the next one starts.</p>`}
+      <div class="row">${going ? `<button type="button" class="ghost" data-discard="${j.id}">${icon('stop')}Stop after this step</button>` : `<button type="button" class="primary" data-plan="${j.id}">${icon('play')}Start step 1</button><button type="button" class="ghost" data-discard="${j.id}">Not now</button>`}</div>
     </article>`;
   }
 
@@ -209,17 +252,20 @@ export class SelfWork {
       : im.done
         ? `<span class="${im.verdict === 'helped' ? 'self-good' : im.verdict === 'unclear' ? 'self-quiet' : 'self-warn'}">${icon(im.verdict === 'helped' ? 'check' : 'chart')}A week later: ${esc(VERDICT[im.verdict] || im.verdict)}${im.text ? ` (${esc(im.text)})` : ''}</span>`
         : `<span class="self-quiet">In ${Math.max(1, Math.round((im.due - Date.now()) / 86400000))} day${Math.round((im.due - Date.now()) / 86400000) === 1 ? '' : 's'} he checks whether it helped</span>`;
-    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}</div>${
+    const plan = j.status === 'plan' && j.plan ? `<span class="self-quiet">${j.plan.state === 'done' ? 'Every step is in' : `Stopped after ${j.plan.steps.filter((s) => s.state === 'applied').length} of ${j.plan.steps.length} steps`}</span>` : '';
+    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${plan}${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}</div>${
       j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}Undo</button>` : ''
     }</li>`;
   }
 
   noticedRow(n, i, busy) {
+    const quotes = (n.examples || []).length ? `<span class="self-quiet">${n.examples.map((e) => `“${esc(e)}”`).join(' · ')}</span>` : '';
     const what =
-      n.source === 'chats'
-        ? `<span class="self-said">${esc(n.sample)}</span>${(n.examples || []).length ? `<span class="self-quiet">${n.examples.map((e) => `“${esc(e)}”`).join(' · ')}</span>` : ''}`
-        : `<code>${esc(n.sample)}</code><span class="self-quiet">${n.count} times in his log since he last started</span>`;
-    return `<li>${what}<span class="row"><button type="button" class="ghost" data-fix="${i}" ${busy ? 'disabled' : ''}>${icon('wrench')}${n.source === 'chats' ? 'Work on it' : 'Fix this'}</button><button type="button" class="ghost" data-ignore="${i}">Ignore</button></span></li>`;
+      n.source === 'chats' || n.source === 'wishes'
+        ? `<span class="self-said">${esc(n.sample)}</span>${quotes}`
+        : `<code>${esc(n.sample)}</code><span class="self-quiet">${n.count} times in his log ${n.since === 'code' ? 'since his code last changed' : 'in the last week'}</span>`;
+    const verb = n.source === 'wishes' ? `${icon('sparkle')}Teach himself` : n.source === 'chats' ? `${icon('wrench')}Work on it` : `${icon('wrench')}Fix this`;
+    return `<li>${what}<span class="row"><button type="button" class="ghost" data-fix="${i}" ${busy ? 'disabled' : ''}>${verb}</button><button type="button" class="ghost" data-ignore="${i}">Ignore</button></span></li>`;
   }
 
   // His notebook (what he learned working on himself) and his measuring tools. She can cross out a note.
@@ -285,6 +331,10 @@ export class SelfWork {
     on('discard', (id) => this.act(id, 'discard'));
     on('apply', (id) => this.act(id, 'apply'));
     on('undo', (id) => this.act(id, 'undo'));
+    on('trial', (id) => this.act(id, 'apply', { trial: true }));
+    on('keep', (id) => this.act(id, 'keep'));
+    on('untrial', (id) => this.act(id, 'untrial'));
+    on('plan', (id) => this.act(id, 'plan'));
     on('revise', async (id) => {
       const t = body.querySelector(`textarea[data-revise-text="${id}"]`);
       const note = t?.value.trim();
@@ -328,10 +378,13 @@ export class SelfWork {
     }
   }
 
-  async act(id, what) {
+  async act(id, what, body = {}) {
     try {
-      const r = await api(`/api/self/${id}/${what}`, {});
-      if (what === 'apply' || what === 'undo') this.afterChange(r.restart, what);
+      const r = await api(`/api/self/${id}/${what}`, body);
+      if (r && r.ok === false) toast(r.error || 'That did not work', 4200);
+      else if (what === 'keep') toast('Kept');
+      else if (what === 'plan') toast(r.note || 'The first step has started');
+      if (r?.ok !== false && (what === 'apply' || what === 'undo' || what === 'untrial')) this.afterChange(r.restart, what === 'apply' ? 'apply' : 'undo');
       await this.load();
       this.render();
     } catch (e) {

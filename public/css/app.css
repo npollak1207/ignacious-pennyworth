@@ -1183,6 +1183,13 @@ a.google-btn .g-logo { flex: none; display: block; }
 .self-entry .ghost .ic, .self-noticed .ghost .ic, .self-past .ghost .ic, .self-card .ghost .ic { width: 16px; height: 16px; }
 .self-card { border: 1px solid var(--line); border-radius: 16px; background: var(--paper); padding: 14px 14px 12px; margin: 4px 0 16px; box-shadow: var(--shadow-1); }
 .self-card.ready { border-color: var(--brass-2); }
+.self-card.trial, .self-card.plan { border-color: var(--forest); }
+.self-steps { margin: 6px 0 4px; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.self-steps li { line-height: 1.35; }
+.self-steps li b { display: block; font-weight: 600; }
+.self-steps li .self-quiet { margin: 0; }
+.self-steps li.step-applied b { color: var(--forest); }
+.self-steps li.step-failed b, .self-steps li.step-stopped b, .self-steps li.step-discarded b { text-decoration: line-through; color: var(--ink-2); }
 .self-card h3 { margin: 4px 0 6px; font: 600 17px/1.3 var(--serif); }
 .self-st { display: flex; align-items: center; gap: 6px; margin: 0; font: 600 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--brass-text); }
 .self-st .ic { width: 14px; height: 14px; }

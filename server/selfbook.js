@@ -36,6 +36,36 @@ export function addNotes(texts, { job } = {}) {
   writeJSON(NOTES(), list.slice(0, 150));
   return { added };
 }
+// What he starts out knowing about his own code: the things that cost time the first time round. Each one goes
+// into his notebook once (data/self/notebook-seeds.json remembers which), so one he crosses out stays out.
+const SEED_NOTES = [
+  ['tests', 'Run the tests with: node --test tests/*.test.mjs (or one file: node --test tests/x.test.mjs). There is no npm test. Never import server/index.js in a test or a script: it starts the real server and listens on port 8787.'],
+  ['isolate', 'A test file calls isolate() from tests/helpers/env.mjs before importing any server module, then loads server code with load(): it gets an empty data folder of its own and no network. QUIET_CONFIG there has a $0 budget, so anything that pays for a model refuses unless the test sets a budget.'],
+  ['servers', 'A test that starts a small http server must close it with server.closeAllConnections() before server.close(), or keep-alive connections keep the test process running until it times out.'],
+  ['minimal', 'The fast model refuses thinking level MINIMAL; use LOW for quick calls (server/workshop-ai.js steps up a level when a model refuses one, but that costs a failed call first).'],
+  ['shell', 'public/ is served from disk with no build step, so a change there shows on reload; a change in server/ only takes effect after a restart. When you change files the app shell caches (public/index.html, css, js), bump CACHE in public/sw.js so her phone gets the new ones.'],
+  ['timezone', 'Times shown to her use her timezone from config().timezone (the app has it as state.timezone), never the computer or phone default: they can differ.'],
+  ['log', 'Your log is logs/bear.log with times in UTC. Problems with the network, Google’s daily limits (429, quota, resting) or her passphrase are not fixable in your code: say so and give up instead of changing code.'],
+  ['proof', 'For a fix, write the test that shows the problem first and watch it fail, then fix it: a test that also passes without the fix proves nothing and is sent back.'],
+];
+const SEEDED = () => dataPath('self', 'notebook-seeds.json');
+export function seedNotes() {
+  const done = new Set(readJSON(SEEDED(), []));
+  const todo = SEED_NOTES.filter(([id]) => !done.has(id));
+  if (!todo.length) return { added: 0 };
+  const list = notes();
+  let added = 0;
+  for (const [id, text] of todo) {
+    done.add(id);
+    if (list.some((n) => similarity(n.text, text) >= SAME)) continue;
+    list.push({ id: `n-seed-${id}`, text, count: 2, at: new Date().toISOString(), seed: true });
+    added++;
+  }
+  list.sort((a, b) => b.count - a.count || Date.parse(b.at) - Date.parse(a.at));
+  writeJSON(NOTES(), list.slice(0, 150));
+  writeJSON(SEEDED(), [...done]);
+  return { added };
+}
 export function removeNote(id) {
   writeJSON(
     NOTES(),
@@ -150,7 +180,7 @@ return out;`,
   {
     name: 'self-sheet-states',
     kind: 'page',
-    description: 'Opens the "Working on himself" sheet filled with made-up work in every state (working on a change she asked for, ready with a second look, a change she asked for that did not work out, done at night, put in and watched, a week-later verdict, did not work out, noticed in the log and in chats, the night switch, the notebook), for looking at it.',
+    description: 'Opens the "Working on himself" sheet filled with made-up work in every state (working on a change she asked for, a change being tried for a day, a plan in steps waiting for her yes, a step of a plan she said yes to, ready with a second look, a change she asked for that did not work out, done at night, put in and watched, a week-later verdict, did not work out, noticed in the log, in chats, on calls and in what she kept asking for, the night switch, the notebook), for looking at it.',
     code: `const sw = app.selfWork;
 await sw.open();
 const now = Date.now();
@@ -159,13 +189,19 @@ sw.jobs = [
   { id: 'wdemo2', goal: 'Say long stories smoothly', title: 'Fewer joins in long stories', status: 'ready', origin: 'night', forHer: 'Long stories now come in fewer, bigger pieces, so there are fewer little gaps.', review: { ok: true, note: 'It does what was asked: long stories are split into fewer pieces, and nothing else changes.' }, checks: ['A 2,341-character story: 4 pieces instead of 6', '411 tests pass', 'Conversation checks (6 made-up messages, judged without knowing which is which): better in 2, the same in 4, worse in 0'], sounds: [{ n: 1, label: 'a test call: how are you?', call: true }], recordings: [1], pictures: [], stat: '2 files changed, 9 insertions(+), 3 deletions(-)', started: now - 3e6, ended: now - 2e6 },
   { id: 'wdemo6', goal: 'Smaller hello', title: 'A shorter hello', status: 'ready', forHer: 'My hello is one short line now.', revisions: [{ note: 'Can it rhyme?', at: now - 9e5 }], revisionFailed: 'A rhyme every time sounded silly, so I left it as it was.', checks: ['411 tests pass'], pictures: [], started: now - 5e6, ended: now - 8e5 },
   { id: 'wdemo7', goal: 'Fewer do-overs', title: 'Answer what she asked', status: 'applied', noticedKey: 'chat:redo:demo', impact: { done: true, verdict: 'helped', text: 'you asked me to try again or changed what you wrote 5 times in the week before, 1 in the week since' }, watch: { until: now - 5e8, done: 'fine' }, started: now - 7e8, ended: now - 6.9e8 },
+  { id: 'wdemo8', goal: 'Hear me better on calls', title: 'Clearer start of each answer', status: 'applied', forHer: 'The first word of each answer on a call is no longer clipped.', trial: { from: now - 5e7, until: now + 3.6e7 }, watch: { until: now + 3.6e7 }, started: now - 6e7, ended: now - 5.1e7 },
+  { id: 'wdemo9', goal: 'Keep a shopping list we can both add to', what: 'teaching myself: keep a shopping list', origin: 'wish', status: 'plan', plan: { state: 'waiting', why: 'It touches how I remember things, a new screen and my calls, so it is safer in three pieces you can check one by one.', steps: [{ title: 'Keep the list and its tool', what: '…', state: 'waiting' }, { title: 'A list screen', what: '…', state: 'waiting' }, { title: 'Add to it on calls', what: '…', state: 'waiting' }] }, started: now - 9e6, ended: now - 8e6 },
+  { id: 'wdemo10', goal: 'Tidy the chat screen', what: 'a tidier chat screen', status: 'plan', plan: { state: 'going', next: 2, steps: [{ title: 'Fewer buttons on each message', what: '…', state: 'applied', job: 'wdemo11' }, { title: 'Group messages by day', what: '…', state: 'ready', job: 'wdemo11' }, { title: 'A quicker search', what: '…', state: 'waiting' }] }, started: now - 4e7, ended: now - 3.9e7 },
+  { id: 'wdemo11', goal: 'step 2', title: 'Messages grouped by day', status: 'ready', planOf: 'wdemo10', step: 1, forHer: 'Your chats now have a small date line between days.', checks: ['A check that keeps it fixed (tests/chats.test.mjs): it fails on my code from before (1 of 1 failing) and passes now', '466 tests pass'], pictures: [], started: now - 2e6, ended: now - 1e6 },
   { id: 'wdemo3', goal: 'Blink more', status: 'failed', summary: 'I ran out of budget before I could finish, so I changed nothing.', started: now - 9e7, ended: now - 8.9e7 },
   { id: 'wdemo4', goal: 'Stop cutting out', title: 'Say long replies to the end', status: 'applied', watch: { until: now + 4e7 }, impact: { due: now + 5.5 * 864e5 }, started: now - 2e7, ended: now - 1.9e7 },
   { id: 'wdemo5', goal: 'Smoother turns', title: 'Ease in and out of turns', status: 'applied', watch: { until: now - 1e6, done: 'flagged', flagged: { sample: 'the room failed to load: armchair is not defined', count: 3 } }, started: now - 2e8, ended: now - 1.9e8 },
 ];
 sw.noticed = [
   { key: 'chat:redo:demo', source: 'chats', group: 'redo', count: 4, sample: 'You asked me to try again, or changed what you wrote, 4 times this week', examples: ['what should I cook tonight', 'tell me about otters'] },
-  { key: 'demo', source: 'log', count: 3, sample: 'reply suggestions failed Unexpected token H, "Here is th"... is not valid JSON', last: '05:59:40' },
+  { key: 'chat:heard:demo', source: 'chats', group: 'heard', count: 3, sample: 'On our calls you asked me to say it again, or could not hear me, 3 times this week', examples: ['what?', 'you cut out'] },
+  { key: 'wish:gdemo', source: 'wishes', count: 3, sample: 'You asked me for this 3 times this month, and I could not do it', examples: ['can you keep a shopping list for us', 'add milk to our list'] },
+  { key: 'demo', source: 'log', count: 3, since: 'code', sample: 'reply suggestions failed Unexpected token H, "Here is th"... is not valid JSON', last: '05:59:40' },
 ];
 sw.notes = [{ id: 'ndemo1', text: 'The walk is driven by walker.phase in public/js/world/bear/walk.js.', count: 2 }];
 sw.tools = [{ name: 'walk-to', kind: 'page' }, { name: 'feet-on-floor', kind: 'page' }, { name: 'speech-gaps', kind: 'node', by: 'him' }];

@@ -6,8 +6,10 @@
 // call, changes how it talks (so conversation checks compare it with how it was, and send it back once), and is
 // then changed again because she asked (and once more, which does not work out). Also: the gatekeeper's refusals
 // and its relay for calls, the numbers from a recording, what he notices from her chats, his watch over a change
-// after it goes in, whether it helped a week later, and work at night. The parts that need macOS's sandbox and
-// Chrome are skipped where those are missing (and inside the sandbox itself).
+// after it goes in, whether it helped a week later, and work at night. And: problems in his log kept across
+// restarts, what goes wrong on calls, what she kept asking for, a fix that must come with a check that fails
+// without it, trying a change for a day, and a plan in steps. The parts that need macOS's sandbox and Chrome are
+// skipped where those are missing (and inside the sandbox itself).
 import { isolate, load, QUIET_CONFIG } from './helpers/env.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -186,12 +188,15 @@ sw.selfHooks.deliver = async (n) => told.push(n);
 // The scripted model: each turn answers with the next tool calls, and every request it was sent is kept. The
 // reviewer answers with the next of `reviews` (then "ok"); the listener always hears it fine.
 // The judge of the conversation checks prefers a reply without a frown, then one with a smile; and the look back
-// after the work gives the next of `retro` as its lessons.
+// after the work gives the next of `retro` as its lessons. A kept case ("a good reply here must") is done right by
+// a reply without a frown.
 function judging(prompt) {
   const results = [...prompt.matchAll(/(\d+)\. She wrote: «[^»]*»\nReply A: «([^»]*)»\nReply B: «([^»]*)»/g)].map(([, n, a, b]) => ({
     n: +n,
     better: a.includes(':(') !== b.includes(':(') ? (a.includes(':(') ? 'B' : 'A') : a.includes(':)') !== b.includes(':)') ? (a.includes(':)') ? 'A' : 'B') : 'same',
     why: 'the tone',
+    a_ok: !a.includes(':('),
+    b_ok: !b.includes(':('),
   }));
   return { results };
 }
@@ -199,6 +204,8 @@ function script(turns, { reviews = [], retro = [] } = {}) {
   const seen = [];
   seen.reviews = [];
   seen.judged = [];
+  seen.tools = [];
+  seen.systems = [];
   let k = 0;
   sw.selfHooks.generate = async (req) => {
     if (req.kind === 'self-review') {
@@ -213,6 +220,8 @@ function script(turns, { reviews = [], retro = [] } = {}) {
     }
     const { contents } = req;
     seen.system ??= req.system;
+    seen.systems.push(req.system);
+    seen.tools.push(req.tools[0].functionDeclarations.map((d) => d.name));
     seen.push(structuredClone(contents.at(-1)));
     const calls = turns[k++] || [];
     return { parts: calls.map(([name, args], i) => ({ functionCall: { id: `c${k}-${i}`, name, args } })), usd: 0, text: '', promptTokens: 1000 };
@@ -261,7 +270,7 @@ test('test results are read from the spec reporter', () => {
   assert.match(t.details, /AssertionError/);
 });
 
-test('problems in his log since he last started are noticed; quota limits and one-offs are not', () => {
+test('problems in his log are noticed (the first time, from when he last started); quota limits and one-offs are not', () => {
   fs.writeFileSync(
     path.join(repo, 'logs', 'bear.log'),
     ['10:00:00 reply suggestions failed old', '10:00:01 Ignacious is awake at http://127.0.0.1:8787', ...Array.from({ length: 300 }, (_, i) => `10:01:${String(i % 60).padStart(2, '0')} all fine ${i}`), '11:00:00 reply suggestions failed Unexpected token 12', '11:05:00 reply suggestions failed Unexpected token 7', '11:06:00 gemini error 429 quota', '11:06:30 gemini error 429 quota', '11:07:00 one odd failure'].join('\n') + '\n',
@@ -634,6 +643,7 @@ test('a week after a change for something he noticed, he says whether it helped 
 
 test('at night he works on what he noticed (only if she switched it on), and tells her in the morning', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 200_000 }, async () => {
   fs.writeFileSync(path.join(repo, 'logs', 'bear.log'), '');
+  fs.rmSync(path.join(env.data, 'self', 'problems.json'), { force: true });
   assert.equal(sw.noticed().length, 1, 'one thing from their chats');
   updateConfig({ selfNightly: false });
   assert.equal(sw.nightWork().ok, false, 'off unless she switches it on');
@@ -656,9 +666,325 @@ test('at night he works on what he noticed (only if she switched it on), and tel
   updateConfig({ selfNightly: false });
 });
 
-test('asking for a change needs a change that is waiting for her', () => {
+test('asking for a change needs a change that is waiting for her', async () => {
   assert.equal(sw.reviseJob('wnotthere', 'x').ok, false);
   assert.match(sw.reviseJob('wimpacthelp', 'x').error, /not waiting for you/);
   assert.ok(!sw._test.load().some((j) => j.status === 'ready'));
-  assert.match(sw.selfTool({ goal: 'shorter', change_waiting: true }).error, /No change to yourself is waiting/);
+  assert.match((await sw.selfTool({ goal: 'shorter', change_waiting: true })).error, /No change to yourself is waiting/);
+});
+
+test('problems in his log are kept across restarts: the last week, and only since his code last changed', () => {
+  const logf = path.join(repo, 'logs', 'bear.log');
+  fs.rmSync(path.join(env.data, 'self', 'problems.json'), { force: true });
+  const day = 86400_000;
+  const t0 = Date.now() - 3 * day;
+  const inLog = (now) => sw.noticed(now).filter((x) => x.source === 'log');
+  fs.writeFileSync(logf, ['07:00:00 the lamp failed to glow 1', '07:00:01 Ignacious is awake at http://127.0.0.1:8787', '07:01:00 the lamp failed to glow 3'].join('\n') + '\n');
+  assert.deepEqual(inLog(t0), [], 'once is not enough; the first time, only this run of him is read');
+  // he restarts, and it comes once more
+  fs.appendFileSync(logf, ['08:00:00 Ignacious is awake at http://127.0.0.1:8787', '08:01:00 the lamp failed to glow 4'].join('\n') + '\n');
+  let n = inLog(t0 + 3600_000);
+  assert.deepEqual(
+    n.map((x) => [x.count, x.since]),
+    [[2, 'week']],
+  );
+  assert.match(n[0].sample, /the lamp failed to glow 4/);
+  // the log is started again: what he saw is still kept
+  fs.writeFileSync(logf, '09:00:00 Ignacious is awake at http://127.0.0.1:8787\n09:01:00 the lamp failed to glow 5\n');
+  assert.equal(inLog(t0 + 7200_000)[0].count, 3);
+  // a new version of his code: what came before it counts no more
+  assert.equal(sw.codeChanged('aaa', t0), false, 'the first version he knows of');
+  assert.equal(sw.codeChanged('aaa', t0 + 1), false, 'the same one');
+  assert.equal(sw.codeChanged('bbb', t0 + 8000_000), true);
+  assert.deepEqual(inLog(t0 + 9000_000), []);
+  fs.appendFileSync(logf, '10:00:00 the lamp failed to glow 6\n10:00:05 the lamp failed to glow 7\n');
+  n = inLog(t0 + 10_000_000);
+  assert.deepEqual(
+    n.map((x) => [x.count, x.since]),
+    [[2, 'code']],
+  );
+  // and a week on, it has gone
+  assert.deepEqual(inLog(t0 + 10_000_000 + 8 * day), []);
+  fs.rmSync(path.join(env.data, 'self', 'problems.json'), { force: true });
+  fs.writeFileSync(logf, '');
+});
+
+test('on calls: she could not hear him, a call dropped, or he was slow to answer (only clear ones count)', () => {
+  fs.rmSync(path.join(env.data, 'self', 'friction.json'), { force: true });
+  for (const t of ['What?', 'sorry, can you say that again', 'you cut out there']) sw.noteCallWords(t);
+  for (const t of ['what should we cook tonight?', 'I can hear the rain', 'what a lovely day', 'are you a bear?']) sw.noteCallWords(t);
+  sw.noteCallWords('that is not what I asked');
+  sw.noteFriction('dropped', { text: 'closed 1011 internal error', via: 'call' });
+  sw.noteFriction('dropped', { text: 'closed 1011 internal error', via: 'call' });
+  sw.noteFriction('slowcall', { ms: 7000, via: 'call' });
+  const ev = JSON.parse(fs.readFileSync(path.join(env.data, 'self', 'friction.json'), 'utf8'));
+  assert.deepEqual(
+    ev.map((x) => x.kind),
+    ['heard', 'heard', 'heard', 'said', 'dropped', 'dropped', 'slowcall'],
+  );
+  const n = sw.noticed().filter((x) => x.source === 'chats');
+  assert.deepEqual(n.map((x) => [x.group, x.count]).sort(), [
+    ['dropped', 2],
+    ['heard', 3],
+  ]);
+  const heard = n.find((x) => x.group === 'heard');
+  assert.match(heard.sample, /^On our calls you asked me to say it again, or could not hear me, 3 times this week/);
+  assert.match(sw._test.frictionGoal(heard), /call_myself/);
+  assert.match(sw._test.frictionGoal(n.find((x) => x.group === 'dropped')), /give up and say so/);
+  // how long she waits on a call is kept per exchange on a call
+  sw.noteTurn(1200, true, { call: true });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.data, 'self', 'turns.json'), 'utf8')).at(-1).c, 1);
+  fs.rmSync(path.join(env.data, 'self', 'friction.json'), { force: true });
+});
+
+test('a week after a fix for calls, it is measured against calls', () => {
+  const now = Date.now();
+  const day = 86400_000;
+  const at = now - 8 * day;
+  fs.writeFileSync(
+    path.join(env.data, 'self', 'friction.json'),
+    JSON.stringify([...[1, 2, 3, 4].map((d) => ({ t: at - d * day, kind: 'heard', text: 'what?', via: 'call' })), { t: at + day, kind: 'heard', text: 'what?', via: 'call' }]),
+  );
+  // plenty of typed messages, few exchanges on calls since: too little to tell
+  const turns = [...Array.from({ length: 30 }, (_, i) => ({ t: at + (i + 1) * 3600_000, ms: 900 })), ...Array.from({ length: 10 }, (_, i) => ({ t: at - (i + 1) * 3600_000, ms: 900, c: 1 })), { t: at + 3600_000, ms: 900, c: 1 }];
+  fs.writeFileSync(path.join(env.data, 'self', 'turns.json'), JSON.stringify(turns));
+  const j = { id: 'wimpactcall', status: 'applied', title: 'Clearer on calls', noticedKey: 'chat:heard:2026-W50', applied: { at }, impact: { due: now - 1 }, feed: [] };
+  sw._test.load().push(j);
+  sw.watchTick(now);
+  assert.equal(j.impact.verdict, 'unclear');
+  assert.match(j.impact.text, /hardly talked on calls since/);
+  fs.rmSync(path.join(env.data, 'self', 'friction.json'), { force: true });
+});
+
+test('what she kept asking for that he could not do becomes an offer to teach himself (never at night)', { timeout: 200_000 }, async () => {
+  fs.rmSync(path.join(env.data, 'self', 'problems.json'), { force: true });
+  fs.writeFileSync(path.join(repo, 'logs', 'bear.log'), '');
+  const at = new Date().toISOString();
+  const old = new Date(Date.now() - 40 * 86400_000).toISOString();
+  fs.writeFileSync(
+    path.join(env.data, 'gaps.json'),
+    JSON.stringify({
+      gaps: [
+        { id: 'g1', kind: 'cant-do', text: 'can you keep a shopping list for us', n: 2, at, lastAt: at },
+        { id: 'g2', kind: 'unserved', text: 'keep our shopping list please', n: 1, at, lastAt: at },
+        { id: 'g3', kind: 'cant-do', text: 'book me a table at the bistro', n: 2, at, lastAt: at },
+        { id: 'g4', kind: 'tool-failure', text: 'the weather tool failed', n: 5, at, lastAt: at },
+        { id: 'g5', kind: 'cant-do', text: 'paint my nails', n: 6, at: old, lastAt: old },
+      ],
+      needs: [],
+      ideas: [],
+    }),
+  );
+  const w = sw.noticed().filter((x) => x.source === 'wishes');
+  assert.equal(w.length, 1, 'three times in a month, said differently; not twice, not tool failures, not long ago');
+  assert.equal(w[0].key, 'wish:g1');
+  assert.equal(w[0].count, 3);
+  assert.deepEqual(w[0].examples, ['can you keep a shopping list for us', 'keep our shopping list please']);
+  assert.match(w[0].sample, /^You asked me for this 3 times this month, and I could not do it/);
+  // offered, once a week at most, with his other offers
+  const before = told.length;
+  await sw._test.offerNoticed();
+  assert.equal(told.length, before + 1);
+  assert.match(told.at(-1).text, /\(“keep our shopping list please”\)\. Shall I try to teach myself\?$/);
+  // never started at night: that waits for her yes
+  updateConfig({ selfNightly: true });
+  assert.equal(sw.nightWork().why, 'nothing noticed');
+  updateConfig({ selfNightly: false });
+  if (!can) return;
+  const seen = script([[['give_up', { reason: 'It needs an account I do not have.' }]]]);
+  const r = sw.fixNoticed('wish:g1');
+  assert.ok(r.ok, r.error);
+  const j = await until(r.job.id);
+  assert.equal(j.origin, 'wish');
+  assert.equal(j.noticedKey, 'wish:g1');
+  assert.match(j.goal, /«can you keep a shopping list for us»/);
+  assert.match(j.goal, /nothing that needs an account, a key, a device or a payment/);
+  assert.match(seen.systems[0], /comes with a check that keeps it working/);
+  assert.ok(seen.tools[0].includes('propose_plan'), 'a plan is possible');
+  assert.deepEqual(
+    sw.noticed().filter((x) => x.source === 'wishes'),
+    [],
+    'not offered again while he has just tried',
+  );
+});
+
+test('a fix comes with a check that fails without it (a test, or a kept conversation case)', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 300_000 }, async () => {
+  const fin = { title: 'A friendlier hello', for_her: 'I say hello, friend.', details: 'public/greet.js', checks: ['the greeting'] };
+  const weak = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../public/greet.js';\ntest('says something', () => assert.equal(typeof greet(), 'string'));\n";
+  const strong = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../public/greet.js';\ntest('calls her friend', () => assert.match(greet(), /friend/));\n";
+  const seen = script([
+    [['write_file', { path: 'public/greet.js', content: "export const greet = () => 'hello, friend';\n" }]],
+    [['finish', fin]],
+    [['write_file', { path: 'tests/friend.test.mjs', content: weak }]],
+    [['finish', fin]],
+    [['write_file', { path: 'tests/friend.test.mjs', content: strong }]],
+    [['finish', fin]],
+  ]);
+  const r = sw.startJob({ goal: 'The greeting keeps failing', origin: 'noticed', noticedSig: 'the greeting failed N' });
+  assert.ok(r.ok, r.error);
+  const j = await until(r.job.id, 250_000);
+  assert.equal(j.status, 'ready', why(j));
+  const said = seen.map(responses).flat();
+  assert.ok(said.some((x) => (x.not_done_yet || []).some((p) => /needs a check that keeps it working: a test in tests\/ that fails without your change/.test(p))));
+  assert.ok(said.some((x) => (x.not_done_yet || []).some((p) => /passes on your code from before your change too/.test(p))));
+  assert.match(seen.systems[0], /8\. This is a fix/);
+  assert.deepEqual(j.proof.files, ['tests/friend.test.mjs']);
+  assert.ok(j.checks.some((c) => /^A check that keeps it fixed \(tests\/friend\.test\.mjs\): it fails on my code from before \(1 of 1 failing\) and passes now$/.test(c)), j.checks.join('\n'));
+  assert.equal(g('worktree', 'list').split('\n').length, 1, 'no copies left behind (nor his code from before)');
+  await sw.discardJob(j.id);
+  // For how he talks: a case kept in evals/talk-cases.json, checked with the conversation checks from then on.
+  const seen2 = script([
+    [['write_file', { path: 'evals/talk-cases.json', content: JSON.stringify({ cases: [{ she: 'tell me about otters' }] }) }]],
+    [['finish', fin]],
+    [['write_file', { path: 'evals/talk-cases.json', content: JSON.stringify({ cases: [{ she: 'tell me about otters', good: 'tells her about otters, kindly' }] }) }]],
+    [['finish', fin]],
+  ]);
+  const r2 = sw.startJob({ goal: 'He keeps getting otters wrong', origin: 'noticed', noticedSig: 'otters N' });
+  assert.ok(r2.ok, r2.error);
+  const j2 = await until(r2.job.id, 250_000);
+  assert.equal(j2.status, 'ready', why(j2));
+  assert.ok(seen2.map(responses).flat().some((x) => (x.not_done_yet || []).some((p) => /needs "she".*and "good"/.test(p))));
+  const otters = seen2.judged.at(-1);
+  assert.match(otters, /7\. She wrote: «tell me about otters»[\s\S]*A good reply here must: tells her about otters, kindly/);
+  assert.ok(j2.checks.some((c) => /^Conversation checks \(7 made-up messages, 1 of them kept from before,.*the kept ones done right: 1 of 1/.test(c)), j2.checks.join('\n'));
+  await sw.discardJob(j2.id);
+});
+
+test('she can try a change for a day: he asks after it, and takes it out if she does not say or something new goes wrong', async () => {
+  const logf = path.join(repo, 'logs', 'bear.log');
+  fs.writeFileSync(logf, '11:00:00 Ignacious is awake at http://127.0.0.1:8787\n');
+  // changes waiting for her, each on its own branch (made by hand here)
+  const mk = (id, text) => {
+    g('checkout', '-q', '-b', `self/${id}`);
+    put('public/greet.js', `export const greet = () => 'hello, ${text}';\n`);
+    g('commit', '-q', '-m', text, '--', 'public/greet.js');
+    const commit = g('rev-parse', 'HEAD');
+    g('checkout', '-q', 'main');
+    const j = { id, goal: text, title: text, forHer: text, status: 'ready', commit, branch: `self/${id}`, touched: ['public/greet.js'], restart: false, feed: [], started: Date.now(), ended: Date.now() };
+    sw._test.load().push(j);
+    return j;
+  };
+  const greeting = () => fs.readFileSync(path.join(repo, 'public', 'greet.js'), 'utf8');
+  const settle = async (j, from = 'applied') => {
+    for (let i = 0; i < 100 && j.status === from; i++) await new Promise((r) => setTimeout(r, 50));
+  };
+  const a = mk('wtriala', 'sunshine');
+  let r = await sw.applyJob(a.id, { trial: true });
+  assert.ok(r.ok, r.error);
+  assert.equal(a.status, 'applied');
+  assert.match(greeting(), /sunshine/);
+  assert.equal(g('rev-parse', a.branch), a.commit, 'its branch stays while she tries it');
+  sw._test.trialTick(a.trial.until - 1);
+  assert.equal(a.trial.asked, undefined);
+  sw._test.trialTick(a.trial.until + 1);
+  assert.ok(a.trial.asked);
+  assert.equal(told.at(-1).text, 'You have had my change (sunshine) for a day now. Shall I keep it?');
+  sw._test.trialTick(a.trial.asked + 86400_000 + 1);
+  await settle(a);
+  assert.equal(a.status, 'ready');
+  assert.equal(a.trial.done, 'no answer');
+  assert.doesNotMatch(greeting(), /sunshine/);
+  assert.match(told.at(-1).text, /^You did not say whether to keep my change \(sunshine\), so I took it out again\. It is still waiting for you/);
+  assert.equal(sw.publicJob(a).applied, undefined);
+  // she tries it again, and keeps it (by telling him)
+  r = await sw.applyJob(a.id, { trial: true });
+  assert.ok(r.ok, r.error);
+  assert.match(greeting(), /sunshine/);
+  const kept = await sw.selfTool({ goal: 'keep it', trial: 'keep' });
+  assert.ok(kept.ok, kept.error);
+  assert.equal(a.trial.done, 'kept');
+  assert.throws(() => g('rev-parse', '--verify', '-q', a.branch), 'its branch is gone once kept');
+  sw._test.trialTick(Date.now() + 5 * 86400_000);
+  assert.equal(a.status, 'applied', 'kept stays in');
+  // something new goes wrong while she tries another: it comes out by itself, and she hears it once
+  const b = mk('wtrialb', 'moonbeam');
+  r = await sw.applyJob(b.id, { trial: true });
+  assert.ok(r.ok, r.error);
+  const before = told.length;
+  fs.appendFileSync(logf, '12:00:00 the kettle failed to boil 1\n12:00:01 the kettle failed to boil 2\n');
+  sw.watchTick();
+  await settle(b);
+  assert.equal(b.status, 'ready');
+  assert.equal(b.trial.done, 'problem');
+  assert.match(greeting(), /sunshine/);
+  assert.equal(told.length, before + 1, 'one message, not the watch’s as well');
+  assert.match(told.at(-1).text, /^Since I put in my change to try \(moonbeam\), something new went wrong in my log: the kettle failed to boil 2 So I took it out again\./);
+  // and she can take one out herself
+  r = await sw.applyJob(b.id, { trial: true });
+  assert.ok(r.ok, r.error);
+  r = await sw.selfTool({ goal: 'take it out', trial: 'take_out' });
+  assert.ok(r.ok, r.error);
+  assert.equal(b.status, 'ready');
+  assert.equal(b.trial.done, 'her');
+  assert.equal(told.length, before + 1, 'she knows: she asked');
+  assert.match((await sw.selfTool({ goal: 'keep it', trial: 'keep' })).error, /not trying a change/);
+  await sw.discardJob(b.id);
+});
+
+test('big work comes as a plan she says yes to, done one step at a time', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 300_000 }, async () => {
+  const step1 = { title: 'Hello, pal', for_her: 'I say hello, pal.', details: 'public/greet.js', checks: ['the greeting test passes'] };
+  const seen = script([
+    [['read_file', { path: 'public/greet.js' }]],
+    [['write_file', { path: 'public/greet.js', content: "export const greet = () => 'hello, pal';\n" }]],
+    [['propose_plan', { why: 'It is two separate things, safer one by one.', steps: [{ title: 'A warmer hello', what: 'public/greet.js' }, { title: 'A goodbye too', what: 'public/greet.js' }] }]],
+    [['undo_changes', {}]],
+    [['propose_plan', { why: 'It is two separate things, safer one by one.', steps: [{ title: 'A warmer hello', what: 'public/greet.js says hello, pal; its test checks it' }, { title: 'A goodbye too', what: 'public/greet.js gets a goodbye, with a test' }] }]],
+    // step 1
+    [['write_file', { path: 'public/greet.js', content: "export const greet = () => 'hello, pal';\n" }]],
+    [['finish', step1]],
+    // step 2
+    [['give_up', { reason: 'A goodbye does not fit in the greeting file.' }]],
+  ]);
+  const r = sw.startJob({ goal: 'Greet her warmly and say goodbye too' });
+  assert.ok(r.ok, r.error);
+  const p = await until(r.job.id);
+  assert.equal(p.status, 'plan', why(p));
+  assert.match(responses(seen[3])[0].error, /A plan comes before any change/);
+  assert.deepEqual(
+    p.plan.steps.map((s) => [s.title, s.state]),
+    [
+      ['A warmer hello', 'waiting'],
+      ['A goodbye too', 'waiting'],
+    ],
+  );
+  assert.equal(told.at(-1).text, 'I looked into “Greet her warmly and say goodbye too”: it is bigger than one go, so I made a plan in 2 steps: 1. A warmer hello; 2. A goodbye too. It is two separate things, safer one by one. Shall I start with the first?');
+  assert.match(seen.systems[0], /propose_plan, with 2 to 5 steps/);
+  // she says yes
+  const yes = await sw.selfTool({ goal: 'yes, in steps', start_plan: true });
+  assert.ok(yes.ok, yes.error);
+  assert.equal(p.plan.state, 'going');
+  const s1 = await until(p.plan.steps[0].job);
+  assert.equal(s1.status, 'ready', why(s1));
+  assert.equal(s1.planOf, p.id);
+  assert.equal(s1.step, 0);
+  assert.match(s1.goal, /^This piece of work is step 1 of 2 of a plan she said yes to: A warmer hello\.\npublic\/greet\.js says hello, pal; its test checks it/);
+  assert.ok(!seen.tools.at(-1).includes('propose_plan'), 'a step is not planned again');
+  assert.match(told.at(-1).text, /^Step 1 of 2 is ready: I say hello, pal\. It passed all my checks\. Shall I put it in\?$/);
+  assert.equal(p.plan.steps[0].state, 'ready');
+  // she puts it in: the next step starts by itself
+  const put1 = await sw.applyJob(s1.id, { trial: true });
+  assert.ok(put1.ok, put1.error);
+  assert.equal(s1.trial, undefined, 'a step goes in for good');
+  for (let i = 0; i < 100 && !p.plan.steps[1].job; i++) await new Promise((res) => setTimeout(res, 50));
+  const s2 = await until(p.plan.steps[1].job);
+  assert.equal(s2.status, 'failed');
+  assert.deepEqual(
+    p.plan.steps.map((s) => s.state),
+    ['applied', 'failed'],
+  );
+  assert.equal(p.plan.state, 'stopped');
+  assert.match(s2.goal, /2\. A goodbye too \(this one\)/);
+  assert.match(s2.goal, /1\. A warmer hello: .* \(done: in your code now\)/);
+});
+
+test('kept conversation cases are checked for their shape', () => {
+  const f = path.join(env.root, 'cases.json');
+  fs.writeFileSync(f, '{ not json');
+  assert.match(sw._test.talkCasesProblem(f), /must be JSON like/);
+  fs.writeFileSync(f, JSON.stringify({ cases: [{ she: 'hi' }] }));
+  assert.match(sw._test.talkCasesProblem(f), /needs "she".*and "good"/);
+  fs.writeFileSync(f, JSON.stringify({ cases: [{ she: 'hi', good: 'says hello back' }] }));
+  assert.equal(sw._test.talkCasesProblem(f), null);
+  fs.writeFileSync(f, JSON.stringify([{ she: 'hi', good: 'says hello back' }]));
+  assert.equal(sw._test.talkCasesProblem(f), null, 'a plain list too');
 });

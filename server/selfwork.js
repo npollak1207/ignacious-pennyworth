@@ -25,13 +25,19 @@
 // reviewer who has not seen the work reads the goal, the change and the evidence before she is asked; after a
 // change goes in he watches his log for a day and tells her if something new goes wrong; and he notices from her
 // chats when something keeps going wrong (she asks him to try again, says he got it wrong, waits too long for him).
+//
+// So that it really happens, and sticks: problems in his log are kept across restarts (the last 7 days, since his
+// code last changed); calls count too (she could not hear him, a call dropped, he was slow to answer); what she
+// asked for three times that he could not do becomes an offer to teach himself; a fix comes with a check that
+// fails without it (a test, or a case in evals/talk-cases.json), so it stays fixed; she can try a change for a
+// day before keeping it; and work too big for one go becomes a plan she says yes to, done one step at a time.
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import os from 'node:os';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import puppeteer from 'puppeteer-core';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -42,8 +48,10 @@ import { applyEdits } from './patch.js';
 import { chromePath } from './harness.js';
 import { deliver, routine } from './moments.js';
 import { record, spendToday, pcmToWav, TTS_BACKUPS } from './gemini.js';
-import { addNotes, relevantNotes, notes, removeNote, toolkit, findTool, saveTool, toolLine } from './selfbook.js';
+import { addNotes, relevantNotes, notes, removeNote, toolkit, findTool, saveTool, toolLine, seedNotes } from './selfbook.js';
 import { canOffer, recordOffer, recordAnswer, wasDeclined } from './offers.js';
+import { gaps } from './gaps.js';
+import { similarity } from './lessons.js';
 
 const execFileP = promisify(execFile);
 const SANDBOX = '/usr/bin/sandbox-exec';
@@ -78,6 +86,11 @@ const spent = (j) => (j.usd || 0) - (j.runStartUsd || 0);
 // conversation checks may (they compare his replies before and after a change to how he talks).
 const testBudget = (j) => Math.min(budgetUsd(j), +config().budget?.perSelfTestUsd || 0.75);
 const checkBudget = (j) => Math.min(budgetUsd(j), +config().budget?.perSelfCheckUsd || 1.25);
+const DAY_MS = 86400_000;
+// Work that has to prove it with a check that fails without it: fixes for what he noticed (by day or at night),
+// and abilities she kept asking for.
+const PROOF = new Set(['noticed', 'night', 'wish']);
+const TALK_CASES = 'evals/talk-cases.json';
 
 // ---------- jobs ----------
 const jobsFile = () => dataPath('self', 'jobs.json');
@@ -171,10 +184,10 @@ function sandboxSpawn(j, argv, { env = {}, out = 'pipe', wt = j.wt } = {}) {
   const guard = 'ulimit -t 900 2>/dev/null; ulimit -n 512 2>/dev/null; exec "$@"';
   return spawn(SANDBOX, ['-f', sb, '/bin/sh', '-c', guard, 'run', ...argv], { cwd: wt, env: sandboxEnv(j, env), detached: true, stdio: ['ignore', out, out] });
 }
-function sandboxRun(j, argv, { timeoutSec = 120, env = {} } = {}) {
+function sandboxRun(j, argv, { timeoutSec = 120, env = {}, wt } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = sandboxSpawn(j, argv, { env });
+    const child = sandboxSpawn(j, argv, { env, ...(wt ? { wt } : {}) });
     let out = '';
     let killed = '';
     const take = (d) => {
@@ -646,12 +659,12 @@ const SCENES = [
   'ugh, my sister cancelled on me again',
   'What could I make for dinner with rice, eggs and a bit of spinach?',
 ];
-async function repliesFrom(j, { name, wt }) {
+async function repliesFrom(j, { name, wt, scenes = SCENES }) {
   const gate = await startGate(j);
   const srv = await startCopy(j, { name, token: gate.checkToken, wt });
   try {
     const out = [];
-    for (const s of SCENES) out.push(await askCopy(srv.port, s, { fresh: true }));
+    for (const s of scenes) out.push(await askCopy(srv.port, s, { fresh: true }));
     return out;
   } finally {
     try {
@@ -659,15 +672,16 @@ async function repliesFrom(j, { name, wt }) {
     } catch {}
   }
 }
-async function baseReplies(j) {
-  const cache = dataPath('self', 'convo', `${j.base.slice(0, 12)}.json`);
+async function baseReplies(j, scenes = SCENES) {
+  const extra = scenes.length > SCENES.length ? `-${crypto.createHash('sha1').update(scenes.join('\n')).digest('hex').slice(0, 8)}` : '';
+  const cache = dataPath('self', 'convo', `${j.base.slice(0, 12)}${extra}.json`);
   const had = readJSON(cache, null);
-  if (Array.isArray(had) && had.length === SCENES.length && had.every((r) => r.reply && !r.error)) return had;
+  if (Array.isArray(had) && had.length === scenes.length && had.every((r) => r.reply && !r.error)) return had;
   const wt = path.join(path.dirname(j.wt), `${j.id}-base`);
   await git(['worktree', 'add', '-q', '--detach', wt, j.base]);
   try {
     fs.symlinkSync(fs.realpathSync(path.join(REPO, 'node_modules')), path.join(wt, 'node_modules'));
-    const out = await repliesFrom(j, { name: 'before', wt: fs.realpathSync(wt) });
+    const out = await repliesFrom(j, { name: 'before', wt: fs.realpathSync(wt), scenes });
     if (out.every((r) => r.reply && !r.error)) writeJSON(cache, out);
     return out;
   } finally {
@@ -678,12 +692,35 @@ const middle = (xs) => {
   const s = xs.filter((x) => x > 0).sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : null;
 };
+// evals/talk-cases.json (in his code): things she once said that he got wrong, each with what a good reply must
+// do. Kept so a fix stays fixed: they join the conversation checks, and a reply that does not do it is sent back.
+function talkCases(file) {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const list = Array.isArray(v) ? v : v?.cases;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+const goodCase = (c) => !!c && typeof c.she === 'string' && !!c.she.trim() && typeof c.good === 'string' && !!c.good.trim();
+function talkCasesProblem(file) {
+  const list = talkCases(file);
+  if (!list) return `${TALK_CASES} must be JSON like {"about": "…", "cases": [{"she": "a made-up message", "good": "what a good reply to it must do"}]}.`;
+  if (!list.every(goodCase)) return `Every case in ${TALK_CASES} needs "she" (a made-up message, the way she would write it) and "good" (what a good reply to it must do).`;
+  return null;
+}
 async function convoChecks(j) {
-  const before = await baseReplies(j);
-  const after = await repliesFrom(j, { name: 'after', wt: j.wt });
+  const cases = (talkCases(path.join(j.wt, TALK_CASES)) || [])
+    .filter(goodCase)
+    .slice(-8)
+    .map((c) => ({ she: clip(c.she, 600), good: clip(c.good, 400) }));
+  const scenes = [...SCENES, ...cases.map((c) => c.she)];
+  const before = await baseReplies(j, scenes);
+  const after = await repliesFrom(j, { name: 'after', wt: j.wt, scenes });
   if ([...before, ...after].some((r) => /quota|budget|RESOURCE_EXHAUSTED|429/i.test(r.error || ''))) return { skipped: 'the budget for these checks ran out' };
   if (before.some((r) => !r.reply)) return { skipped: 'he as he was did not answer every message' };
-  const pairs = SCENES.map((s, i) => ({ s, flip: Math.random() < 0.5, before: before[i], after: after[i] }));
+  const pairs = scenes.map((s, i) => ({ s, good: i >= SCENES.length ? cases[i - SCENES.length].good : null, flip: Math.random() < 0.5, before: before[i], after: after[i] }));
   const c = config();
   const r = await selfHooks.generate({
     model: config().models.selfReview || models().big,
@@ -695,9 +732,9 @@ async function convoChecks(j) {
     prompt: `${c.bearName || 'He'} is a teddy bear who lives in an app on her phone: her warm, gentle, playful and honest companion, a little old-fashioned, never long-winded unless she asks for a story. Below are messages she might send, each with two replies from him (two versions of his program). For each, which reply is better for her: more in character, fitting her message (tone, length, what she needs), correct and helpful? Say "same" when there is no real difference.\n\n${pairs
       .map((p, i) => {
         const [A, B] = p.flip ? [p.after, p.before] : [p.before, p.after];
-        return `${i + 1}. She wrote: «${p.s}»\nReply A: «${clip(A.reply || `(no reply: ${A.error || 'nothing came'})`, 1500)}»\nReply B: «${clip(B.reply || `(no reply: ${B.error || 'nothing came'})`, 1500)}»`;
+        return `${i + 1}. She wrote: «${p.s}»\nReply A: «${clip(A.reply || `(no reply: ${A.error || 'nothing came'})`, 1500)}»\nReply B: «${clip(B.reply || `(no reply: ${B.error || 'nothing came'})`, 1500)}»${p.good ? `\nA good reply here must: ${p.good}` : ''}`;
       })
-      .join('\n\n')}\n\nAnswer with JSON only: {"results": [{"n": 1, "better": "A" | "B" | "same", "why": "a few words"}]}`,
+      .join('\n\n')}\n\n${cases.length ? 'For a message with "A good reply here must", also say whether each reply does that: "a_ok" and "b_ok" (true or false).\n\n' : ''}Answer with JSON only: {"results": [{"n": 1, "better": "A" | "B" | "same", "why": "a few words"${cases.length ? ', "a_ok": true, "b_ok": true' : ''}}]}`,
   });
   j.usd += r.usd || 0;
   let v = null;
@@ -710,22 +747,29 @@ async function convoChecks(j) {
   const results = Array.isArray(v?.results) ? v.results : [];
   let better = 0;
   let worse = 0;
+  let kept = 0;
   const lost = [];
+  const missed = [];
   pairs.forEach((p, i) => {
     const x = results.find((y) => +y.n === i + 1);
+    if (p.good) {
+      if ((p.flip ? x?.a_ok : x?.b_ok) === true) kept++;
+      else missed.push(`«${p.s}» (a good reply must: ${p.good})\n  now: «${clip(p.after.reply || p.after.error || '', 400)}»`);
+    }
     if (!x || x.better === 'same') return;
     const newer = (x.better === 'A') === p.flip;
     if (newer) better++;
     else (worse++, lost.push(`«${p.s}»: ${clip(x.why || '', 200)}\n  before: «${clip(p.before.reply, 400)}»\n  now: «${clip(p.after.reply || p.after.error || '', 400)}»`));
   });
-  const same = SCENES.length - better - worse;
+  const same = scenes.length - better - worse;
   const was = middle(before.map((x) => x.first));
   const now = middle(after.map((x) => x.first));
   const slower = was && now && now > was + 1500 && now > was * 1.5;
-  const summary = `Conversation checks (${SCENES.length} made-up messages, judged without knowing which is which): better in ${better}, the same in ${same}, worse in ${worse}${was && now ? `; first words after ${(was / 1000).toFixed(1)} s before, ${(now / 1000).toFixed(1)} s now (the middle)` : ''}`;
+  const summary = `Conversation checks (${scenes.length} made-up messages${cases.length ? `, ${cases.length} of them kept from before` : ''}, judged without knowing which is which): better in ${better}, the same in ${same}, worse in ${worse}${cases.length ? `; the kept ones done right: ${kept} of ${cases.length}` : ''}${was && now ? `; first words after ${(was / 1000).toFixed(1)} s before, ${(now / 1000).toFixed(1)} s now (the middle)` : ''}`;
   const problems = [];
-  if (worse >= 2 && worse > better) problems.push(`You answer worse than before in ${worse} of ${SCENES.length} conversation checks:\n- ${lost.join('\n- ')}`);
-  if (slower) problems.push(`You start answering more slowly than before: first words after ${(now / 1000).toFixed(1)} s (the middle of ${SCENES.length} messages), ${(was / 1000).toFixed(1)} s before.`);
+  if (worse >= 2 && worse > better) problems.push(`You answer worse than before in ${worse} of ${scenes.length} conversation checks:\n- ${lost.join('\n- ')}`);
+  if (missed.length) problems.push(`A case kept in ${TALK_CASES} (so a fix stays fixed) is not done right now:\n- ${missed.join('\n- ')}`);
+  if (slower) problems.push(`You start answering more slowly than before: first words after ${(now / 1000).toFixed(1)} s (the middle of ${scenes.length} messages), ${(was / 1000).toFixed(1)} s before.`);
   return { summary, better, same, worse, problem: problems.join('\n\n') || null };
 }
 
@@ -1324,8 +1368,26 @@ const DECLS = [
           items: { type: 'string' },
           description: 'For your notebook (up to 5): short things you learned that will help the next time you work on yourself: where something lives and how it works, how to measure or see it, a trap you fell into. Not what you changed. Each one sentence or two.',
         },
+        no_check_because: { type: 'string', description: 'Only for a fix (or a new ability) that no automatic check can cover: why, honestly. Otherwise a fix comes with a test in tests/ that fails without it (or a case in evals/talk-cases.json).' },
       },
       required: ['title', 'for_her', 'details', 'checks'],
+    },
+  },
+  {
+    name: 'propose_plan',
+    description:
+      'Instead of starting: when the goal is too big to do well in one piece of work (several separate parts, many files, more than your budget or turns), a plan of 2 to 5 steps for her to say yes to. Each step is useful and checked on its own and becomes its own piece of work, which she sees and puts in before the next one starts. Call it after looking, before changing anything.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          items: { type: 'object', properties: { title: { type: 'string', description: 'A few words' }, what: { type: 'string', description: 'What this step changes and how you will check it (for you, when you do it)' } }, required: ['title', 'what'] },
+          description: '2 to 5 steps, in order',
+        },
+        why: { type: 'string', description: 'For her, in one or two plain sentences: why this is better done in steps' },
+      },
+      required: ['steps', 'why'],
     },
   },
   {
@@ -1346,6 +1408,8 @@ const DECLS = [
   },
 ];
 
+// A step of a plan, or a change she asked for to earlier work, is done as it is: no new plan.
+const declsFor = (j) => DECLS.filter((d) => d.name !== 'propose_plan' || (!j.planOf && !j.prevReady));
 const numbered = (lines, from) => lines.map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
 function touch(j, rel) {
   if (!j.touched.includes(rel)) j.touched.push(rel);
@@ -1551,6 +1615,21 @@ async function tool(j, name, a = {}) {
       feed(j, 'log', want ? `my log: "${a.contains}"` : 'my log');
       return { lines: hits.slice(-n).map((l) => clip(l, 300)), matching: hits.length, note: 'Times are UTC.' };
     }
+    case 'propose_plan': {
+      if (j.planOf || j.prevReady) return { error: 'This piece of work is already a step of a plan (or a change she asked for): do it, or give up.' };
+      if ((await changedFiles(j)).length) return { error: 'A plan comes before any change: undo your changes (undo_changes), then propose it.' };
+      const steps = (Array.isArray(a.steps) ? a.steps : [])
+        .map((x) => ({ title: clip(String(x?.title || '').replace(/\s+/g, ' ').trim(), 80), what: clip(String(x?.what || '').trim(), 1200) }))
+        .filter((x) => x.title && x.what);
+      if (steps.length < 2 || steps.length > 5) return { error: 'A plan has 2 to 5 steps, each with a title and what it does.' };
+      const priv = privacyProblems(`${steps.map((x) => `${x.title}\n${x.what}`).join('\n')}\n${a.why || ''}`);
+      if (priv.length) return { error: `Your plan contains ${priv.join(' and ')}. Take it out.` };
+      j.plan = { steps: steps.map((x) => ({ ...x, state: 'waiting' })), why: clip(String(a.why || '').trim(), 600), state: 'waiting' };
+      j.status = 'plan';
+      j.done = true;
+      feed(j, 'note', `a plan in ${steps.length} steps: ${steps.map((x) => x.title).join('; ')}`);
+      return { ok: true, note: 'She will see your plan; each step starts when she says yes.' };
+    }
     case 'finish':
       keepLessons(j, a.lessons);
       return finish(j, a);
@@ -1593,6 +1672,22 @@ async function gate(j, a) {
     const s = await syntaxOf(path.join(j.wt, f.rel));
     if (s !== 'ok') problems.push(`${f.rel} does not parse: ${s}`);
   }
+  // A fix comes with a check that keeps it fixed: a test, or (for how he talks) a kept case.
+  const newChecks = files.filter((f) => f.status !== 'D' && /^tests\/.+\.test\.mjs$/.test(f.rel)).map((f) => f.rel);
+  const caseChanged = files.some((f) => f.status !== 'D' && f.rel === TALK_CASES);
+  if (caseChanged) {
+    const bad = talkCasesProblem(path.join(j.wt, TALK_CASES));
+    if (bad) problems.push(bad);
+  }
+  const excuse = clip(String(a.no_check_because || '').trim(), 600);
+  delete j.proof;
+  if (PROOF.has(j.origin) && !newChecks.length && !caseChanged) {
+    if (excuse.length >= 20) j.proof = { excuse };
+    else
+      problems.push(
+        `This is ${j.origin === 'wish' ? 'a new ability she asked for' : 'a fix'}, so it needs a check that keeps it working: a test in tests/ that fails without your change and passes with it${j.origin === 'wish' ? '' : ` (or, for something about how you talk, a case in ${TALK_CASES}: what she said, and what a good reply must do)`}. If no automatic check is possible, say why in no_check_because.`,
+      );
+  }
   if (problems.length) return { problems };
   feed(j, 'gate', 'checking everything: all the tests');
   const t = await runTests(j);
@@ -1610,7 +1705,20 @@ async function gate(j, a) {
     problems.push(`A fresh test copy of you does not start: ${e.message}${e.log ? `\n${clip(e.log, 2500)}` : ''}`);
   }
   if (problems.length) return { problems, tests: t };
-  if (files.some((f) => TALK.test(f.rel))) {
+  if (PROOF.has(j.origin) && newChecks.length) {
+    feed(j, 'gate', 'does my new check catch the problem? running it on my code from before my change');
+    const was = await failsBefore(
+      j,
+      files.filter((f) => f.status !== 'D' && f.rel.startsWith('tests/')).map((f) => f.rel),
+      newChecks,
+    );
+    if (was.fail) j.proof = { files: newChecks, line: `A check that keeps it fixed (${newChecks.join(', ')}): it fails on my code from before (${was.fail} of ${was.total} failing) and passes now` };
+    else if (was.total && !was.stopped) problems.push(`Your check (${newChecks.join(', ')}) passes on your code from before your change too, so it would not catch this problem if it came back. Make it fail without your fix: test what was actually going wrong.`);
+    // (it could not be run there at all: said as it is, not claimed)
+    else j.proof = { files: newChecks, line: `A check that keeps it fixed (${newChecks.join(', ')}); it could not be run on my code from before, so it is not shown to fail there` };
+    if (problems.length) return { problems, tests: t };
+  }
+  if (files.some((f) => TALK.test(f.rel) || f.rel === TALK_CASES)) {
     feed(j, 'gate', 'conversation checks: a few made-up messages, answered before and after my change');
     try {
       j.convo = await convoChecks(j);
@@ -1637,6 +1745,28 @@ async function gate(j, a) {
   return { problems, tests: t };
 }
 
+// His new checks, run on his code as it was before his change (his other changes in tests/ go along, for helpers
+// the checks need): they have to fail there, or they would not catch the problem if it came back.
+async function failsBefore(j, testFiles, checks) {
+  const wt = path.join(path.dirname(j.wt), `${j.id}-before`);
+  fs.rmSync(wt, { recursive: true, force: true });
+  await git(['worktree', 'prune']).catch(() => {});
+  await git(['worktree', 'add', '-q', '--detach', wt, j.base]);
+  try {
+    fs.symlinkSync(fs.realpathSync(path.join(REPO, 'node_modules')), path.join(wt, 'node_modules'));
+    for (const rel of testFiles) {
+      fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
+      fs.copyFileSync(path.join(j.wt, rel), path.join(wt, rel));
+    }
+    const r = await sandboxRun(j, [process.execPath, '--test', '--test-reporter=spec', ...checks], { timeoutSec: 240, wt: fs.realpathSync(wt) });
+    const t = parseTests(r.out);
+    if (r.killed) t.stopped = r.killed;
+    return t;
+  } finally {
+    await git(['worktree', 'remove', '--force', wt]).catch(() => fs.rmSync(wt, { recursive: true, force: true }));
+  }
+}
+
 const REVIEWER = `You review a change that an app made to its own code, before the person it belongs to is asked whether to put it in. The app is a teddy-bear companion (a Node.js server and a browser app, used on her phone); it worked on a copy of itself towards a goal. Automatic checks have already passed: no protected files touched, nothing private in it, every changed file parses, no test that passed before fails, and a fresh copy starts without page errors. Your job is what those cannot catch.
 
 Send it back only for real problems:
@@ -1644,7 +1774,8 @@ Send it back only for real problems:
 - it changes things the goal did not ask for, or is much bigger than it needs to be;
 - it could break something for her that the tests do not cover (follow the code paths it touches);
 - it weakens a safety: logins and passphrases, what skills may do, sandboxes, her privacy, her approvals, or a test (removed, skipped, loosened);
-- what it tells her, or claims in its checks, is not backed by its evidence.
+- what it tells her, or claims in its checks, is not backed by its evidence;
+- it is a fix with no automatic check, and the reason it gives for that does not hold up.
 Do not send it back for style, naming or taste, or for something it honestly says it could not check. If an earlier version was sent back, check those points were dealt with (or answered).
 
 Answer with JSON only: {"verdict": "ok" or "send_back", "summary": "one or two plain sentences for her: what the change does and whether it is sound", "problems": ["each problem, specific, with what to do about it"]}`;
@@ -1653,7 +1784,7 @@ async function secondLook(j, a, diff) {
   const before = j.review && !j.review.ok && !j.review.skipped ? `\n\nAn earlier version was sent back for:\n- ${j.review.problems.join('\n- ')}` : '';
   const parts = [
     {
-      text: `THE GOAL\n${j.goal}\n\nWHAT IT TELLS HER\n${clip(String(a.for_her || ''), 1200)}\n\nITS DETAILS\n${clip(String(a.details || ''), 4000)}\n\nWHAT IT SAYS IT CHECKED\n${(Array.isArray(a.checks) ? a.checks : []).map((c) => `- ${clip(String(c), 400)}`).join('\n') || '(nothing)'}${before}\n\nTHE CHANGE\n${diff.length > 90_000 ? diff.slice(0, 90_000) + '\n…(cut)' : diff}`,
+      text: `THE GOAL\n${j.goal}\n\nWHAT IT TELLS HER\n${clip(String(a.for_her || ''), 1200)}\n\nITS DETAILS\n${clip(String(a.details || ''), 4000)}\n\nWHAT IT SAYS IT CHECKED\n${(Array.isArray(a.checks) ? a.checks : []).map((c) => `- ${clip(String(c), 400)}`).join('\n') || '(nothing)'}${j.proof?.line ? `\n- ${j.proof.line}` : ''}${j.proof?.excuse ? `\n\nWHY THERE IS NO AUTOMATIC CHECK (it is a fix)\n${j.proof.excuse}` : ''}${before}\n\nTHE CHANGE\n${diff.length > 90_000 ? diff.slice(0, 90_000) + '\n…(cut)' : diff}`,
     },
   ];
   const wanted = (Array.isArray(a.show_pictures) && a.show_pictures.length ? a.show_pictures : (j.shots || []).slice(-2).map((s) => s.n)).map(Number);
@@ -1710,7 +1841,7 @@ async function finish(j, a) {
   j.title = title;
   j.forHer = clip(String(a.for_her || ''), 1200);
   j.details = clip(String(a.details || ''), 4000);
-  j.checks = [...checks, `${g.tests.pass} tests pass (${g.tests.skipped} skipped)`, ...(j.convo?.summary && files.some((f) => TALK.test(f)) ? [j.convo.summary] : [])];
+  j.checks = [...checks, `${g.tests.pass} tests pass (${g.tests.skipped} skipped)`, ...(j.proof?.line ? [j.proof.line] : j.proof?.excuse ? [`No automatic check: ${j.proof.excuse}`] : []), ...(j.convo?.summary && files.some((f) => TALK.test(f) || f === TALK_CASES) ? [j.convo.summary] : [])];
   j.touched = files;
   j.restart = files.some(needsRestart);
   j.stat = (await git(['diff', '--shortstat', j.base, j.commit], j.wt)).trim();
@@ -1745,7 +1876,17 @@ HOW TO WORK (the way a careful engineer does)
 4. Check it the same way you found it: measure or look again and compare with before. Run the tests that cover what you changed, then all of them. If behaviour changed on purpose, update the test or add one. When it changes what she sees, hears or reads, check it the way she would: look at yourself (try_in_browser), talk to yourself (talk_to_myself) or listen to yourself (listen_to_myself), before and after.
 5. If an idea does not work, undo it (undo_changes) and try another. Never leave a half-change in.
 6. When it works, call finish: a short title, what changed for her in plain words, the details for whoever reads your code, and what you checked with the numbers. Be honest about anything you could not check. Then the checks run, and a reviewer who has not seen your work reads your goal, your change and your evidence; it can send the work back.
-7. Use your measuring tools (use_tool) when one fits, and keep a script you wrote and would use again (save_tool). finish and give_up take lessons for your notebook: what would have made this piece of work quicker.
+7. Use your measuring tools (use_tool) when one fits, and keep a script you wrote and would use again (save_tool). finish and give_up take lessons for your notebook: what would have made this piece of work quicker.${
+    PROOF.has(j.origin)
+      ? `
+8. This is a fix (or an ability she kept asking for), so it comes with a check that keeps it working: a test in tests/ that fails on your code from before your change and passes with it (it is run on your old code to make sure), or, for something about how you talk, a case in ${TALK_CASES} ({"she": "a made-up message like hers", "good": "what a good reply to it must do"}, added to its "cases"). Write the check first and watch it fail, then fix. Only if no automatic check is possible, say why in no_check_because.`
+      : ''
+  }${
+    declsFor(j).some((d) => d.name === 'propose_plan')
+      ? `
+${PROOF.has(j.origin) ? 9 : 8}. If, after looking, the goal is too big to do well in one go (several separate parts, many files, more than your budget), do not start: propose_plan, with 2 to 5 steps she says yes to, each useful and checked on its own. Most work is not that big.`
+      : ''
+  }
 Independent tool calls can go in one turn (reading three files, say). Keep going until you finish or give up; do not stop to ask (nobody is watching while you work).
 
 WHAT YOU LEARNED BEFORE (your notebook${book.length ? '' : ': empty so far'})
@@ -1777,7 +1918,7 @@ export function workingOn() {
   return j ? clip(j.title || j.what || j.goal || '', 80) : null;
 }
 
-export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what } = {}) {
+export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step } = {}) {
   const text = clip(String(goal || '').trim(), 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };
   const no = canStart();
@@ -1792,6 +1933,8 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
     ...(capUsd ? { capUsd } : {}),
     // (what it is about, in a few words to her: the goal itself is written for him)
     ...(what ? { what: clip(String(what).replace(/\s+/g, ' ').trim(), 160) } : {}),
+    // (a step of a plan she said yes to: the plan's piece of work, and which step)
+    ...(planOf ? { planOf, step } : {}),
     status: 'working',
     started: Date.now(),
     usd: 0,
@@ -1809,7 +1952,7 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
   return { ok: true, started: true, job: publicJob(j) };
 }
 // What a finished piece of work looked like when it was ready (kept while she asks for a change to it).
-const READY_FIELDS = ['commit', 'title', 'forHer', 'details', 'checks', 'touched', 'restart', 'stat', 'pictures', 'recordings', 'clipsShown', 'review', 'convo'];
+const READY_FIELDS = ['commit', 'title', 'forHer', 'details', 'checks', 'touched', 'restart', 'stat', 'pictures', 'recordings', 'clipsShown', 'review', 'convo', 'proof'];
 // She asked for a change to work that is waiting for her: he works on it again, starting from what he did, with
 // her words. If that does not work out, what he had before is still there for her.
 export function reviseJob(id, note) {
@@ -1821,7 +1964,7 @@ export function reviseJob(id, note) {
   if (no) return no;
   j.prevReady = Object.fromEntries(READY_FIELDS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
   (j.revisions ||= []).push({ note: words, at: Date.now() });
-  Object.assign(j, { status: 'working', done: false, gateTries: 0, turns: 0, ended: undefined, revisionFailed: undefined, summary: undefined, lessons: undefined, convo: undefined, testCalls: 0 });
+  Object.assign(j, { status: 'working', done: false, gateTries: 0, turns: 0, ended: undefined, revisionFailed: undefined, summary: undefined, lessons: undefined, convo: undefined, proof: undefined, testCalls: 0 });
   feed(j, 'note', `she asked: ${words}`);
   log('working on myself again', clip(words, 120));
   launch(j);
@@ -1852,6 +1995,7 @@ function launch(j) {
         await git(['branch', '-D', j.branch]).catch(() => {});
       }
       delete j.prevReady;
+      if (j.planOf) stepEnded(j);
       if (j.lessons?.length) addNotes(j.lessons, { job: j.id });
       await retro(j).catch(() => {});
       j.ended = Date.now();
@@ -1887,7 +2031,7 @@ async function run(j) {
   })().catch(() => (j.baseline = { failed: [], pageErrors: [] }));
   const map = await codeMap(j);
   const system = systemPrompt(map, j);
-  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps' }[j.origin] || 'asked';
+  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it' }[j.origin] || 'asked';
   const first = j.prevReady
     ? `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${j.prevReady.title}\nWhat you told her: ${j.prevReady.forHer}\nYour details: ${clip(j.prevReady.details || '', 2500)}\n\nShe looked at it and asked for a change:\n«${j.revisions.at(-1).note}»${j.revisions.length > 1 ? `\n(Earlier she asked: ${j.revisions.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\nYour earlier change is already in your copy (show_changes shows it). Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`
     : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
@@ -1908,7 +2052,7 @@ async function run(j) {
       model,
       system,
       contents,
-      tools: [{ functionDeclarations: DECLS }],
+      tools: [{ functionDeclarations: declsFor(j) }],
       thinking: config().selfThinking || 'MEDIUM',
       maxOutputTokens: 32_000,
       kind: 'self',
@@ -2015,12 +2159,17 @@ async function retro(j) {
 // He tells her when a piece of work is ready (or did not work out). Work done at night waits for the morning.
 function announce(j, { morning = false } = {}) {
   if (j.origin === 'night' && !morning) {
-    if (j.status === 'ready' || j.status === 'failed') j.announceLater = true;
+    if (j.status === 'ready' || j.status === 'failed' || j.status === 'plan') j.announceLater = true;
     return save();
   }
   const asked = j.revisions?.length && j.revisions.at(-1).at > (j.announcedAt || 0);
+  const plan = j.planOf && find(j.planOf)?.plan;
   const say =
-    j.status === 'ready' && asked && j.revisionFailed
+    j.status === 'plan' && j.plan
+      ? `${morning ? 'While you were asleep I looked into' : 'I looked into'} “${clip((j.what || j.goal).replace(/\s+/g, ' ').replace(/[.!?]+$/, ''), 100)}”: it is bigger than one go, so I made a plan in ${j.plan.steps.length} steps: ${j.plan.steps.map((s, i) => `${i + 1}. ${s.title}`).join('; ')}. ${j.plan.why ? `${j.plan.why.replace(/([^.!?])$/, '$1.')} ` : ''}Shall I start with the first?`
+      : j.status === 'ready' && plan && !asked
+        ? `Step ${j.step + 1} of ${plan.steps.length} is ready: ${j.forHer || j.title} It passed all my checks. Shall I put it in?`
+        : j.status === 'ready' && asked && j.revisionFailed
       ? `I tried to change it the way you asked, but it did not work out: ${clip(j.revisionFailed, 240)} What I had before is still waiting for you.`
       : j.status === 'ready' && asked
         ? `I changed it the way you asked: ${j.forHer || j.title} Shall I put it in?`
@@ -2041,9 +2190,11 @@ async function dirtyIn(files) {
   if (!files.length) return '';
   return (await git(['status', '--porcelain', '--', ...files])).trim();
 }
-export async function applyJob(id) {
+export async function applyJob(id, { trial = false } = {}) {
   const j = find(id);
   if (!j || j.status !== 'ready' || !j.commit) return { ok: false, error: 'That change is not waiting to go in.' };
+  // (the steps of a plan build on each other: each one goes in for good)
+  trial = !!trial && !j.planOf;
   if (applying) return { ok: false, error: 'I am already putting a change in.' };
   applying = true;
   try {
@@ -2060,13 +2211,20 @@ export async function applyJob(id) {
     j.status = 'applied';
     startWatch(j);
     // Work on something he noticed gets a verdict a week later: did it help?
-    if (j.noticedKey || j.noticedSig) j.impact = { due: Date.now() + WEEK_MS };
-    await git(['branch', '-D', j.branch]).catch(() => {});
-    feed(j, 'note', 'put in');
-    log('put a change to myself in', j.title, commit.slice(0, 7));
+    // (not a new ability she asked for: there is nothing to count before it)
+    if ((j.noticedKey && !j.noticedKey.startsWith('wish:')) || j.noticedSig) j.impact = { due: Date.now() + WEEK_MS };
+    // Tried for a day: its branch stays, so it can wait for her again if it comes out.
+    if (trial) j.trial = { from: Date.now(), until: Date.now() + DAY_MS };
+    else {
+      if (j.trial && !j.trial.done) j.trial.done = 'kept';
+      await git(['branch', '-D', j.branch]).catch(() => {});
+    }
+    feed(j, 'note', trial ? 'put in, to try for a day' : 'put in');
+    log(trial ? 'put a change to myself in, for a day' : 'put a change to myself in', j.title, commit.slice(0, 7));
     const out = { ok: true, restart: false };
     if (j.restart) Object.assign(out, restartMe(j, commit, 'apply'));
     else emit({ type: 'reload', id: j.id });
+    if (j.planOf) nextStep(j);
     changed(j);
     return out;
   } finally {
@@ -2075,15 +2233,21 @@ export async function applyJob(id) {
 }
 export async function discardJob(id) {
   const j = find(id);
+  if (j?.status === 'plan' && j.plan && !['done', 'stopped'].includes(j.plan.state)) {
+    j.status = 'discarded';
+    j.plan.state = 'stopped';
+    changed(j);
+    return { ok: true };
+  }
   if (!j || j.status !== 'ready') return { ok: false, error: 'That change is not waiting to go in.' };
   j.status = 'discarded';
   await git(['branch', '-D', j.branch]).catch(() => {});
+  if (j.planOf) stepEnded(j);
   changed(j);
   return { ok: true };
 }
-export async function undoJob(id) {
-  const j = find(id);
-  if (!j || j.status !== 'applied' || !j.applied?.commit) return { ok: false, error: 'That change is not in.' };
+// Takes a change that is in out again (a new commit that reverses it); a change to the server restarts him.
+async function takeOut(j) {
   if (await dirtyIn(j.touched)) return { ok: false, error: 'Someone is changing those same files by hand right now, so I will not undo over them.' };
   try {
     await git(['revert', '--no-edit', j.applied.commit], REPO, me());
@@ -2092,15 +2256,156 @@ export async function undoJob(id) {
     return { ok: false, error: 'It cannot be taken out cleanly any more (later changes build on it).', detail: clip(e.message, 300) };
   }
   const commit = (await git(['rev-parse', 'HEAD'])).trim();
-  j.status = 'undone';
-  j.undone = { commit, at: Date.now() };
-  if (j.watch && !j.watch.done) j.watch.done = 'undone';
   log('took a change to myself out', j.title, commit.slice(0, 7));
-  const out = { ok: true, restart: false };
+  const out = { ok: true, commit, restart: false };
   if (j.restart) Object.assign(out, restartMe(j, commit, 'undo'));
   else emit({ type: 'reload', id: j.id });
-  changed(j);
   return out;
+}
+export async function undoJob(id) {
+  const j = find(id);
+  if (!j || j.status !== 'applied' || !j.applied?.commit) return { ok: false, error: 'That change is not in.' };
+  if (j.trial && !j.trial.done) return endTrial(j, 'her');
+  const r = await takeOut(j);
+  if (!r.ok) return r;
+  j.status = 'undone';
+  j.undone = { commit: r.commit, at: Date.now() };
+  if (j.watch && !j.watch.done) j.watch.done = 'undone';
+  changed(j);
+  return { ok: true, restart: r.restart, ...(r.note ? { note: r.note } : {}) };
+}
+
+// ---------- trying a change for a day ----------
+// She can put a change in for a day. After the day he asks whether to keep it; if she does not say within another
+// day, or something new goes wrong in his log meanwhile, he takes it out again, and it waits for her as before.
+export async function keepTrial(id) {
+  const j = find(id);
+  if (!j?.trial || j.trial.done || j.status !== 'applied') return { ok: false, error: 'That change is not being tried.' };
+  j.trial.done = 'kept';
+  j.trial.endedAt = Date.now();
+  await git(['branch', '-D', j.branch]).catch(() => {});
+  feed(j, 'note', 'she is keeping it');
+  changed(j);
+  return { ok: true };
+}
+const TRIAL_SAY = {
+  problem: (j) => `Since I put in my change to try (${j.title}), something new went wrong in my log: ${clip(j.watch?.flagged?.sample || '', 140)} So I took it out again. It is still waiting for you if you want to try it another time.`,
+  'no answer': (j) => `You did not say whether to keep my change (${j.title}), so I took it out again. It is still waiting for you if you want it.`,
+};
+export async function endTrial(j, why) {
+  const t = j?.trial;
+  if (!t || t.done || t.ending || j.status !== 'applied') return { ok: false, error: 'That change is not being tried.' };
+  t.ending = true;
+  try {
+    const r = await takeOut(j);
+    if (!r.ok) {
+      feed(j, 'note', `I could not take it out: ${r.error}`);
+      if (why !== 'her') selfHooks.deliver({ kind: 'note', text: `I wanted to take my change (${j.title}) out again, but I could not: ${r.error}`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+      return r;
+    }
+    t.done = why;
+    t.endedAt = Date.now();
+    j.status = 'ready';
+    j.lastApplied = j.applied;
+    delete j.applied;
+    delete j.impact;
+    if (j.watch && !j.watch.done) j.watch.done = 'ended';
+    feed(j, 'note', why === 'her' ? 'taken out, as she asked: it is waiting for her again' : `taken out after trying it (${why}): it is waiting for her again`);
+    const say = TRIAL_SAY[why]?.(j);
+    if (say) selfHooks.deliver({ kind: 'note', text: say, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+    changed(j);
+    return { ok: true, restart: r.restart };
+  } finally {
+    delete t.ending;
+  }
+}
+function trialTick(now) {
+  for (const j of load()) {
+    const t = j.trial;
+    if (!t || t.done || t.ending || j.status !== 'applied') continue;
+    if (j.watch?.flagged) endTrial(j, 'problem').catch((e) => log('ending a trial failed', e.message));
+    else if (!t.asked && now >= t.until) {
+      t.asked = now;
+      feed(j, 'note', 'tried for a day: asked her whether to keep it');
+      selfHooks.deliver({ kind: 'note', text: `You have had my change (${j.title}) for a day now. Shall I keep it?`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+      changed(j);
+    } else if (t.asked && now >= t.asked + DAY_MS) endTrial(j, 'no answer').catch((e) => log('ending a trial failed', e.message));
+  }
+}
+
+// ---------- plans: work too big for one go ----------
+// A piece of work can end in a plan instead of a change (propose_plan). When she says yes, each step becomes a
+// piece of work of its own, which she sees and puts in; then the next one starts (after his restart, if it needs
+// one). A step that does not work out, or that she does not put in, stops the plan there.
+function startStep(p, k) {
+  const steps = p.plan.steps;
+  const s = steps[k];
+  // (the step first: a long goal is cut at the end)
+  const goal = `This piece of work is step ${k + 1} of ${steps.length} of a plan she said yes to: ${s.title}.\n${s.what}\nDo only this step, so it is useful and checked on its own; the next steps come later.\n\nThe plan:\n${steps.map((x, i) => `${i + 1}. ${x.title}${i === k ? ' (this one)' : `: ${clip(x.what, 200)}`}${x.state === 'applied' ? ' (done: in your code now)' : ''}`).join('\n')}\n\nWhat it is all for:\n${clip(p.goal, 1200)}`;
+  // (a plan he made at night is done in the day, after her yes: told as it is ready, with the usual budget)
+  const night = p.origin === 'night';
+  const r = startJob({ goal, origin: night ? 'noticed' : p.origin, capUsd: night ? undefined : p.capUsd, what: `step ${k + 1} of ${steps.length}: ${s.title}`, planOf: p.id, step: k });
+  if (r.ok) {
+    s.job = r.job.id;
+    s.state = 'working';
+  }
+  return r;
+}
+export function startPlan(id) {
+  const p = find(id);
+  if (!p || p.status !== 'plan' || p.plan?.state !== 'waiting') return { ok: false, error: 'That plan is not waiting for you.' };
+  p.plan.state = 'going';
+  p.plan.next = 0;
+  changed(p);
+  const started = resumePlans();
+  return { ok: true, started: !!started, note: started ? 'The first step has started.' : 'The first step starts as soon as I am free.' };
+}
+function stepEnded(j) {
+  const p = find(j.planOf);
+  const s = p?.plan?.steps?.[j.step];
+  if (!s) return;
+  s.state = j.status;
+  if (!['ready', 'applied'].includes(j.status)) p.plan.state = 'stopped';
+  changed(p);
+}
+function nextStep(j) {
+  const p = find(j.planOf);
+  if (!p?.plan) return;
+  p.plan.steps[j.step].state = 'applied';
+  const k = j.step + 1;
+  // (she stopped the plan after this step)
+  if (p.plan.state !== 'going') return changed(p);
+  if (k >= p.plan.steps.length) {
+    p.plan.state = 'done';
+    feed(p, 'note', 'every step is in');
+  } else {
+    p.plan.next = k;
+    // (a step that restarts him: the next one waits until he is back, so the restart does not cut it short)
+    setTimeout(() => resumePlans(), 0);
+  }
+  changed(p);
+}
+// Starts the next step of a plan she said yes to, when nothing else is going on. Returns the job, or null.
+export function resumePlans() {
+  if (activeJob() || applying) return null;
+  for (const p of load()) {
+    const pl = p.status === 'plan' && p.plan;
+    if (!pl || pl.state !== 'going' || pl.next == null) continue;
+    const prev = pl.next > 0 ? find(pl.steps[pl.next - 1]?.job) : null;
+    if (pl.next > 0 && prev?.status !== 'applied') {
+      pl.state = 'stopped';
+      changed(p);
+      continue;
+    }
+    if (prev?.restarting && Date.now() - prev.restarting < 10 * 60_000) continue;
+    const k = pl.next;
+    delete pl.next;
+    const r = startStep(p, k);
+    if (!r.ok) pl.next = k;
+    changed(p);
+    return r.ok ? r.job : null;
+  }
+  return null;
 }
 // A change to the server needs a restart. The guard runs on its own (it outlives this process), restarts him,
 // and if he does not come back healthy it takes the change out again and restarts him as he was.
@@ -2133,6 +2438,10 @@ function readGuard() {
     if (r.why === 'apply') selfHooks.deliver({ kind: 'note', text: `I am back, with my change: ${j.title}.`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
   } else if (r.reverted) {
     j.status = r.why === 'undo' ? 'applied' : 'reverted';
+    if (r.why === 'undo' && j.trial) {
+      j.applied ||= j.lastApplied;
+      delete j.trial.done;
+    }
     j.summary = `I did not come back well after ${r.why === 'undo' ? 'taking it out' : 'putting it in'}, so it was put back the way it was. ${clip(r.note || '', 300)}`;
     feed(j, 'note', j.summary);
     selfHooks.deliver({ kind: 'note', text: `My change (${j.title}) made me unwell when I restarted, so I put myself back the way I was.`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
@@ -2178,27 +2487,81 @@ function problemsIn(lines, declined = new Set()) {
   }
   return counts;
 }
-// What he noticed: what keeps going wrong in her chats this week, then the problems in his log since he last
-// started (or the run before, when that is short): the same kind of line at least twice, most frequent first.
-export function noticed() {
-  const lines = logLines(3_000_000);
-  const awake = lines.map((l, i) => (/is awake at http/.test(l) ? i : -1)).filter((i) => i >= 0);
-  let from = awake.at(-1) ?? 0;
-  if (lines.length - from < 300 && awake.length > 1) from = awake.at(-2);
+// What he keeps seeing in his log, across restarts (data/self/problems.json): the new lines of his log are read
+// every 20 minutes (and whenever someone looks), and each kind of problem is counted with when he saw it. What
+// counts is the last 7 days, and only since his code last changed (a change may have fixed it). The very first
+// time, only this run of him is read: what came before may be fixed already.
+const PROBLEMS = () => dataPath('self', 'problems.json');
+const LEDGER_DAYS = 7;
+const inodeOf = (f) => {
+  try {
+    return fs.statSync(f).ino;
+  } catch {
+    return 0;
+  }
+};
+export function scanLog(now = Date.now()) {
+  const st = readJSON(PROBLEMS(), {});
+  const file = LOGFILE();
+  const size = logSizeOf(file);
+  const ino = inodeOf(file);
+  let lines;
+  if (st.offset == null) {
+    const all = logLines(3_000_000);
+    let from = 0;
+    for (let i = all.length - 1; i >= 0; i--) if (/is awake at http/.test(all[i])) (from = i), (i = 0);
+    lines = all.slice(from);
+  } else lines = logLinesFrom(st.ino && ino && st.ino !== ino ? 0 : st.offset);
+  st.offset = size;
+  st.ino = ino;
+  const keys = st.keys && typeof st.keys === 'object' ? st.keys : {};
+  for (const c of problemsIn(lines).values()) {
+    const k = (keys[c.key] ||= { times: [] });
+    k.sample = c.sample;
+    k.last = c.last;
+    for (let i = 0; i < Math.min(c.count, 200); i++) k.times.push(now);
+  }
+  const old = now - LEDGER_DAYS * DAY_MS;
+  for (const [key, k] of Object.entries(keys)) {
+    k.times = (k.times || []).filter((t) => t > old).slice(-200);
+    if (!k.times.length) delete keys[key];
+  }
+  st.keys = keys;
+  writeJSON(PROBLEMS(), st);
+  return st;
+}
+// He is running a new version of his code (at start-up): problems seen before it count no more.
+export function codeChanged(head, now = Date.now()) {
+  const st = readJSON(PROBLEMS(), {});
+  if (!head || st.head === head) return false;
+  const had = !!st.head;
+  st.head = head;
+  if (had) st.headAt = now;
+  writeJSON(PROBLEMS(), st);
+  return had;
+}
+// What he noticed: what keeps going wrong in their chats and calls this week, what she kept asking for that he
+// could not do, then the problems in his log (the same kind at least twice), most frequent first.
+export function noticed(now = Date.now()) {
+  const st = scanLog(now);
   const declined = new Set(readJSON(dataPath('self', 'declined.json'), []));
-  const inLog = [...problemsIn(lines.slice(from), declined).values()]
+  const recent = st.headAt && st.headAt > now - LEDGER_DAYS * DAY_MS;
+  const from = Math.max(now - LEDGER_DAYS * DAY_MS, st.headAt || 0);
+  const inLog = Object.entries(st.keys || {})
+    .filter(([key]) => !declined.has(key))
+    .map(([key, k]) => ({ key, count: k.times.filter((t) => t >= from).length, sample: k.sample, last: k.last, since: recent ? 'code' : 'week' }))
     .filter((c) => c.count >= 2)
     .sort((a, b) => b.count - a.count)
     .slice(0, 5)
     .map((c) => ({ ...c, source: 'log' }));
-  return [...frictionNoticed(), ...inLog];
+  return [...frictionNoticed(now), ...wishesNoticed(now), ...inLog];
 }
 export function declineNoticed(key) {
   key = String(key || '').slice(0, 80);
   const list = readJSON(dataPath('self', 'declined.json'), []);
   if (!list.includes(key)) list.push(key);
   writeJSON(dataPath('self', 'declined.json'), list.slice(-100));
-  if (key.startsWith('chat:')) recordAnswer(`self:${key}`, false);
+  if (key.startsWith('chat:') || key.startsWith('wish:')) recordAnswer(`self:${key}`, false);
   return { ok: true };
 }
 export function fixNoticed(key, { origin = 'noticed', capUsd } = {}) {
@@ -2208,7 +2571,11 @@ export function fixNoticed(key, { origin = 'noticed', capUsd } = {}) {
     if (origin !== 'night') recordAnswer(`self:${key}`, true);
     return startJob({ origin, capUsd, goal: frictionGoal(c), noticedKey: key, what: c.sample.replace(/^You/, 'you') });
   }
-  return startJob({ origin, capUsd, noticedSig: c.key, what: 'a problem that keeps showing up in my log', goal: `This keeps showing up in my log (${c.count} times since I last started; the last at ${c.last} UTC):\n${c.sample}\nFind out why it happens and fix the cause, if it is something in my code.` });
+  if (c.source === 'wishes') {
+    if (origin !== 'night') recordAnswer(`self:${key}`, true);
+    return startJob({ origin: origin === 'night' ? 'night' : 'wish', capUsd, goal: wishGoal(c), noticedKey: key, what: `teaching myself: ${clip(c.examples.at(-1) || c.text, 80)}` });
+  }
+  return startJob({ origin, capUsd, noticedSig: c.key, what: 'a problem that keeps showing up in my log', goal: `This keeps showing up in my log (${c.count} times ${c.since === 'code' ? 'since my code last changed' : 'in the last 7 days'}; the last at ${c.last} UTC):\n${c.sample}\nFind out why it happens and fix the cause, if it is something in my code. If it is not (the network, Google's service, her phone), give up and say so.` });
 }
 
 // ---------- watching a change after it goes in ----------
@@ -2262,7 +2629,8 @@ export function watchTick(now = Date.now()) {
       claimed.add(c.key);
       w.flagged = { at: now, key: c.key, sample: c.sample, count: c.count, isNew: !c.was, more: worse.length - 1 };
       feed(j, 'note', `since it went in: ${c.sample} (${c.count} times)`);
-      selfHooks
+      if (!(j.trial && !j.trial.done))
+        selfHooks
         .deliver({
           kind: 'note',
           text: `Since I put in my change (${j.title}), something ${c.was ? 'happens much more often' : 'new keeps happening'} in my log (${c.count} times): ${clip(c.sample, 160)} It may not be my change, but I can take it out if you like.`,
@@ -2279,6 +2647,7 @@ export function watchTick(now = Date.now()) {
     if (touched) changed(j);
   }
   for (const j of all) if (j.impact && !j.impact.done && j.status === 'applied' && now >= j.impact.due) judgeImpact(j, now);
+  trialTick(now);
 }
 
 // ---------- did it help? ----------
@@ -2287,12 +2656,13 @@ export function watchTick(now = Date.now()) {
 // for problems in it). He tells her either way, and it goes in his notebook.
 const WEEK_MS = 7 * 86400_000;
 const TURNS = () => dataPath('self', 'turns.json');
-// Every typed reply: when, how long until his first words, and whether it was a plain message.
-export function noteTurn(ms, plain = true) {
+// Every typed reply (and every exchange on a call): when, how long until his first words, and whether it was a
+// plain message.
+export function noteTurn(ms, plain = true, { call = false } = {}) {
   try {
     const now = Date.now();
     const list = readJSON(TURNS(), []).filter((x) => x.t > now - 30 * 86400_000);
-    list.push({ t: now, ms: Math.round(ms || 0), ...(plain ? {} : { p: 0 }) });
+    list.push({ t: now, ms: Math.round(ms || 0), ...(plain ? {} : { p: 0 }), ...(call ? { c: 1 } : {}) });
     writeJSON(TURNS(), list.slice(-4000));
   } catch {}
 }
@@ -2301,6 +2671,9 @@ const WHAT = {
   said: 'you told me I got something wrong',
   slow: 'my first words took more than 10 seconds',
   failed: 'my replies did not come through',
+  heard: 'you asked me to say it again, or could not hear me, on a call',
+  dropped: 'our calls dropped',
+  slowcall: 'I took more than 5 seconds to answer on a call',
 };
 export function impactOf(j, now = Date.now()) {
   const at = j.applied.at;
@@ -2312,9 +2685,11 @@ export function impactOf(j, now = Date.now()) {
     const n = (list, a, b, f = () => true) => list.filter((x) => x.t >= a && x.t < b && f(x)).length;
     const before = n(ev, at - WEEK_MS, at, (x) => kinds.includes(x.kind));
     const after = n(ev, at, Math.min(now, at + WEEK_MS), (x) => kinds.includes(x.kind));
-    const tb = n(turns, at - WEEK_MS, at);
-    const ta = n(turns, at, Math.min(now, at + WEEK_MS));
-    if (ta < 5) return { verdict: 'unclear', text: 'we hardly typed to each other since' };
+    // (what happens on calls, per exchange on a call; what happens in typed chat, per typed message)
+    const on = CALL_GROUPS.has(group) ? (x) => !!x.c : group === 'said' ? () => true : (x) => !x.c;
+    const tb = n(turns, at - WEEK_MS, at, on);
+    const ta = n(turns, at, Math.min(now, at + WEEK_MS), on);
+    if (ta < 5) return { verdict: 'unclear', text: CALL_GROUPS.has(group) ? 'we hardly talked on calls since' : 'we hardly typed to each other since' };
     const rb = before / Math.max(1, tb);
     const ra = after / Math.max(1, ta);
     const verdict = before >= 2 && ra <= rb * 0.5 ? 'helped' : after >= 2 && ra >= rb * 1.5 ? 'worse' : 'same';
@@ -2353,7 +2728,7 @@ export function nightWork() {
   if (config().selfNightly !== true || activeJob()) return { ok: false, why: 'off or busy' };
   if (spendToday().left < nightCap() + 2) return { ok: false, why: 'budget' };
   const tried = (k) => load().some((j) => (j.noticedKey === k || j.noticedSig === k) && Date.now() - j.started < 3 * 86400_000);
-  const c = noticed().find((x) => !tried(x.key));
+  const c = noticed().find((x) => x.source !== 'wishes' && !tried(x.key));
   if (!c) return { ok: false, why: 'nothing noticed' };
   return fixNoticed(c.key, { origin: 'night', capUsd: nightCap() });
 }
@@ -2365,24 +2740,37 @@ function morningNews() {
   }
 }
 
-// ---------- what he notices from her chats ----------
-// Small signs that something keeps going wrong in typed chat (never the chats themselves, only these moments):
-// she asks him to try again or changes her message, tells him he got something wrong, waits more than 10 s for
-// his first words, or his reply fails. Kept 30 days in data/self/friction.json.
+// ---------- what he notices from her chats and calls ----------
+// Small signs that something keeps going wrong (never the conversations themselves, only these moments). In typed
+// chat: she asks him to try again or changes her message, tells him he got something wrong, waits more than 10 s
+// for his first words, or his reply fails. On calls: she asks him to say it again or cannot hear him, tells him he
+// got something wrong, waits more than 5 s for his answer, or the call drops. Kept 30 days in data/self/friction.json.
 const FRICTION = () => dataPath('self', 'friction.json');
 // Only unmistakable ones ("you always make me smile" is not a complaint).
 const COMPLAINT =
   /\b(you keep (getting|saying|doing|forgetting|cutting|stopping|repeating|ignoring|interrupting|talking over|mixing)|you never (listen|remember|answer|finish)|you forgot|you did ?n[o']t (listen|answer|finish|hear|understand|remember|do what)|you'?re not listening|you misunderstood|i already told you|that'?s (not right|not true|not what|wrong|incorrect)|that is (not right|not true|not what|wrong|incorrect)|not what i (asked|said|meant)|stop (doing|saying|repeating) (that|it)|you cut (out|off)|you stopped (talking|halfway|mid)|wrong again|try again)\b/i;
-const GROUPS = { redo: ['retry', 'edit'], said: ['said'], slow: ['slow'], failed: ['failed'] };
-export function noteFriction(kind, { text = '', ms } = {}) {
+// She could not hear or follow him on a call. Only clear ones (a "what?" on its own, "say that again", "you cut out").
+const HEARD =
+  /^\s*(sorry,?\s*)?(what|pardon|huh|come again)\s*[?.!]*\s*$|\b(say (that|it) again|repeat (that|it|yourself)|can you repeat|(i )?(can'?t|cannot|couldn'?t) (hear|understand) you|didn'?t (catch|hear) (that|you|what you said)|you('?re| are) (breaking|cutting) (up|out)|you (cut|broke) (out|up|off)|you froze|are you (still )?there)\b/i;
+export const SLOW_CALL_MS = 5000;
+const GROUPS = { redo: ['retry', 'edit'], said: ['said'], slow: ['slow'], failed: ['failed'], heard: ['heard'], dropped: ['dropped'], slowcall: ['slowcall'] };
+const CALL_GROUPS = new Set(['heard', 'dropped', 'slowcall']);
+export function noteFriction(kind, { text = '', ms, via } = {}) {
   try {
     if (config().selfWork === false) return;
     if (kind === 'said' && !COMPLAINT.test(String(text))) return;
+    if (kind === 'heard' && !HEARD.test(String(text))) return;
     const now = Date.now();
     const list = readJSON(FRICTION(), []).filter((x) => x.t > now - 30 * 86400_000);
-    list.push({ t: now, kind, text: clip(String(text || '').replace(/\s+/g, ' ').trim(), 240), ...(ms ? { ms: Math.round(ms) } : {}) });
+    list.push({ t: now, kind, text: clip(String(text || '').replace(/\s+/g, ' ').trim(), 240), ...(ms ? { ms: Math.round(ms) } : {}), ...(via ? { via } : {}) });
     writeJSON(FRICTION(), list.slice(-300));
   } catch {}
+}
+// What she said on a call, after each exchange: she could not hear him, or he got something wrong.
+export function noteCallWords(text) {
+  const t = String(text || '');
+  if (HEARD.test(t)) return noteFriction('heard', { text: t, via: 'call' });
+  if (COMPLAINT.test(t)) return noteFriction('said', { text: t, via: 'call' });
 }
 function weekOf(t) {
   const d = new Date(t);
@@ -2405,7 +2793,7 @@ export function frictionNoticed(now = Date.now()) {
   const out = [];
   for (const [group, kinds] of Object.entries(GROUPS)) {
     const ev = list.filter((x) => kinds.includes(x.kind) && x.t > (worked[group] || 0));
-    const min = group === 'said' || group === 'failed' ? 2 : 3;
+    const min = group === 'said' || group === 'failed' || group === 'dropped' ? 2 : 3;
     const key = `chat:${group}:${week}`;
     if (ev.length < min || declined.has(key)) continue;
     const longest = Math.round(Math.max(...ev.map((x) => x.ms || 0)) / 1000);
@@ -2414,6 +2802,9 @@ export function frictionNoticed(now = Date.now()) {
       said: `You told me I got something wrong ${ev.length} times this week`,
       slow: `My first words took more than 10 seconds ${ev.length} times this week (the longest: ${longest} s)`,
       failed: `My replies did not come through ${ev.length} times this week`,
+      heard: `On our calls you asked me to say it again, or could not hear me, ${ev.length} times this week`,
+      dropped: `Our calls dropped ${ev.length} times this week`,
+      slowcall: `On our calls I took more than 5 seconds to answer ${ev.length} times this week (the longest: ${longest} s)`,
     }[group];
     out.push({ key, source: 'chats', group, count: ev.length, longest, sample, examples: ev.filter((x) => x.text).slice(-3).map((x) => x.text) });
   }
@@ -2426,15 +2817,54 @@ function frictionGoal(c) {
     said: `This week she told me ${c.count} times that I got something wrong.${ex}\nFind out what I keep getting wrong and why (my log, my code, my instructions in server/brain.js) and fix the cause. If they were one-off misunderstandings with nothing in common, give up and say so.`,
     slow: `In typed chat my first words took more than 10 seconds ${c.count} times this week (the longest ${c.longest} s). Find out where the time goes before my first words (my log; talk to my test copy and time it) and make it faster without making my replies worse.`,
     failed: `My typed replies did not come through ${c.count} times this week (${c.examples.join('; ') || 'no details'}). Find out why from my log and fix the cause, if it is in my code.`,
+    heard: `On our calls this week she asked me to say it again, or said she could not hear me, ${c.count} times.${ex}\nFind out why (my log around then: cut-off speech, interruptions, reconnects; how my voice gets to her in server/live.js and public/js/audio.js; call my test copy with call_myself and listen) and fix the cause, if it is in my code. If it was her connection or one-offs, give up and say so.`,
+    dropped: `${c.count} of our calls dropped this week (${c.examples.join('; ') || 'no details'}). Find out why from my log ("gemini live closed", reconnects) and fix the cause, if it is in my code. If it is the network or Google's service, give up and say so.`,
+    slowcall: `On our calls I took more than 5 seconds to answer her ${c.count} times this week (the longest ${c.longest} s). Find out where the time goes before I start speaking (tools, thinking, my instructions; time it with call_myself) and make it quicker without making my answers worse.`,
   }[c.group];
 }
-// Once a week at most (with his other offers), in the early evening: he offers to work on what keeps going wrong.
-async function offerFriction() {
+
+// ---------- what she kept asking for that he could not do ----------
+// From gaps.js: things she asked for that he said he cannot do, or that nothing of his does. The same wish three
+// times or more in a month (said differently, too) becomes an offer to teach himself to do it. Never at night:
+// a new ability is worked on only after her yes.
+function wishesNoticed(now = Date.now()) {
+  if (config().selfWork === false) return [];
+  let list;
+  try {
+    list = gaps().filter((g) => (g.kind === 'cant-do' || g.kind === 'unserved') && now - Date.parse(g.lastAt) < 30 * DAY_MS);
+  } catch {
+    return [];
+  }
+  const groups = [];
+  for (const g of list.sort((a, b) => (b.n || 1) - (a.n || 1))) {
+    const into = groups.find((x) => similarity(x.text, g.text) >= 0.35);
+    if (into) {
+      into.n += g.n || 1;
+      into.ids.push(g.id);
+      into.examples.push(g.text);
+    } else groups.push({ text: g.text, n: g.n || 1, ids: [g.id], examples: [g.text] });
+  }
+  const declined = new Set(readJSON(dataPath('self', 'declined.json'), []));
+  const jobsNow = load();
+  return groups
+    .filter((x) => x.n >= 3)
+    .map((x) => ({ ...x, key: `wish:${x.ids.slice().sort()[0]}` }))
+    .filter((x) => !declined.has(x.key) && !jobsNow.some((j) => j.noticedKey === x.key && (!['failed', 'stopped'].includes(j.status) || now - j.started < 14 * DAY_MS)))
+    .slice(0, 3)
+    .map((x) => ({ key: x.key, source: 'wishes', count: x.n, text: x.text, examples: x.examples.slice(0, 3), sample: `You asked me for this ${x.n} times this month, and I could not do it` }));
+}
+function wishGoal(c) {
+  return `She asked me ${c.count} times this month for something I could not do. Her words:\n${c.examples.map((e) => `- «${e}»`).join('\n')}\n\nWork out what she wants to be able to do. If I can learn it here, safely, as part of me (a tool I use while we talk: declared in server/brain.js, with a module of its own; or something on my screens), build it, with a test that shows it works. No new packages; nothing that needs an account, a key, a device or a payment I do not have; nothing that acts for her (sends, buys, books, posts) without asking her first. If it needs something I cannot have, or it would be better as one of my skills (a small app of its own, built in my workshop), give up and say exactly what it would need.`;
+}
+// Once a week at most (with his other offers), in the early evening: he offers to work on what keeps going wrong,
+// or to teach himself what she kept asking for.
+async function offerNoticed() {
   if (config().selfWork === false || activeJob()) return;
-  const c = frictionNoticed()[0];
-  if (!c || wasDeclined(`self:${c.key}`)) return;
+  const c = [...frictionNoticed(), ...wishesNoticed()].find((x) => !wasDeclined(`self:${x.key}`));
+  if (!c) return;
   if (!recordOffer({ kind: 'self', key: `self:${c.key}`, text: c.sample }).ok) return;
-  await selfHooks.deliver({ kind: 'note', text: `${c.sample}. Shall I have a proper look at why, and work on myself?`, action: { type: 'open_self' } });
+  const text = c.source === 'wishes' ? `${c.sample} (“${clip(c.examples.at(-1) || c.text, 90)}”). Shall I try to teach myself?` : `${c.sample}. Shall I have a proper look at why, and work on myself?`;
+  await selfHooks.deliver({ kind: 'note', text, action: { type: 'open_self' } });
 }
 
 // ---------- routes ----------
@@ -2480,9 +2910,23 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
     return sendJSON(res, 200, b.noticed ? fixNoticed(b.noticed) : startJob({ goal: b.goal, origin: 'her' })), true;
   }
   if (p === '/api/self/decline' && m === 'POST') return sendJSON(res, 200, declineNoticed((await readBody(req)).noticed)), true;
-  if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/(stop|apply|discard|undo)$/)) && m === 'POST') {
+  if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/(stop|apply|discard|undo|keep|untrial|plan)$/)) && m === 'POST') {
     const [, id, what] = mm;
-    const r = what === 'stop' ? stopJob(id) : what === 'apply' ? await applyJob(id) : what === 'discard' ? await discardJob(id) : await undoJob(id);
+    const b = what === 'apply' ? await readBody(req, 4096).catch(() => ({})) : {};
+    const r =
+      what === 'stop'
+        ? stopJob(id)
+        : what === 'apply'
+          ? await applyJob(id, { trial: b?.trial === true })
+          : what === 'discard'
+            ? await discardJob(id)
+            : what === 'keep'
+              ? await keepTrial(id)
+              : what === 'untrial'
+                ? await endTrial(find(id), 'her')
+                : what === 'plan'
+                  ? startPlan(id)
+                  : await undoJob(id);
     return sendJSON(res, r.ok ? 200 : 409, r), true;
   }
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/diff$/)) && m === 'GET') {
@@ -2522,17 +2966,32 @@ export function initSelf() {
   }
   readGuard();
   save();
-  // His watch over changes he put in, every 20 minutes (and soon after he starts: a restart is often why).
+  try {
+    seedNotes();
+  } catch {}
+  // (a new version of his code: problems from before it may be fixed)
+  try {
+    codeChanged(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8', timeout: 10_000 }).trim());
+  } catch {}
+  // Every 20 minutes (and soon after he starts: a restart is often why): what the restart guard found, his log,
+  // his watch over changes he put in (and changes being tried), and the next step of a plan.
   const tick = () => {
-    try {
-      watchTick();
-    } catch (e) {
-      log('watching my changes failed', e.message);
+    for (const [what, fn] of [
+      ['reading the restart guard', readGuard],
+      ['reading my log', () => scanLog()],
+      ['watching my changes', () => watchTick()],
+      ['the next step of a plan', () => resumePlans()],
+    ]) {
+      try {
+        fn();
+      } catch (e) {
+        log(`${what} failed`, e.message);
+      }
     }
   };
   setTimeout(tick, 2 * 60_000).unref();
   setInterval(tick, 20 * 60_000).unref();
-  routine('self-noticed', { at: '18:30', windowMin: 150, enabled: () => config().selfWork !== false, run: () => offerFriction() });
+  routine('self-noticed', { at: '18:30', windowMin: 150, enabled: () => config().selfWork !== false, run: () => offerNoticed() });
   routine('self-night', { at: '02:30', windowMin: 150, enabled: () => config().selfNightly === true && config().selfWork !== false, run: () => nightWork() });
   routine('self-morning', { at: '08:45', windowMin: 300, run: () => morningNews() });
 }
@@ -2547,11 +3006,25 @@ export const selfDeclaration = {
     properties: {
       goal: { type: 'string', description: 'Exactly what should change and why, with every detail she gave (what she noticed, when, how it should be instead)' },
       change_waiting: { type: 'boolean', description: 'True when she is asking for a change to the piece of work on yourself that is waiting for her yes (then goal is what she wants different about it)' },
+      start_plan: { type: 'boolean', description: 'True when she says yes to the plan (in steps) you showed her for work on yourself (goal: her words)' },
+      trial: { type: 'string', enum: ['keep', 'take_out'], description: 'For a change she is trying for a day: keep it, or take it out again (goal: her words)' },
     },
     required: ['goal'],
   },
 };
-export function selfTool(args) {
+export async function selfTool(args) {
+  if (args.start_plan) {
+    const p = load().filter((x) => x.status === 'plan' && x.plan?.state === 'waiting').at(-1);
+    if (!p) return { ok: false, error: 'No plan for work on yourself is waiting for her.' };
+    const r = startPlan(p.id);
+    return r.ok ? { ok: true, note: `${r.note} You will tell her when each step is ready.` } : r;
+  }
+  if (args.trial === 'keep' || args.trial === 'take_out') {
+    const j = load().filter((x) => x.status === 'applied' && x.trial && !x.trial.done).at(-1);
+    if (!j) return { ok: false, error: 'She is not trying a change to you right now.' };
+    const r = args.trial === 'keep' ? await keepTrial(j.id) : await endTrial(j, 'her');
+    return r.ok ? { ok: true, note: args.trial === 'keep' ? `Kept: ${j.title}.` : `Taken out: ${j.title}. It is waiting for her again${r.restart === true ? ' (you restart for a moment)' : ''}.` } : r;
+  }
   if (args.change_waiting) {
     const j = load().filter((x) => x.status === 'ready').at(-1);
     if (!j) return { ok: false, error: 'No change to yourself is waiting for her.' };
@@ -2588,4 +3061,11 @@ export const _test = {
   reviseJob,
   retro,
   morningNews,
+  scanLog,
+  wishesNoticed,
+  trialTick,
+  offerNoticed,
+  HEARD,
+  talkCasesProblem,
+  failsBefore,
 };

@@ -12,6 +12,7 @@ import { sourcesFrom, saveSources, landSources, mergeGrounding, searched } from 
 import { conversationEnded } from './loops.js';
 import { situationLines, cleanSenses, doingLine } from './situation.js';
 import { noteReply } from './gaps.js';
+import { noteFriction, noteTurn, noteCallWords, SLOW_CALL_MS } from './selfwork.js';
 import { thinkLimits } from './think.js';
 import { setReaction, shareLabel } from './share.js';
 import { onBuildEvent } from './builder.js';
@@ -100,6 +101,8 @@ export class LiveSession {
     this.bearTx = '';
     this.turns = [];
     this.reconnects = 0;
+    // When her words last came in, until his voice answers them (how long she waits for him, on a call).
+    this.herAt = 0;
     // Deep thoughts running in the background (think_deeply is non-blocking): call id -> { ctl, timer }.
     this.thinks = new Map();
     // How she seems, from the camera (a few plain words; only sent when she switched that on).
@@ -220,6 +223,8 @@ export class LiveSession {
       setTimeout(() => !this.closed && this.connect(), Math.min(4000, 300 * this.reconnects));
     } else {
       this.send({ type: 'error', message: 'The voice connection keeps dropping', detail: clip(reason, 200) });
+      // (a dropped call, for his own work on himself; not the network, or Google's daily limits)
+      if (!/quota|\b429\b|rate.?limit|resting|ENOTFOUND|EAI_AGAIN|ECONNRESET|network/i.test(reason)) noteFriction('dropped', { text: `closed ${code ?? ''} ${clip(reason, 120)}`.trim(), via: 'call' });
       this.ws.close(1011, 'upstream');
     }
   }
@@ -257,12 +262,22 @@ export class LiveSession {
             this.send({ type: 'audioFormat', rate });
           }
           if (this.ws.readyState === 1) this.ws.send(Buffer.from(p.inlineData.data, 'base64'), { binary: true });
+          // His first sound after her words: how long she waited (a minute or more is not an answer to them).
+          if (this.herAt && !this.audioThisTurn) {
+            const ms = Date.now() - this.herAt;
+            this.herAt = 0;
+            if (ms < 60_000) {
+              noteTurn(ms, true, { call: true });
+              if (ms > SLOW_CALL_MS) noteFriction('slowcall', { ms, via: 'call' });
+            }
+          }
           this.audioThisTurn = true;
           if (this.pendingExpress.length) this.answerExpress(this.pendingExpress.splice(0), 'SILENT');
         }
       }
       if (sc.inputTranscription?.text) {
         this.userTx += sc.inputTranscription.text;
+        if (!this.audioThisTurn) this.herAt = Date.now();
         this.send({ type: 'inTx', text: sc.inputTranscription.text });
       }
       if (sc.outputTranscription?.text) {
@@ -273,6 +288,8 @@ export class LiveSession {
       if (sc.generationComplete) this.send({ type: 'generationComplete' });
       if (DEBUG && (sc.turnComplete || sc.generationComplete || sc.interrupted)) log('debug gemini', sc.turnComplete ? 'turnComplete' : '', sc.generationComplete ? 'generationComplete' : '', sc.interrupted ? 'interrupted' : '', 'said:', clip(this.bearTx, 60));
       if (sc.turnComplete) {
+        // (answered, or not something he answers: the wait is measured from her next words)
+        if (this.audioThisTurn) this.herAt = 0;
         this.closeBatch();
         this.settleExpress();
         this.flushTurn();
@@ -313,6 +330,8 @@ export class LiveSession {
     const b = this.bearTx.trim();
     if (u) {
       addTurn('user', u, { via: 'voice', newTurn: true, media: this.herMedia.splice(0) });
+      // (she could not hear him, or he got something wrong: counted for his work on himself, never kept as words)
+      noteCallWords(u);
       this.turns.push({ role: 'user', text: u });
       milestonesSoon();
       this.lastHer = u;
