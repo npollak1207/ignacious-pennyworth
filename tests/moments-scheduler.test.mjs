@@ -113,6 +113,40 @@ test(
 );
 
 // Last, because the skill stays live in this data folder from here on.
+test('a routine that may try again: when it fails (or says so), it runs again half an hour later in its window, a few times; then tomorrow as usual', async () => {
+  const runs = [];
+  let fail = 0;
+  moments.routine('test-again', {
+    at: '14:00',
+    windowMin: 240,
+    retry: true,
+    run: async (p) => {
+      runs.push(`${p.date} ${String(Math.floor(p.min / 60)).padStart(2, '0')}:${String(p.min % 60).padStart(2, '0')}`);
+      if (fail-- > 0) {
+        if (fail % 2) throw new Error('the model did not answer');
+        return { retry: true }; // (busy)
+      }
+      return { ok: true };
+    },
+  });
+  fail = 2;
+  await tickAt(local('2028-02-01T14:05')); // fails (throws)
+  await tickAt(local('2028-02-01T14:20')); // too soon
+  await tickAt(local('2028-02-01T14:36')); // fails (busy)
+  await tickAt(local('2028-02-01T15:10')); // works
+  await tickAt(local('2028-02-01T15:50')); // done for today
+  assert.deepEqual(runs, ['2028-02-01 14:05', '2028-02-01 14:36', '2028-02-01 15:10']);
+  assert.equal(env.readJSON('proactive.json').again?.['test-again'], undefined, 'nothing left to try again');
+  // a day where it keeps failing: four more tries at most, and only inside the window
+  runs.length = 0;
+  fail = 99;
+  for (const t of ['14:01', '14:32', '15:03', '15:34', '16:05', '16:36', '17:07', '17:38']) await tickAt(local(`2028-02-02T${t}`));
+  assert.deepEqual(runs.map((r) => r.slice(11)), ['14:01', '14:32', '15:03', '15:34', '16:05']);
+  fail = 0;
+  await tickAt(local('2028-02-03T14:10')); // the next day as usual
+  assert.equal(runs.at(-1), '2028-02-03 14:10');
+});
+
 test("a skill's daily check runs its ability once a day and a { notify } is delivered", async () => {
   mock.timers.setTime(local('2033-05-02T08:00'));
   const s = skills.createSkill({ name: 'Trip countdown', request: 'count down to the trip', kind: 'ability' });

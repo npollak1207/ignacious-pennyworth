@@ -4,7 +4,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON } from './util.js';
+import { PUBLIC, sendJSON, readBody, sse, parseCookies, sign, safeEqual, log, clip, readJSON, writeJSON, dataPath } from './util.js';
 import { config, updateConfig, validTimezone, VOICES } from './config.js';
 import { speak, speakStream, spendToday, usageHistory, onUsage, quickText, describeError, pcmToWav } from './gemini.js';
 import { speechPieces } from '../public/js/speech-pieces.js';
@@ -32,6 +32,8 @@ import { initDecor, decorState, setDecor } from './decor.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
+import { codesOn, personOf, personById, personByCode, cookieFor, people as codePeople } from './codes.js';
+import { proxy as proxyToBear, proxyUpgrade, fromRouter, sync as syncBears, stopAll as stopBears, watchDemo } from './bears.js';
 import { TUNNEL_PORT, isTunnel, accessCheck, accessOn, refreshKeys, publicHost, startTunnelWatch, tunnelState } from './tunnel.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
 import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
@@ -86,6 +88,9 @@ import { historyText } from './media.js';
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
 const PASS = process.env.BEAR_PASSPHRASE || '';
+// Someone's own bear or the public demo (bears.js): it answers only the original bear's process, which checks codes.
+const INSTANCE = !!process.env.BEAR_ROUTER_TOKEN;
+const DEMO = INSTANCE && process.env.BEAR_DEMO === '1';
 // Home Wi-Fi mode (her phone): HTTPS on LAN_PORT with the certificate from `npm run phone-setup`, plus a
 // tiny plain-HTTP page on SETUP_PORT that only hands out the certificate and instructions.
 const LAN = process.env.BEAR_LAN === '1';
@@ -112,10 +117,14 @@ function isSecure(req) {
   return !!req.socket.encrypted || isTunnel(req) || (isLoopback(req) && req.headers['x-forwarded-proto'] === 'https');
 }
 function isAuthed(req) {
+  if (INSTANCE) return fromRouter(req);
   if (isFunnel(req)) return false; // never from the public internet
   // Through the tunnel: after Cloudflare's sign-in when it is used; without it, only with a code strong enough
   // for the open internet.
   if (isTunnel(req) && (accessOn() ? !accessCheck(req).ok : !strongPass())) return false;
+  // With codes (codes.js): the code of the person whose bear this process is. (Everyone else's requests went to
+  // their own bear already, in route().) The passphrase opens nothing then.
+  if (codesOn()) return personOf(req)?.role === 'original';
   if (!PASS) return isLocal(req);
   const c = parseCookies(req.headers.cookie)[COOKIE];
   return !!c && safeEqual(c, sign(`ok:${PASS}`));
@@ -132,8 +141,34 @@ function passMatches(given) {
 }
 // Strong enough for anyone on the internet to try (no Cloudflare sign-in in front): a made code, or 16 characters.
 function strongPass() {
+  if (codesOn()) return true; // (codes are made long: codes.js)
   return !!PASS && (codeLike(PASS) ? normCode(PASS).length >= 12 : PASS.length >= 16);
 }
+// Where a request came from, for counting wrong codes (through the tunnel, Cloudflare says).
+function clientIp(req) {
+  return isTunnel(req) ? String(req.headers['cf-connecting-ip'] || 'tunnel').slice(0, 64) : req.socket.remoteAddress || '?';
+}
+
+// The public demo (codes.js, bears.js): what reaches the real world, changes him or keeps things is switched off.
+const DEMO_OFF_ROUTES = /^\/api\/(google|home|offsite|backup|self|photos|gtasks|location|passkeys|build|prepare|drive|setup|birthdays\/import|library\/extract|push\/test|shared)(\/|$)/;
+function demoOff(p, m) {
+  if (DEMO_OFF_ROUTES.test(p)) return true;
+  return m !== 'GET' && /^\/api\/(config|mode|memory|mind|taste|wardrobe\/design|study)(\/|$)/.test(p);
+}
+// The demo speaks with his real voice a limited number of times a day (the voice's daily quota is shared with
+// everyone's bear); then it writes only.
+const DEMO_VOICE_A_DAY = 30;
+function demoVoiceLeft() {
+  const f = dataPath('demo-voice.json');
+  const day = new Date().toISOString().slice(0, 10);
+  const v = readJSON(f, {});
+  const used = v.day === day ? v.used || 0 : 0;
+  if (used >= DEMO_VOICE_A_DAY) return false;
+  writeJSON(f, { day, used: used + 1 });
+  return true;
+}
+// Frames, screenshots and pictures carry no cookie: in someone's own bear their token says whose (skills.js).
+const FRAMED = /^\/(frame|shot|asset|draft|sketch)\//;
 
 // ---------- static files ----------
 const MIME = {
@@ -269,6 +304,8 @@ onSelfEvent((ev) => ev?.type === 'reload' && checkVersion().catch(() => {}));
 function state() {
   const c = config();
   return {
+    // (the public demo: the app says so, and hides what is switched off)
+    demo: DEMO || undefined,
     bearName: c.bearName,
     herName: c.herName,
     creatorName: c.creatorName,
@@ -352,6 +389,22 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = req.method;
+  // Codes (codes.js): someone with a bear of their own, or the demo, goes straight through to it (bears.js);
+  // signing in is answered here.
+  if (!INSTANCE && !isFunnel(req) && p !== '/api/login' && codesOn()) {
+    const how = { ip: clientIp(req), secure: isSecure(req) };
+    if (FRAMED.test(p)) {
+      const owner = /^([a-z0-9]+)~/.exec(url.searchParams.get('t') || '')?.[1];
+      if (owner) {
+        const who = personById(owner);
+        return who && who.role !== 'original' ? proxyToBear(who, req, res, how) : sendJSON(res, 403, { error: 'bad token' });
+      }
+    }
+    const who = personOf(req);
+    if (who && who.role !== 'original') return proxyToBear(who, req, res, how);
+  }
+  if (DEMO && demoOff(p, m)) return sendJSON(res, 403, { error: 'That is switched off in the demo.' });
+  if (DEMO && (p === '/api/tts' || p === '/api/tts/stream') && m === 'POST' && !demoVoiceLeft()) return sendJSON(res, 429, { error: 'In the demo his voice rests for the rest of today; he still writes.' });
   // (what the app asks for, counted by path when it works: whether she uses what he built, server/usage.js)
   if (p.startsWith('/api/')) res.once('finish', () => res.statusCode < 400 && countRoute(m, p));
   if (await usageRoutes(req, res, url, { isAuthed })) return;
@@ -399,6 +452,19 @@ async function route(req, res) {
 
   if (p === '/api/login' && m === 'POST') {
     const { passphrase } = await readBody(req);
+    // With codes: whose code it is decides whose bear opens (codes.js).
+    if (codesOn() && !INSTANCE) {
+      const wait = loginWait(req);
+      if (wait) return sendJSON(res, 429, { ok: false, error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
+      const who = personByCode(passphrase);
+      if (!who) {
+        loginFailed(req);
+        return sendJSON(res, 401, { ok: false });
+      }
+      loginPlace(req).fails.length = 0;
+      log(`signed in: ${who.role === 'demo' ? 'the demo' : `${who.name}'s code`}`);
+      return sendJSON(res, 200, { ok: true }, { 'set-cookie': cookieFor(who, isSecure(req)) });
+    }
     if (!PASS) return sendJSON(res, 200, { ok: true });
     const wait = loginWait(req);
     if (wait) return sendJSON(res, 429, { ok: false, error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
@@ -413,7 +479,7 @@ async function route(req, res) {
 
   // Passkeys sign in before the login check (the rest of their routes check it themselves).
   if (p.startsWith('/api/passkeys') && !isFunnel(req)) {
-    return passkeyApi(req, res, p, m, { authed: isAuthed(req), enabled: !!PASS, wait: () => loginWait(req), failed: () => loginFailed(req), cookie: loginSucceeded });
+    return passkeyApi(req, res, p, m, { authed: isAuthed(req), enabled: !!PASS && !codesOn() && !INSTANCE, wait: () => loginWait(req), failed: () => loginFailed(req), cookie: loginSucceeded });
   }
   // The Android share sheet posts here (the app is a share target); it needs the normal login cookie.
   if (p === '/share' && m === 'POST') return handleShareTarget(req, res, { isAuthed });
@@ -1267,8 +1333,8 @@ ${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
 // ---------- anywhere: the Cloudflare tunnel (tunnel.js, `npm run tunnel`) ----------
 // Its own port, on this Mac only: cloudflared relays the public address here. Nothing gets past this without
 // Cloudflare Access's signed sign-in (then the passphrase, as everywhere).
-if (publicHost()) {
-  if (!PASS) log('BEAR_PUBLIC_HOST is set but BEAR_PASSPHRASE is not, so nothing could log in from there. The tunnel port stays closed.');
+if (publicHost() && !INSTANCE) {
+  if (!PASS && !codesOn()) log('BEAR_PUBLIC_HOST is set but there is no code (npm run code), so nothing could log in from there. The tunnel port stays closed.');
   else {
     if (!accessOn() && !strongPass()) log('Anywhere: without Cloudflare Access the address needs a code made for the internet (npm run code, then restart). Until then it opens nothing.');
     const tunnel = http.createServer(async (req, res) => {
@@ -1291,20 +1357,40 @@ if (publicHost()) {
       handler(req, res);
     });
     tunnel.requestTimeout = 0;
-    tunnel.listen(TUNNEL_PORT, '127.0.0.1', () => log(`Anywhere: https://${publicHost()} (through the Cloudflare tunnel to port ${TUNNEL_PORT}; signing in: ${accessOn() ? 'Cloudflare Access, then her code' : 'her code'})`));
+    tunnel.listen(TUNNEL_PORT, '127.0.0.1', () => log(`Anywhere: https://${publicHost()} (through the Cloudflare tunnel to port ${TUNNEL_PORT}; signing in: ${accessOn() ? 'Cloudflare Access, then a code' : 'a code'})`));
     servers.push(tunnel);
     startTunnelWatch();
   }
 }
 
-attachLive(servers, { isAuthed });
+attachLive(servers, {
+  isAuthed,
+  // (voice chat for someone with a bear of their own, or the demo: their bear)
+  route: (req, socket, head) => {
+    if (INSTANCE || isFunnel(req) || !codesOn()) return false;
+    if (isTunnel(req) && accessOn() && !accessCheck(req).ok) return false;
+    const who = personOf(req);
+    if (!who || who.role === 'original') return false;
+    proxyUpgrade(who, req, socket, head, { ip: clientIp(req), secure: isSecure(req) });
+    return true;
+  },
+});
 
 server.listen(PORT, HOST, () => {
   const c = config();
   log(`${c.bearName} is awake at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   // Which programming languages he can run (checked in the background; a few seconds).
   detectLanguages().then((l) => log(`code runner: ${l.length} languages (${l.map((x) => x.id).join(', ')})`)).catch(() => {});
-  if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
+  if (INSTANCE) {
+    log(`${DEMO ? 'the public demo' : "someone's own bear"} (${process.env.BEAR_INSTANCE}): answers only through the original bear's process`);
+    // (tells the original bear it really listens here; and stops if the original bear is gone)
+    process.send?.({ awake: PORT });
+    process.on('disconnect', () => process.kill(process.pid, 'SIGTERM'));
+  } else if (codesOn()) {
+    log(`codes: ${codePeople().length} (${codePeople().map((x) => (x.role === 'demo' ? 'the demo' : x.role === 'original' ? `${x.name}, the original` : x.name)).join('; ')})`);
+    syncBears(codePeople());
+    watchDemo(codePeople);
+  } else if (!PASS) log('No BEAR_PASSPHRASE set: only this computer can use the bear.');
   if (!chromePath()) log('Chrome not found: skills cannot be tested until CHROME_PATH is set.');
   applyKeepAwake();
 });
@@ -1312,6 +1398,7 @@ server.listen(PORT, HOST, () => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
     log('shutting down');
+    stopBears();
     stopKeepAwake();
     await closeBrowser();
     process.exit(0);

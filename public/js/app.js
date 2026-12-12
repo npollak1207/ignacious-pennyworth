@@ -1272,6 +1272,16 @@ async function boot() {
     return;
   }
   app.state = st;
+  // The public demo (server/codes.js): it says so, and what is switched off there is not offered.
+  if (st.demo) {
+    document.body.classList.add('demo');
+    $('#demoChip').classList.remove('hidden');
+    $('#btnSettings').classList.add('hidden');
+    if (!sessionStorage.getItem('ig-demo-seen')) {
+      sessionStorage.setItem('ig-demo-seen', '1');
+      setTimeout(() => toast('This is a demo of Ignacious. Other visitors share it, and it is wiped clean when it has been quiet, so please don’t tell him anything private.', 9000), 1200);
+    }
+  }
   cardOptions.maps = !!st.maps;
   app.bear = await makeBear();
   timeOfDay();
@@ -1582,6 +1592,14 @@ function showLock() {
       $('#lockPass').select();
     }
   };
+  // A link with the code after # (like the demo's, on a website): it fills itself in. (What follows # never
+  // reaches the server or its logs, and it is taken out of the address straight away.)
+  const code = /(?:^#|&)code=([A-Za-z0-9-]{12,20})(?:&|$)/.exec(location.hash)?.[1];
+  if (code) {
+    history.replaceState(null, '', location.pathname + location.search);
+    $('#lockPass').value = code;
+    $('#lockForm').requestSubmit();
+  }
 }
 
 boot();

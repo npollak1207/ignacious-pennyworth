@@ -257,8 +257,14 @@ export async function pushNow({ title, body = '', tag, url = '/', call = false }
 // ---------- routines ----------
 // Runs fn once on each matching local day, the first time the clock is within [at, at + windowMin].
 // If the computer was asleep through the whole window, the routine is skipped that day.
-export function routine(name, { at, windowMin = 120, everyDays = 1, days = null, enabled = () => true, run }) {
-  routines.push({ name, at, windowMin, everyDays, days, enabled, run });
+// retry: when it fails (throws, or returns { retry: true }, as when he is busy), it runs again half an hour later
+// while its window lasts, up to RETRIES times that day.
+const RETRY_AFTER_MS = 30 * 60_000;
+const RETRIES = 4;
+export function routine(name, { at, windowMin = 120, everyDays = 1, days = null, enabled = () => true, run, retry = false }) {
+  // (the public demo has no days of its own: nothing runs while no visitor is there)
+  if (process.env.BEAR_DEMO === '1') return;
+  routines.push({ name, at, windowMin, everyDays, days, enabled, run, retry });
 }
 
 async function tick() {
@@ -290,17 +296,30 @@ async function tick() {
     st.routines ||= {};
     for (const r of routines) {
       const last = st.routines[r.name];
-      if (last === p.date || daysBetween(last, p.date) < r.everyDays) continue;
+      const again = r.retry && st.again?.[r.name]?.date === p.date ? st.again[r.name] : null;
+      if (again ? again.n > RETRIES || now.getTime() < again.at : last === p.date || daysBetween(last, p.date) < r.everyDays) continue;
       if (r.days && !r.days.includes(p.dow)) continue;
       const start = minutesOf(typeof r.at === 'function' ? r.at() : r.at);
       if (p.min < start || p.min > start + r.windowMin) continue;
       if (!r.enabled()) continue;
       st.routines[r.name] = p.date;
       writeJSON(F.state, st);
+      let failed = false;
       try {
-        await r.run(p);
+        failed = (await r.run(p))?.retry === true;
       } catch (e) {
+        failed = true;
         log('routine failed', r.name, e.message);
+      }
+      if (r.retry) {
+        // (what the run wrote is kept: the state is read again)
+        const s2 = readJSON(F.state, {});
+        s2.again ||= {};
+        if (failed) s2.again[r.name] = { date: p.date, at: Date.now() + RETRY_AFTER_MS, n: (again?.n || 0) + 1 };
+        else delete s2.again[r.name];
+        writeJSON(F.state, s2);
+        Object.assign(st, s2);
+        if (failed) log(`${r.name}: did not work out; trying again in half an hour`);
       }
     }
   } catch (e) {

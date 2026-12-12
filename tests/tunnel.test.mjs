@@ -114,7 +114,7 @@ test('without the Access settings, her code is the way in: his page for anyone, 
   const at = (p, { ip = '198.51.100.7', ...o } = {}) => request(port, p, { ...o, headers: { 'cf-ray': 'r', 'cf-connecting-ip': ip, ...(o.headers || {}) } });
   const login = (code, ip) => at('/api/login', { ip, method: 'POST', body: { passphrase: code } });
   try {
-    assert.match(s.output(), /signing in: her code/);
+    assert.match(s.output(), /signing in: a code/);
     const page = await at('/');
     assert.equal(page.status, 200);
     assert.match(page.text, /id="lockPass"/, 'the page with the place for the code');

@@ -1645,3 +1645,7 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .voice-teach { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); }
 .voice-teach .voice-line { margin: 6px 0; font-size: 16px; line-height: 1.45; }
 #phoneNumber { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; }
+
+/* The public demo (server/codes.js) */
+.demo-chip { display: inline-block; margin: 4px 0 0; padding: 2px 9px; border-radius: 999px; background: var(--ink); color: var(--paper); font: 700 10.5px/1.6 var(--sans); letter-spacing: .14em; text-transform: uppercase; }
+.demo-chip.hidden { display: none; }

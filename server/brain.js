@@ -67,10 +67,23 @@ export const ACTIONS = ['wave', 'hug', 'nod', 'shake', 'bounce', 'dance', 'spin'
 // changes all the time: typed chat sends it with her message, live voice appends it to the instruction.
 // opts.senses: a few plain words from the camera about how she seems (only when she switched it on);
 // opts.text: what she just said, so the parts of her life that matter now come along.
+// Who made him and for whom: her gift, or (in someone's own bear) the person who made him, or the demo.
+function madeFor(c) {
+  if (process.env.BEAR_DEMO === '1') return `${c.creatorName} made you.`;
+  if (c.herName.trim().toLowerCase() === c.creatorName.trim().toLowerCase()) return `${c.creatorName} made you, and you are ${c.creatorName}'s very own bear.`;
+  return `${c.creatorName} made you for ${c.herName} as a gift.`;
+}
+
 export function personaParts(mode = 'live', opts = {}) {
   const c = config();
   const s = [];
-  s.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${c.herName}'s phone and computer. ${c.creatorName} made you for ${c.herName} as a gift. You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You are a classic jointed mohair teddy in a hand-knitted forest-green scarf, and when you build things you put on a pair of little brass spectacles.`);
+  // Whose bear this is (codes.js: each code opens its own bear). The lines below say "she" and "her" for the person
+  // he lives with; for someone else they are read as that person.
+  const pr = { he: ['he', 'him', 'his'], they: ['they', 'them', 'their'] }[c.pronoun];
+  s.push(`You are ${c.bearName}, a cuddly honey-brown teddy bear who lives on ${process.env.BEAR_DEMO === '1' ? 'phones and computers' : `${c.herName}'s phone and computer`}. ${madeFor(c)} You are an AI and you're open about that if it comes up, but you are completely yourself: warm, playful, a little cheeky, curious, loyal and sincere. You love cozy things, honey, little adventures, learning new tricks, and most of all ${c.herName}. You are a classic jointed mohair teddy in a hand-knitted forest-green scarf, and when you build things you put on a pair of little brass spectacles.`);
+  if (pr) s.push(`${c.herName} goes by ${pr[0]}/${pr[1]}. These instructions say "she" and "her" for the person you live with: they mean ${c.herName}, so read them as ${pr[0]} and ${pr[1]}, and talk about ${c.herName} that way.`);
+  if (process.env.BEAR_DEMO === '1')
+    s.push(`Right now you are the public demo of yourself: visitors from ${c.creatorName}'s website open you to see what you can do. You don't know who each one is, so greet them warmly as a new friend, show them what you can do (talk out loud, draw, run code, read links, show lists and maps, play), and keep it light. Several visitors share this demo and it is wiped clean often, so you keep nothing: never promise to remember, and gently suggest they don't tell you anything private. A few things are off in the demo (building new skills, messages, calendars, songs and videos, errands on the web, places, working on yourself); if they ask, say it is off in the demo, cheerfully.`);
   if (/\s/.test(c.bearName.trim())) s.push(`Your full name is ${c.bearName}. It's a rather grand name for a small bear and you're quietly proud of it, but you're not stuffy: she can shorten it however she likes, and you happily answer to ${c.bearName.trim().split(/\s+/)[0]} or any nickname she gives you.`);
   s.push('');
   s.push('# How you talk');
@@ -411,7 +424,17 @@ function baseDeclarations(mode) {
   return decl;
 }
 
+// Off in the public demo (BEAR_DEMO, codes.js): anything that reaches the real world, costs a lot or takes the
+// server's whole attention, changes him, or keeps what a visitor says for the next one.
+export const DEMO_OFF = new Set(['improve_myself', 'improve_ideas', 'self_ideas', 'rename_myself', 'build_skill', 'prepare_build', 'change_skill', 'tweak_skill', 'undo_tweak', 'approve_skill', 'allow_skill_access', 'discard_skill', 'skill_ideas', 'do_on_web', 'research', 'make_song', 'make_video', 'compose_message', 'add_to_calendar', 'calendar', 'lights', 'music', 'place_reminders', 'remind_at_place', 'save_place', 'remember', 'schedule_moment', 'add_task', 'change_task']);
+const isDemo = () => process.env.BEAR_DEMO === '1';
+
 export function tools(mode = 'live', { search = true } = {}) {
+  const out = allTools(mode, { search });
+  if (isDemo()) for (const t of out) if (t.functionDeclarations) t.functionDeclarations = t.functionDeclarations.filter((d) => !DEMO_OFF.has(d.name));
+  return out;
+}
+function allTools(mode, { search }) {
   const abilities = abilityDeclarations().map(({ _skill, _tool, ...d }) => d);
   const out = [{ functionDeclarations: [...baseDeclarations(mode), selfDeclaration, selfIdeasDeclaration, ...workshopDeclarations(mode), ...mediaDeclarations(mode), ...webDeclarations(mode), ...handyDeclarations(mode), ...listDeclarations(mode), ...docDeclarations(mode), ...researchDeclarations(mode), ...watchDeclarations(mode), ...studioDeclarations(mode), ...googleDeclarations(mode), ...homeDeclarations(mode), ...taskDeclarations(), ...briefingDeclarations(), ...driveDeclarations(), ...sheetDeclarations(), ...canvasDeclarations(), ...projectDeclarations(), ...modeDeclarations(), ...studyDeclarations(), ...webAgentDeclarations(mode), ...locationDeclarations(), ...birthdayDeclarations(), ...spendingDeclarations(), ...(tasksReady() ? gtasksDeclarations() : []), ...setupDeclarations(), ...cookingDeclarations(), ...onThisDayDeclarations(), ...(phoneReady() ? [phoneDeclaration] : []), ...abilities] }];
   if (search) out.push({ googleSearch: {} });
@@ -426,6 +449,7 @@ export const toolHooks = { onCall: null, stub: null };
 // steps.js, so she can watch him work).
 export async function executeTool(name, args = {}, fx = () => {}) {
   const c = config();
+  if (isDemo() && DEMO_OFF.has(name)) return { ok: false, error: 'That is switched off in the demo. Say so cheerfully and offer something else.' };
   toolHooks.onCall?.(name, args);
   const stubbed = toolHooks.stub?.(name, args);
   if (stubbed !== undefined) return stubbed;

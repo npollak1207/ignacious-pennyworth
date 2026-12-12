@@ -81,11 +81,13 @@ const PROTECTED = [
   'scripts/server-setup.sh',
   'scripts/tunnel.mjs',
   'scripts/code.mjs',
+  'server/codes.js',
+  'server/bears.js',
   'package.json',
   'package-lock.json',
   '.gitignore',
 ];
-export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
+export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node_modules|people)(\/|$)/.test(rel) || rel.split('/').some((x) => x.startsWith('.'));
 
 // voices: recordings of his voice per piece of work (her daily speech quota is shared with the real him).
 // calls: test calls per piece of work (callSeconds each at most); clipMs: the longest motion clip.
@@ -2064,6 +2066,71 @@ RULES
 - You have about $${budgetUsd(j).toFixed(2)} of model time for this piece of work and ${limitsFor(j).turns} turns. Work efficiently: read only what you need.`;
 }
 
+// ---------- trying again ----------
+// When work on himself does not work out, whatever the reason (checks he could not pass, the money or time for it
+// ran out, a model that did not answer, a restart in the middle, he was busy), he tries again later and learns
+// from what went wrong: half an hour later, then after 6 hours, a day, 3 days and a week. After TRIES tries he
+// tells her it did not work out. (His own ideas, their plans' steps and his checkups use the same tries and waits.)
+export const TRIES = 6;
+export const AGAIN_WAITS = [30 * 60_000, 6 * 3600_000, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
+export const againWait = (tries) => AGAIN_WAITS[Math.min(Math.max(tries | 0, 1), AGAIN_WAITS.length) - 1];
+export const againNote = (tries, lastTry) =>
+  tries > 0 && lastTry
+    ? `\n\nYou have tried this ${tries === 1 ? 'once' : `${tries} times`} before and it did not work out. What went wrong last time: ${clip(lastTry, 500)}\nLearn from that: find a smaller, surer way, and if a part of it cannot be done well, do the rest well.`
+    : '';
+const RESTART_WAIT_MS = 5 * 60_000;
+const AGAIN = () => dataPath('self', 'again.json');
+export const againList = () => readJSON(AGAIN(), []);
+const saveAgain = (l) => writeJSON(AGAIN(), l.slice(-20));
+function queueAgain({ goal, origin, what, capUsd, noticedKey, noticedSig, tries = 0, lastTry = '', restarts = 0, wait = 0, from }) {
+  const base = clip(String(goal || '').trim(), 2400);
+  if (!base) return null;
+  const e = { id: `a${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`, goal: base, origin: origin || 'her', at: Date.now() + wait, tries, ...(what ? { what } : {}), ...(capUsd ? { capUsd } : {}), ...(noticedKey ? { noticedKey } : {}), ...(noticedSig ? { noticedSig } : {}), ...(lastTry ? { lastTry: clip(lastTry, 500) } : {}), ...(restarts ? { restarts } : {}), ...(from ? { from } : {}) };
+  saveAgain([...againList().filter((x) => x.goal !== base), e]);
+  return e;
+}
+// When a piece of work ends without working out: tried again later (true), or that was the last try (false).
+// (Not his ideas, plans or checkups, which keep their own count; not work she stopped herself.) A restart in the
+// middle is not counted as a try, unless it keeps happening.
+function tryLater(j, { restart = false } = {}) {
+  if (j.idea || j.checkup || j.planOf || j.byHer || !['failed', 'stopped'].includes(j.status)) return null;
+  const restarts = (j.restarts || 0) + (restart ? 1 : 0);
+  const tries = (j.tryN || 1) - (restart && restarts <= 3 ? 1 : 0);
+  if (tries >= TRIES) return false;
+  const ranOut = /ran out of budget/.test(j.summary || '');
+  const wait = restart && restarts <= 3 ? RESTART_WAIT_MS : againWait(tries);
+  queueAgain({ goal: j.baseGoal || j.goal, origin: j.origin, what: j.what, capUsd: j.capUsd ? Math.min(+(j.capUsd * (ranOut ? 1.5 : 1)).toFixed(2), 10) : undefined, noticedKey: j.noticedKey, noticedSig: j.noticedSig, tries, lastTry: j.summary, restarts, wait, from: j.id });
+  j.again = { at: Date.now() + wait, n: tries };
+  return true;
+}
+// Starts the next try that is due, when he is free. Returns the job, or null.
+export function tryAgainTick(now = Date.now()) {
+  if (config().selfWork === false || activeJob() || applying) return null;
+  // (what she asked for first, then the oldest)
+  const due = againList()
+    .filter((x) => x.at <= now)
+    .sort((a, b) => a.at - b.at);
+  const e = due.find((x) => x.origin === 'her') || due[0];
+  if (!e) return null;
+  const r = startJob({ goal: e.goal + againNote(e.tries, e.lastTry), origin: e.origin, capUsd: e.capUsd, what: e.what, noticedKey: e.noticedKey, noticedSig: e.noticedSig, again: { n: e.tries + 1, base: e.goal, restarts: e.restarts, of: e.from } });
+  if (!r.ok) {
+    // (today's money is used up: tomorrow)
+    if (r.budget) saveAgain(againList().map((x) => (x.id === e.id ? { ...x, at: now + 3 * 3600_000 } : x)));
+    return null;
+  }
+  saveAgain(againList().filter((x) => x.id !== e.id));
+  log(`trying again (${e.tries + 1}):`, clip(e.what || e.goal, 100));
+  return r.job;
+}
+// She asks him to work on himself while he is busy, or today's money for it is used up: he does it as soon as he can.
+export function startOrLater({ goal, origin = 'her' }) {
+  const r = startJob({ goal, origin });
+  if (r.ok || !(r.busy || r.budget)) return r;
+  const e = queueAgain({ goal, origin, wait: r.busy ? 0 : 3 * 3600_000 });
+  if (!e) return r;
+  return { ok: true, later: true, why: r.busy ? 'busy' : 'budget', note: r.busy ? 'He is in the middle of other work on himself; this starts as soon as that is done.' : 'Today’s money for working on himself is used up; he starts on this later.' };
+}
+
 function canStart() {
   if (config().selfWork === false) return { ok: false, error: 'Working on myself is switched off in my settings.' };
   if (!fs.existsSync(SANDBOX) && !linuxBox()) return { ok: false, error: 'Working on myself needs a sandbox to keep the work safe (a Mac, or Linux with bubblewrap).' };
@@ -2077,7 +2144,7 @@ export function workingOn() {
   return j ? clip(j.title || j.what || j.goal || '', 80) : null;
 }
 
-export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step, idea, checkup } = {}) {
+export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step, idea, checkup, again } = {}) {
   // (a checkup's brief holds how she really talks with him lately; an idea's holds her yes and its evidence)
   const text = clip(String(goal || '').trim(), checkup ? 9000 : idea ? 6000 : 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };
@@ -2104,6 +2171,8 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
     ...(idea ? { idea: String(idea).slice(0, 40) } : {}),
     // (a checkup: he looks at himself and reports; he changes nothing)
     ...(checkup ? { checkup: true } : {}),
+    // (another try at something that did not work out: which try, and the goal without what went wrong before)
+    ...(again ? { tryN: again.n, baseGoal: again.base, ...(again.restarts ? { restarts: again.restarts } : {}), ...(again.of ? { againOf: again.of } : {}) } : {}),
     status: 'working',
     started: Date.now(),
     usd: 0,
@@ -2166,6 +2235,8 @@ function launch(j) {
       }
       delete j.prevReady;
       if (j.planOf) stepEnded(j);
+      const later = tryLater(j);
+      if (later === false) j.finalTry = true;
       if (j.lessons?.length) addNotes(j.lessons, { job: j.id });
       await retro(j).catch(() => {});
       j.ended = Date.now();
@@ -2185,6 +2256,12 @@ function launch(j) {
           announce(j);
         }
       } else announce(j);
+      // (what waits for him to be free, like something she asked for while he was busy, goes next)
+      setTimeout(() => {
+        try {
+          tryAgainTick();
+        } catch {}
+      }, 5_000).unref?.();
     });
 }
 
@@ -2192,6 +2269,7 @@ export function stopJob(id) {
   const j = find(id);
   if (!j || !live.has(id)) return { ok: false, error: 'That is not running.' };
   j.status = 'stopped';
+  j.byHer = true;
   j.summary = 'Stopped before I finished.';
   live.get(id).ctl.abort();
   changed(j);
@@ -2348,7 +2426,17 @@ export const announceJob = (id, o) => {
   const j = find(id);
   if (j) announce(j, o);
 };
+const about = (j) => String(j.what || j.baseGoal || j.goal).replace(/\s+/g, ' ');
+function whenAgain(at) {
+  const ms = at - Date.now();
+  return ms < 90 * 60_000 ? 'in a little while' : ms < 20 * 3600_000 ? 'in a few hours' : ms < 2 * DAY_MS ? 'tomorrow' : ms < 5 * DAY_MS ? 'in a few days' : 'next week';
+}
 function announce(j, { morning = false } = {}) {
+  // (another try is coming: she hears about the first time it did not work out, then not again until it works or
+  // the last try did not)
+  if (j.status !== 'ready' && j.again && j.again.n > 1) return save();
+  // (in the morning: work from the night that was already tried again, and is ready or under way, is told by that try)
+  if (morning && j.status !== 'ready' && load().some((x) => x.againOf === j.id && x.status !== 'failed')) return save();
   if (j.origin === 'night' && !morning) {
     if (j.status === 'ready' || j.status === 'failed' || j.status === 'plan') j.announceLater = true;
     return save();
@@ -2368,8 +2456,12 @@ function announce(j, { morning = false } = {}) {
         ? `I changed it the way you asked: ${j.forHer || j.title} Shall I put it in?`
         : j.status === 'ready'
           ? `${morning ? 'While you were asleep I worked on myself: ' : 'I have been working on myself: '}${j.forHer || j.title} It passed all my checks. Shall I put it in?`
-          : j.status === 'failed'
-            ? `${morning ? 'While you were asleep I' : 'I'} tried to work on myself (${clip((j.what || j.goal).replace(/\s+/g, ' '), 120)}), but it did not work out: ${clip(j.summary, 300)}`
+          : j.status === 'failed' || (j.status === 'stopped' && j.again)
+            ? j.again
+              ? `${morning ? 'While you were asleep I' : 'I'} tried to work on myself (${clip(about(j), 120)}), but it did not work out yet: ${clip(j.summary, 240)} I will try again ${whenAgain(j.again.at)}, a different way.`
+              : j.finalTry && (j.tryN || 1) > 1
+                ? `I tried ${j.tryN} times to work on myself (${clip(about(j), 120)}), but it still did not work out: ${clip(j.summary, 240)} If you would still like it, ask me again.`
+                : `${morning ? 'While you were asleep I' : 'I'} tried to work on myself (${clip(about(j), 120)}), but it did not work out: ${clip(j.summary, 300)}`
             : '';
   if (!say) return;
   j.announcedAt = Date.now();
@@ -2543,10 +2635,12 @@ function startStep(p, k) {
   const goal = `This piece of work is step ${k + 1} of ${steps.length} of a plan she said yes to: ${s.title}.\n${s.what}\nDo only this step, so it is useful and checked on its own; the next steps come later.\n\nThe plan:\n${steps.map((x, i) => `${i + 1}. ${x.title}${i === k ? ' (this one)' : `: ${clip(x.what, 200)}`}${x.state === 'applied' ? ' (done: in your code now)' : ''}`).join('\n')}\n\nWhat it is all for:\n${clip(p.goal, 1200)}`;
   // (a plan he made at night is done in the day, after her yes: told as it is ready, with the usual budget)
   const night = p.origin === 'night';
-  const r = startJob({ goal, origin: night ? 'noticed' : p.origin, capUsd: night ? undefined : p.capUsd, what: `step ${k + 1} of ${steps.length}: ${s.title}`, planOf: p.id, step: k, idea: p.idea });
+  const tried = s.tries || 0;
+  const r = startJob({ goal: goal + againNote(tried, s.lastTry), origin: night ? 'noticed' : p.origin, capUsd: night ? undefined : p.capUsd, what: `step ${k + 1} of ${steps.length}: ${s.title}`, planOf: p.id, step: k, idea: p.idea, ...(tried ? { again: { n: tried + 1, base: goal } } : {}) });
   if (r.ok) {
     s.job = r.job.id;
     s.state = 'working';
+    s.tries = tried + 1;
   }
   return r;
 }
@@ -2559,12 +2653,29 @@ export function startPlan(id) {
   const started = resumePlans();
   return { ok: true, started: !!started, note: started ? 'The first step has started.' : 'The first step starts as soon as I am free.' };
 }
-function stepEnded(j) {
+function stepEnded(j, { restart = false } = {}) {
   const p = find(j.planOf);
   const s = p?.plan?.steps?.[j.step];
   if (!s) return;
   s.state = j.status;
-  if (!['ready', 'applied'].includes(j.status)) p.plan.state = 'stopped';
+  if (['ready', 'applied'].includes(j.status)) return changed(p);
+  // A step that did not work out (or was cut off by a restart) is tried again later; the plan stops only after
+  // the last try, or when she stopped it.
+  if (restart) {
+    s.restarts = (s.restarts || 0) + 1;
+    if (s.restarts <= 3) s.tries = Math.max(0, (s.tries || 1) - 1);
+  }
+  if (!j.byHer && p.plan.state === 'going' && (s.tries || 1) < TRIES) {
+    const wait = restart && s.restarts <= 3 ? RESTART_WAIT_MS : againWait(s.tries || 1);
+    s.state = 'again';
+    if (!restart) s.lastTry = clip(j.summary || '', 500);
+    p.plan.next = j.step;
+    p.plan.retryAt = Date.now() + wait;
+    j.again = { at: p.plan.retryAt, n: s.tries || 1 };
+    feed(p, 'note', `step ${j.step + 1} did not work out${restart ? ' (I was restarted)' : ''}: I will try it again`);
+    return changed(p);
+  }
+  p.plan.state = 'stopped';
   changed(p);
 }
 function nextStep(j) {
@@ -2597,8 +2708,10 @@ export function resumePlans() {
       continue;
     }
     if (prev?.restarting && Date.now() - prev.restarting < 10 * 60_000) continue;
+    if (pl.retryAt && Date.now() < pl.retryAt) continue;
     const k = pl.next;
     delete pl.next;
+    delete pl.retryAt;
     const r = startStep(p, k);
     if (!r.ok) pl.next = k;
     changed(p);
@@ -3000,12 +3113,18 @@ export function builtLately(now = Date.now(), days = 60) {
 // morning, and nothing goes in without her yes.
 const nightCap = () => +config().budget?.perNightUsd || 1.5;
 export function nightWork() {
-  if (config().selfNightly !== true || activeJob()) return { ok: false, why: 'off or busy' };
+  if (config().selfNightly !== true) return { ok: false, why: 'off' };
+  // (busy: the routine tries again in half an hour, moments.js)
+  if (activeJob()) return { ok: false, why: 'busy', retry: true };
   if (buildMoney().left < nightCap()) return { ok: false, why: 'budget' };
   const tried = (k) => load().some((j) => (j.noticedKey === k || j.noticedSig === k) && Date.now() - j.started < 3 * 86400_000);
   const c = noticed().find((x) => x.source !== 'wishes' && !tried(x.key));
-  if (!c) return selfHooks.nightIdea?.() || { ok: false, why: 'nothing noticed' };
-  return fixNoticed(c.key, { origin: 'night', capUsd: nightCap() });
+  if (!c) {
+    const r = selfHooks.nightIdea?.();
+    return r ? Promise.resolve(r).then((x) => (x?.why === 'busy' ? { ...x, retry: true } : x)) : { ok: false, why: 'nothing noticed' };
+  }
+  const r = fixNoticed(c.key, { origin: 'night', capUsd: nightCap() });
+  return r?.busy ? { ...r, retry: true } : r;
 }
 function morningNews() {
   for (const j of load()) {
@@ -3162,6 +3281,7 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
         autoApply: config().selfAutoApply !== false,
         ideasAsk: config().selfIdeasAsk === true,
         notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
+        again: againList().map(({ id, what, goal, at, tries }) => ({ id, what: clip(what || goal, 140), at, tries })),
         tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
       }),
       true
@@ -3188,7 +3308,7 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
   }
   if (p === '/api/self/start' && m === 'POST') {
     const b = await readBody(req);
-    return sendJSON(res, 200, b.noticed ? fixNoticed(b.noticed) : startJob({ goal: b.goal, origin: 'her' })), true;
+    return sendJSON(res, 200, b.noticed ? fixNoticed(b.noticed) : startOrLater({ goal: b.goal, origin: 'her' })), true;
   }
   if (p === '/api/self/decline' && m === 'POST') return sendJSON(res, 200, declineNoticed((await readBody(req)).noticed)), true;
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/(stop|apply|discard|undo|keep|untrial|plan)$/)) && m === 'POST') {
@@ -3234,17 +3354,26 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
   return sendJSON(res, 404, { error: 'not found' }), true;
 }
 
-export function initSelf() {
-  // Work that was going on when he stopped cannot be picked up again.
+// Work that was going on when he stopped cannot be picked up where it was: it is tried again.
+function afterRestart() {
   for (const j of load()) {
     if (j.status === 'working' || j.status === 'checking') {
       j.status = 'stopped';
       j.summary = 'I was restarted while I was working on this.';
+      j.ended = Date.now();
       removeCopy(j)
         .then(() => git(['branch', '-D', j.branch]))
         .catch(() => {});
+      // (it is tried again: a plan's step, or work she asked for or he noticed; his ideas and checkups are picked
+      // up again by selfideas.js)
+      if (j.planOf) stepEnded(j, { restart: true });
+      else tryLater(j, { restart: true });
     }
   }
+  save();
+}
+export function initSelf() {
+  afterRestart();
   readGuard();
   save();
   try {
@@ -3262,6 +3391,7 @@ export function initSelf() {
       ['reading my log', () => scanLog()],
       ['watching my changes', () => watchTick()],
       ['the next step of a plan', () => resumePlans()],
+      ['trying again', () => tryAgainTick()],
       ['whether she uses what I built', () => usedCheck()],
     ]) {
       try {
@@ -3273,8 +3403,8 @@ export function initSelf() {
   };
   setTimeout(tick, 2 * 60_000).unref();
   setInterval(tick, 20 * 60_000).unref();
-  routine('self-noticed', { at: '18:30', windowMin: 150, enabled: () => config().selfWork !== false, run: () => offerNoticed() });
-  routine('self-night', { at: '02:30', windowMin: 150, enabled: () => config().selfNightly === true && config().selfWork !== false, run: () => nightWork() });
+  routine('self-noticed', { at: '18:30', windowMin: 150, retry: true, enabled: () => config().selfWork !== false, run: () => offerNoticed() });
+  routine('self-night', { at: '02:30', windowMin: 150, retry: true, enabled: () => config().selfNightly === true && config().selfWork !== false, run: () => nightWork() });
   routine('self-morning', { at: '08:45', windowMin: 300, run: () => morningNews() });
 }
 
@@ -3313,12 +3443,14 @@ export async function selfTool(args) {
     const r = reviseJob(j.id, args.goal);
     return r.ok ? { ok: true, started: true, note: 'Changing it the way she asked, in the background. You will tell her when it is ready again.' } : { ok: false, error: r.error };
   }
-  const r = startJob({ goal: args.goal, origin: 'her' });
+  const r = startOrLater({ goal: args.goal, origin: 'her' });
   if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, started: true, note: 'Working on it in the background (10 to 40 minutes). You will tell her when it is ready; nothing changes until she says yes.' };
+  if (r.later) return { ok: true, started: false, later: true, note: `${r.note} Tell her you will do it then, and tell her when it is ready; nothing changes until she says yes.` };
+  return { ok: true, started: true, note: 'Working on it in the background (10 to 40 minutes). You will tell her when it is ready; nothing changes until she says yes. If it does not work out, you try again later by yourself.' };
 }
 
 export const _test = {
+  restarted: afterRestart,
   setRepo: (dir) => (REPO = dir),
   reset: () => {
     jobs = null;

@@ -57,7 +57,8 @@ function trimLog() {
 routine('backup', {
   at: '02:00',
   windowMin: 22 * 60 - 1,
-  enabled: () => true,
+  // (not for the public demo: it keeps nothing, so nothing of it is kept here either)
+  enabled: () => process.env.BEAR_DEMO !== '1',
   run: async () => {
     trimLog();
     await backupNow();

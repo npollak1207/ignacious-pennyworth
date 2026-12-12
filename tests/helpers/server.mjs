@@ -145,7 +145,8 @@ export async function startServer({ seed = {}, env: extraEnv = {}, timeoutMs = 1
         await exited;
         clearTimeout(t);
       }
-      fs.rmSync(root, { recursive: true, force: true });
+      // (retries: Go's telemetry, from the code runner's language check, can still write in its home a moment later)
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }

@@ -81,7 +81,14 @@ function merge(base, over) {
 }
 
 export function config() {
-  if (!cache) cache = merge(DEFAULTS, readJSON(FILE, {}));
+  if (!cache) {
+    cache = merge(DEFAULTS, readJSON(FILE, {}));
+    // Someone's own bear (bears.js) runs the same code as the original: only the original works on that code, and
+    // what he puts in reaches everyone's bear when they restart with him.
+    if (process.env.BEAR_INSTANCE) Object.assign(cache, { selfWork: false, selfNightly: false });
+    // The public demo: a small daily budget whatever its settings say.
+    if (process.env.BEAR_DEMO === '1') cache.budget = { ...cache.budget, dailyUsd: Math.min(cache.budget.dailyUsd || 1, 1), perBuildUsd: 0.05, selfDailyUsd: 0 };
+  }
   return cache;
 }
 

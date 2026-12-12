@@ -150,6 +150,7 @@ export function initDoctor() {
 routine('weekly-ideas', {
   at: '17:00',
   windowMin: 180,
+  retry: true,
   everyDays: 7,
   days: [0], // Sundays
   // At most one proactive offer a week across everything (offers.js).

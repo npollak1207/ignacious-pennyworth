@@ -1,43 +1,54 @@
 #!/usr/bin/env node
-// Her code: what she types on his page to come in. It is his passphrase (BEAR_PASSPHRASE in .env), made here as
-// XXXX-XXXX-XXXX (60 random bits), long enough for his address to be open on the internet without Cloudflare's
-// sign-in in front. Each phone or computer asks for it once, then stays in for a year.
-//   npm run code          a new code (the old one, or the old passphrase, stops working on every device)
-//   npm run code -- show  the code in use
+// Codes: what each person types on his page to come in, and whose bear it opens (server/codes.js).
+//   npm run code -- <name> [--she | --he | --they] [--original] [--use XXXX-XXXX-XXXX]
+//        a new code for that person (made if new: their own bear, with their own chats, memories and settings).
+//        A new code signs out every device that used the old one. --original: theirs is the original bear (the
+//        one who works on his own code; there is one). --use: this code instead of a new one.
+//   npm run code -- <name> --demo     the public demo (wiped when quiet, small daily budget, some things off)
+//   npm run code -- list               who has a code (the codes themselves are not kept, only fingerprints)
+//   npm run code -- remove <name>      their code stops working (their bear's folder is kept in people/)
 // Restart him afterwards: `npm run server -- restart` on a server, `npm run autostart -- restart` on a Mac.
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { setCode, removePerson, people } from '../server/codes.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ENV = path.join(ROOT, '.env');
-const text = fs.existsSync(ENV) ? fs.readFileSync(ENV, 'utf8') : '';
-const now = /^BEAR_PASSPHRASE=(.*)$/m.exec(text)?.[1]?.trim() || '';
+const args = process.argv.slice(2);
+const flag = (f) => args.includes(f);
+const valueOf = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : null);
+const words = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--use');
+const restart = 'Now restart him: npm run server -- restart (a server), or npm run autostart -- restart (a Mac).';
 
-if (process.argv[2] === 'show') {
-  console.log(now ? `Her code: ${now}` : 'There is no code yet: npm run code');
-  process.exit(0);
-}
-if (process.argv[2]) {
-  console.log('Usage: npm run code  (a new code), or  npm run code -- show');
+try {
+  if (!words.length) {
+    console.log('Usage: npm run code -- <name> [--she | --he | --they] [--original] [--demo] [--use CODE]');
+    console.log('       npm run code -- list');
+    console.log('       npm run code -- remove <name>');
+    process.exit(1);
+  }
+  if (words[0] === 'list' && words.length === 1) {
+    const list = people();
+    if (!list.length) console.log('No codes yet: the passphrase is the way in.');
+    for (const p of list) console.log(`${p.name}  (${p.role === 'original' ? 'the original bear' : p.role === 'demo' ? 'the public demo' : 'a bear of their own'}; ${p.pronoun})`);
+    process.exit(0);
+  }
+  if (words[0] === 'remove') {
+    const p = removePerson(words.slice(1).join(' '));
+    console.log(p ? `${p.name}'s code no longer works. Their bear's folder stays in people/ (${p.id}).\n${restart}` : 'There is nobody with that name.');
+    process.exit(p ? 0 : 1);
+  }
+  const name = words.join(' ');
+  const role = flag('--demo') ? 'demo' : flag('--original') ? 'original' : null;
+  const pronoun = flag('--he') ? 'he' : flag('--they') ? 'they' : flag('--she') ? 'she' : null;
+  const { person, code } = setCode(name, { code: valueOf('--use'), role, pronoun });
+  console.log(`${person.role === 'demo' ? 'The demo' : person.name}'s code: ${code}`);
+  console.log(
+    person.role === 'original'
+      ? 'It opens the original bear (the one who works on his own code; what he improves reaches everyone).'
+      : person.role === 'demo'
+        ? 'It opens the public demo: wiped when quiet, a small daily budget, and some things switched off.'
+        : `It opens ${person.name}'s own bear, with ${person.pronoun === 'he' ? 'his' : person.pronoun === 'they' ? 'their' : 'her'} own chats, memories and settings.`,
+  );
+  console.log('Lower case and without the dashes is fine too. Each phone or computer stays in for a year.');
+  console.log(restart);
+} catch (e) {
+  console.error(e.message);
   process.exit(1);
 }
-
-// 32 letters and digits without the easily confused ones (no 0/O, 1/I); 256 is a multiple of 32, so each is as
-// likely as the next.
-const ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-let raw = '';
-for (const b of crypto.randomBytes(12)) raw += ABC[b % 32];
-const code = raw.match(/.{4}/g).join('-');
-
-const lines = text.split('\n').filter((l) => !/^BEAR_PASSPHRASE=/.test(l));
-while (lines.length && lines[lines.length - 1] === '') lines.pop();
-lines.push(`BEAR_PASSPHRASE=${code}`);
-fs.writeFileSync(ENV, `${lines.join('\n')}\n`, { mode: 0o600 });
-fs.chmodSync(ENV, 0o600);
-
-console.log(`Her code: ${code}`);
-console.log('She types it on his page (lower case and without the dashes is fine too). Each phone or computer stays in for a year.');
-if (now) console.log('The old code no longer works: every device asks for this one.');
-console.log('Now restart him: npm run server -- restart (a server), or npm run autostart -- restart (a Mac).');

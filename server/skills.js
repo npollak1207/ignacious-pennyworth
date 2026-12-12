@@ -284,8 +284,11 @@ export function snapshotStorage(sid, why = '') {
 }
 
 // ---------- frame tokens ----------
+// (in someone's own bear, bears.js, the token starts with whose bear it is: a frame's requests carry no cookie, so
+// the original's process passes them on by this; the bear itself still checks the whole token)
+const OWNER = process.env.BEAR_INSTANCE ? `${process.env.BEAR_INSTANCE}~` : '';
 export function frameToken(sid, n) {
-  return sign(`frame:${sid}:${n}`);
+  return OWNER + sign(`frame:${sid}:${n}`);
 }
 export function checkFrameToken(sid, n, t) {
   return t && safeEqual(t, frameToken(sid, n));

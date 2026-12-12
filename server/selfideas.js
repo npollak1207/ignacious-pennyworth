@@ -410,7 +410,7 @@ const quiet = (now) => now - ideasHooks.lastHerAt() >= QUIET_MS;
 // What he tells himself about an idea (and what went wrong the last time, if it is a second try).
 const goalFor = (i) =>
   `${i.proposal ? 'This is a proposal, not a change: the files it is about keep your self-programming safe, and you cannot change them. Write it up as docs/proposals/<short-name>.md for the people who look after you: what to change and where, why (your evidence), how to check it, and what could go wrong. Change nothing else.\n\n' : ''}${i.goal}\n\nWhat she will notice (as you told her): ${i.forHer}\nWhy: ${i.why || '(see above)'}\nSize: ${i.size}${i.size === 'large' ? ` (if it is too big for one go, propose_plan: ${i.mine ? 'the idea is already decided' : 'she already said yes to the idea'}, so the plan goes ahead without asking her again)` : ''}.${
-    i.lastTry ? `\n\nYou tried this before and it did not work out: ${i.lastTry}\nLearn from that: find a smaller, surer way.` : ''
+    i.lastTry ? `\n\nYou have tried this ${(i.tries || 1) === 1 ? 'once' : `${i.tries} times`} before and it did not work out. What went wrong last time: ${i.lastTry}\nLearn from that: find a smaller, surer way.` : ''
   }`;
 
 // Brings the ideas in line with the work on them: a restart stops work, she puts in (or does not) work that waited
@@ -429,16 +429,35 @@ function sync() {
     const j = jobs.get(i.current || i.job);
     if (!j) continue;
     if (i.state === 'in') {
-      if (['undone', 'reverted'].includes(j.status)) set(i, 'out');
+      // (it did not come back well after a restart, so the guard took it out: built again, a different way)
+      if (j.status === 'reverted' && again(i, j.summary || 'It went in, but I did not come back well after the restart, so it was taken out again.')) touched = true;
+      else if (['undone', 'reverted'].includes(j.status)) set(i, 'out');
       continue;
     }
     if (plan && plan.plan?.state === 'done') set(i, 'in');
     else if (plan && plan.plan?.state === 'stopped') set(i, j.status === 'discarded' ? 'discarded' : 'failed');
-    else if (j.status === 'stopped' && i.state === 'working') (i.tries = Math.max(0, (i.tries || 1) - 1)), set(i, 'approved');
+    else if (j.status === 'stopped' && i.state === 'working' && !(plan && plan.plan?.state === 'going')) {
+      // (a restart cut it off: it goes again soon, and a restart is not counted as a try unless it keeps happening)
+      i.restarts = (i.restarts || 0) + 1;
+      if (i.restarts <= 3) i.tries = Math.max(0, (i.tries || 1) - 1);
+      set(i, 'approved');
+    }
     else if (i.state === 'ready' && j.status === 'applied') set(i, plan ? 'working' : 'in');
     else if (i.state === 'ready' && j.status === 'discarded') set(i, 'discarded');
   }
   if (touched) save();
+}
+
+// Another try at an idea that did not work out, later (selfwork.js: half an hour, 6 hours, a day, 3 days, a week),
+// learning from what went wrong. False when that was the last try.
+function again(i, why, { minWait = 0 } = {}) {
+  if ((i.tries || 0) >= W().TRIES) return false;
+  i.state = 'approved';
+  i.lastTry = clip(why || '', 400);
+  i.retryAt = ideasHooks.now() + Math.max(W().againWait(i.tries || 1), minWait);
+  delete i.auto;
+  delete i.putTries;
+  return true;
 }
 
 // Starts work on the next idea she said yes to, if he is free, she is not talking to him (or it is night) and the
@@ -452,8 +471,8 @@ export function nextIdea({ night = false } = {}) {
   // has waited for her for three days no longer holds the others up.)
   const now0 = ideasHooks.now();
   if (all.some((i) => i.state === 'working' || (i.state === 'ready' && (i.auto || now0 - (i.readyAt || 0) < 3 * DAY_MS)))) return { ok: false, why: 'one at a time' };
-  const i = all.find((x) => x.state === 'approved');
-  if (!i) return { ok: false, why: 'nothing to build' };
+  const i = all.find((x) => x.state === 'approved' && !(x.retryAt > now0));
+  if (!i) return { ok: false, why: all.some((x) => x.state === 'approved') ? 'trying again later' : 'nothing to build' };
   const now = ideasHooks.now();
   if (!night && !quiet(now)) return { ok: false, why: 'she is talking to me' };
   const cap = Math.min(SIZE_USD[i.size] || 3, ideasHooks.spendLeft() - (night ? 1 : 2), ideasHooks.buildLeft());
@@ -464,6 +483,7 @@ export function nextIdea({ night = false } = {}) {
   i.job = r.job.id;
   i.tries = (i.tries || 0) + 1;
   i.startedAt = now;
+  delete i.retryAt;
   save();
   return { ok: true, started: i.title };
 }
@@ -473,6 +493,12 @@ export async function ideaEnded(j) {
   const i = findIdea(j.idea);
   if (!i) return W().announceJob(j.id);
   i.current = j.id;
+  // (a step of its plan did not work out, and the plan tries it again later: still in the works)
+  if (j.planOf && !['ready', 'plan'].includes(j.status) && W().selfJobs().find((x) => x.id === j.planOf)?.plan?.state === 'going') {
+    i.lastTry = clip(j.summary || '', 400);
+    save();
+    return;
+  }
   // A plan (too big for one go): she said yes to the idea, so its steps go ahead.
   if (j.status === 'plan' && j.plan) {
     i.job = j.id;
@@ -497,10 +523,8 @@ export async function ideaEnded(j) {
     save();
     return W().announceJob(j.id);
   }
-  // Did not work out: once more later, with what went wrong; then she hears about it.
-  if (j.status === 'failed' && (i.tries || 0) < 2 && !j.planOf) {
-    i.state = 'approved';
-    i.lastTry = clip(j.summary || '', 400);
+  // Did not work out: again later, with what went wrong; after the last try she hears about it.
+  if (j.status === 'failed' && !j.planOf && again(i, j.summary)) {
     save();
     return;
   }
@@ -512,6 +536,8 @@ export async function ideaEnded(j) {
   i.state = 'failed';
   i.lastTry = clip(j.summary || '', 400);
   save();
+  if (j.status === 'failed' && (i.tries || 1) > 1)
+    return ideasHooks.deliver({ kind: 'note', text: `I tried ${i.tries} times to build “${clip(i.title, 100)}” into myself, but it still did not work out: ${clip(j.summary || '', 240)}`, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
   W().announceJob(j.id);
 }
 
@@ -520,7 +546,18 @@ async function putIn(i, j) {
   if (!quiet(ideasHooks.now()) && j.restart) return; // (the tick tries again)
   const r = await W().applyJob(j.id, { auto: true });
   if (!r.ok) {
+    // (the tick tries again in a quarter of an hour; after three times it is built again, on his code as it is now)
+    i.putTries = (i.putTries || 0) + 1;
+    if (i.putTries < 3) return save();
+    if (again(i, `It was built and passed my checks, but it would not go in: ${clip(r.error || '', 300)}`)) {
+      save();
+      await W()
+        .discardJob(j.id)
+        .catch(() => {});
+      return;
+    }
     i.auto = false;
+    delete i.putTries;
     save();
     return W().announceJob(j.id);
   }
@@ -540,10 +577,12 @@ async function putIn(i, j) {
 }
 
 // A change on an idea that came out again by itself (something new went wrong after it).
-function takenOut(j) {
+function takenOut(j, c) {
   const i = findIdea(j.idea);
   if (!i) return;
   i.state = 'out';
+  // (something new kept going wrong after it went in: he looks at why and builds it again, a day later at the soonest)
+  if (c) again(i, `It went in, but then something new kept going wrong in my log (${c.count || 'several'} times): ${clip(c.sample || '', 200)}`, { minWait: 86400_000 });
   save();
 }
 
@@ -616,7 +655,11 @@ export async function checkupEnded(j) {
   if (j.status === 'checked' && j.findings?.length) {
     (d.checkups ||= []).push({ at: now, job: j.id, findings: j.findings, scores: j.scores || {}, summary: j.summary || '' });
     d.checkups = d.checkups.slice(-8);
-  } else d.checkupFailedAt = now;
+    delete d.checkupFails;
+  } else {
+    d.checkupFailedAt = now;
+    d.checkupFails = (d.checkupFails || 0) + 1;
+  }
   save();
   await whatsNew().catch((e) => log('looking up what is new failed', clip(e.message, 120)));
   await thinkOfIdeas({ force: !!started.force, hold: !daytime(now) });
@@ -649,11 +692,14 @@ export async function ownWork({ night = false } = {}) {
   if (d.checkupStarted && !W().activeJob() && now - d.checkupStarted.at > 3 * 3600_000) {
     delete d.checkupStarted;
     d.checkupFailedAt = now;
+    d.checkupFails = (d.checkupFails || 0) + 1;
     save();
   }
   const b = nextIdea({ night });
   if (b.why !== 'nothing to build' || !ideasDue(now) || d.checkupStarted) return b;
-  if (now - Math.max(d.checkups?.at(-1)?.at || 0, d.checkupFailedAt || 0) >= CHECKUP_EVERY_MS) {
+  // (one that did not work out is tried again sooner: half an hour, 6 hours, a day...; then as usual)
+  const failedLast = (d.checkupFailedAt || 0) > (d.checkups?.at(-1)?.at || 0) && (d.checkupFails || 0) < W().TRIES;
+  if (now - Math.max(d.checkups?.at(-1)?.at || 0, d.checkupFailedAt || 0) >= (failedLast ? W().againWait(d.checkupFails || 1) : CHECKUP_EVERY_MS)) {
     const c = startCheckup({ night });
     if (c.why !== 'budget') return c;
   }
@@ -768,4 +814,4 @@ export function initSelfIdeas() {
   t.unref?.();
 }
 
-export const _test = { reset: () => (data = null), load, findIdea, sync, quiet, goalFor, readmeAbilities, takenOut, material, daytime, ideasDue };
+export const _test = { reset: () => (data = null), load, save, findIdea, sync, quiet, goalFor, readmeAbilities, takenOut, material, daytime, ideasDue };

@@ -673,7 +673,13 @@ test('at night he works on what he noticed (only if she switched it on), and tel
   assert.equal(sw.nightWork().ok, false, 'not the same thing again the next night');
   sw._test.morningNews();
   assert.equal(told.length, before + 1);
-  assert.equal(told.at(-1).text, 'While you were asleep I tried to work on myself (you told me I got something wrong 2 times this week), but it did not work out: I could not find the cause tonight.');
+  assert.equal(told.at(-1).text, 'While you were asleep I tried to work on myself (you told me I got something wrong 2 times this week), but it did not work out yet: I could not find the cause tonight. I will try again in a little while, a different way.');
+  // (tried again half an hour later, learning from what went wrong)
+  const again = sw.againList().find((x) => x.origin === 'night');
+  assert.ok(again);
+  assert.equal(again.tries, 1);
+  assert.equal(again.lastTry, 'I could not find the cause tonight.');
+  assert.ok(Math.abs(again.at - (Date.now() + 30 * 60_000)) < 60_000);
   sw._test.morningNews();
   assert.equal(told.length, before + 1, 'told once');
   updateConfig({ selfNightly: false });
@@ -981,13 +987,20 @@ test('big work comes as a plan she says yes to, done one step at a time', { skip
   for (let i = 0; i < 100 && !p.plan.steps[1].job; i++) await new Promise((res) => setTimeout(res, 50));
   const s2 = await until(p.plan.steps[1].job);
   assert.equal(s2.status, 'failed');
+  // a step that does not work out is tried again later; the plan goes on
   assert.deepEqual(
     p.plan.steps.map((s) => s.state),
-    ['applied', 'failed'],
+    ['applied', 'again'],
   );
-  assert.equal(p.plan.state, 'stopped');
+  assert.equal(p.plan.state, 'going');
+  assert.equal(p.plan.next, 1);
+  assert.ok(Math.abs(p.plan.retryAt - (Date.now() + 30 * 60_000)) < 60_000);
+  assert.equal(sw.resumePlans(), null, 'not before its time');
+  for (let i = 0; i < 40 && !/did not work out yet/.test(told.at(-1)?.text || ''); i++) await new Promise((res) => setTimeout(res, 50));
+  assert.match(told.at(-1).text, /^I tried to work on myself \(step 2 of 2: A goodbye too\), but it did not work out yet: .* I will try again in a little while, a different way\.$/);
   assert.match(s2.goal, /2\. A goodbye too \(this one\)/);
   assert.match(s2.goal, /1\. A warmer hello: .* \(done: in your code now\)/);
+  p.plan.state = 'stopped'; // (she stops it)
 });
 
 test('kept conversation cases are checked for their shape', () => {
@@ -1049,7 +1062,10 @@ test('one of his own ideas she said yes to: built by the recipe, checked, put in
   assert.ok(!fs.existsSync(path.join(repo, 'public', 'weather.js')), 'taken out of his code');
   for (let i = 0; i < 50 && !/took it out again/.test(told.at(-1)?.text || ''); i++) await new Promise((res) => setTimeout(res, 50));
   assert.match(told.at(-1).text, /Since my change \(A kinder weather line\) went in, something new kept going wrong in my log \(2 times\).*So I took it out again\./);
-  assert.equal(idea.state, 'out');
+  // (he looks at why and builds it again, a day later at the soonest)
+  assert.equal(idea.state, 'approved');
+  assert.match(idea.lastTry, /something new kept going wrong in my log \(2 times\)/);
+  assert.ok(idea.retryAt - Date.now() >= 86400_000 - 60_000);
   sw.selfHooks.generate = scripted;
 });
 

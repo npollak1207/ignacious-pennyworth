@@ -10,6 +10,7 @@ import { isolate, load, QUIET_CONFIG } from './helpers/env.mjs';
 
 const env = isolate('selfideas', { config: { ...QUIET_CONFIG, budget: { dailyUsd: 5, perBuildUsd: 0.05 } } });
 const ideas = await load('server/selfideas.js');
+const realWork = await load('server/selfwork.js');
 const gaps = await load('server/gaps.js');
 const brain = await load('server/brain.js');
 const { updateConfig, config } = await load('server/config.js');
@@ -48,6 +49,13 @@ const work = {
     return { ok: true };
   },
   activeJob: () => work.busy,
+  TRIES: realWork.TRIES,
+  againWait: realWork.againWait,
+  discarded: [],
+  async discardJob(id) {
+    work.discarded.push(id);
+    return { ok: true };
+  },
   announceJob: (id) => work.announced.push(id),
   selfJobs: () => work.jobs.map((j) => ({ ...j })).reverse(),
   noticed: () => [{ key: 'log:x', sample: 'Her reminders came late three times' }],
@@ -198,7 +206,7 @@ test('when the reviewer could not look, or she switched it off, or she is talkin
   assert.equal(ideas._test.findIdea(j.idea).state, 'in');
 });
 
-test('work that does not work out is tried once more with what went wrong; then she hears; a big one goes ahead as a plan', async () => {
+test('work that does not work out is tried again with what went wrong, with longer and longer waits (a big one goes ahead as a plan meanwhile); after the last try she hears', async () => {
   reply = { ideas: [idea('Remember where she parked'), idea('A calmer morning hello', 'large')] };
   const r = await ideas.thinkOfIdeas({ force: true });
   assert.equal(r.ideas.length, 2);
@@ -207,19 +215,14 @@ test('work that does not work out is tried once more with what went wrong; then 
   const j1 = work.jobs.at(-1);
   assert.equal(j1.what, 'Remember where she parked');
   Object.assign(j1, { status: 'failed', summary: 'I ran out of time before I could finish.' });
+  const said = work.announced.length;
   await ideas.ideaEnded(j1);
   const i = ideas._test.findIdea(j1.idea);
   assert.equal(i.state, 'approved', 'tried again later');
-  assert.equal(ideas.nextIdea().ok, true);
-  const j2 = work.jobs.at(-1);
-  assert.match(j2.goal, /You tried this before and it did not work out: I ran out of time/);
-  Object.assign(j2, { status: 'failed', summary: 'Still too slow.' });
-  const said = work.announced.length;
-  await ideas.ideaEnded(j2);
-  assert.equal(i.state, 'failed');
-  assert.equal(work.announced.length, said + 1, 'she hears it did not work out');
+  assert.equal(i.retryAt, now + 30 * 60_000, 'half an hour later');
+  assert.equal(work.announced.length, said, 'nothing to tell her yet');
 
-  // the big one: too big for one go, so a plan, which goes ahead (she already said yes)
+  // meanwhile the big one: too big for one go, so a plan, which goes ahead (she already said yes)
   assert.equal(ideas.nextIdea().ok, true);
   const p = work.jobs.at(-1);
   assert.equal(p.what, 'A calmer morning hello');
@@ -238,6 +241,76 @@ test('work that does not work out is tried once more with what went wrong; then 
   Object.assign(s2, { status: 'ready', review: { ok: true }, forHer: 'The rest.' });
   await ideas.ideaEnded(s2);
   assert.equal(ideas._test.findIdea(p.idea).state, 'in');
+
+  // the first one again, learning from what went wrong, each time after a longer wait; never before its time
+  const t0 = now;
+  try {
+    let tries = 1;
+    for (const wait of [6 * 3600_000, 86400_000, 3 * 86400_000, 7 * 86400_000, null]) {
+      now = i.retryAt - 60_000;
+      assert.equal(ideas.nextIdea().why, 'trying again later');
+      now = i.retryAt;
+      assert.equal(ideas.nextIdea().ok, true);
+      const jn = work.jobs.at(-1);
+      assert.equal(jn.idea, i.id);
+      assert.match(jn.goal, new RegExp(`You have tried this ${tries === 1 ? 'once' : `${tries} times`} before and it did not work out\\. What went wrong last time: ${tries === 1 ? 'I ran out of time' : `Still too slow \\(${tries}\\)`}`));
+      tries++;
+      Object.assign(jn, { status: 'failed', summary: `Still too slow (${tries}).` });
+      await ideas.ideaEnded(jn);
+      if (wait) {
+        assert.equal(i.state, 'approved');
+        assert.equal(i.retryAt - now, wait);
+      }
+    }
+    assert.equal(tries, realWork.TRIES);
+    assert.equal(i.state, 'failed', 'after the last try');
+    assert.match(told.at(-1).text, /^I tried 6 times to build “Remember where she parked” into myself, but it still did not work out: Still too slow \(6\)\./);
+  } finally {
+    now = t0;
+  }
+});
+
+test('a finished idea that will not go in is tried again, then built again on his code as it is now; one the restart guard took out is built again', async () => {
+  const d = ideas._test.load();
+  const mk = (id, title) => ({ id, title, forHer: 'x', goal: 'y'.repeat(50), size: 'small', state: 'approved', tries: 0 });
+  d.rounds.push({ id: 'rput', at: now, answeredAt: now, ideas: [mk('iput', 'Put me in'), mk('iguard', 'Guard me')] });
+  herAt = 0;
+  left = 5;
+  const apply = work.applyJob;
+  work.applyJob = async () => ({ ok: false, error: 'a test failed after it went in' });
+  try {
+    assert.equal(ideas.nextIdea().ok, true);
+    const j = work.jobs.at(-1);
+    assert.equal(j.idea, 'iput');
+    Object.assign(j, { status: 'ready', review: { ok: true }, forHer: 'Put in.' });
+    await ideas.ideaEnded(j);
+    const i = ideas._test.findIdea('iput');
+    assert.equal(i.state, 'ready');
+    assert.equal(i.putTries, 1);
+    await ideas.ideasTick();
+    assert.equal(i.putTries, 2, 'tried again a quarter of an hour later');
+    await ideas.ideasTick();
+    assert.equal(i.state, 'approved', 'built again');
+    assert.match(i.lastTry, /it would not go in: a test failed after it went in/);
+    assert.deepEqual(work.discarded, [j.id]);
+  } finally {
+    work.applyJob = apply;
+  }
+  // the restart guard took a change out: built again, a different way
+  const g = ideas._test.findIdea('iguard');
+  const gj = work.startJob({ idea: 'iguard' }).job;
+  Object.assign(g, { state: 'in', job: gj.id, tries: 1 });
+  Object.assign(gj, { status: 'reverted', summary: 'I did not come back well after putting it in, so it was put back the way it was.' });
+  ideas._test.sync();
+  assert.equal(g.state, 'approved');
+  assert.match(g.lastTry, /did not come back well/);
+  // (and one taken out because something new kept going wrong: a day later at the soonest)
+  g.state = 'in';
+  ideas._test.takenOut({ idea: 'iguard' }, { count: 3, sample: 'reminders came twice' });
+  assert.equal(g.state, 'approved');
+  assert.ok(g.retryAt - now >= 86400_000);
+  for (const x of [ideas._test.findIdea('iput'), g]) x.state = 'declined';
+  ideas._test.save();
 });
 
 test('at night he builds without waiting for a quiet moment, and keeps less of the budget back', () => {

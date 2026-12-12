@@ -54,12 +54,31 @@ export class SelfWork {
     $('#selfOpen')?.addEventListener('click', () => this.open());
   }
 
+  // What did not work out yet, and when he tries it again (server/selfwork.js).
+  againList() {
+    if (!this.again?.length) return '';
+    const when = (at) => {
+      const ms = at - Date.now();
+      if (ms < 5 * 60_000) return 'as soon as he is free';
+      if (ms < 90 * 60_000) return `in about ${Math.round(ms / 60_000)} min`;
+      if (ms < 20 * 3600_000) return `in about ${Math.round(ms / 3600_000)} h`;
+      return new Date(at).toLocaleDateString(undefined, { weekday: 'long' });
+    };
+    const rows = this.again
+      .slice()
+      .sort((a, b) => a.at - b.at)
+      .map((a) => `<li><div><b>${esc(a.what)}</b><span class="self-quiet">${a.tries ? `Did not work out ${a.tries === 1 ? 'once' : `${a.tries} times`}. ` : ''}He tries again ${esc(when(a.at))}.</span></div></li>`)
+      .join('');
+    return `<h3 class="self-h">He will try again</h3><ul class="self-past">${rows}</ul>`;
+  }
+
   async load() {
     const r = await api('/api/self');
     this.jobs = r.jobs || [];
     this.noticed = r.noticed || [];
     this.budget = r.budgetUsd;
     this.notes = r.notes || [];
+    this.again = r.again || [];
     this.tools = r.tools || [];
     this.nightly = !!r.nightly;
     this.nightUsd = r.nightUsd || 1.5;
@@ -132,9 +151,10 @@ export class SelfWork {
         <h3>What should he get better at?</h3>
         <p class="self-quiet">Something about him: how he walks, moves or sounds, something he keeps getting wrong, a screen that is awkward. He works on a copy of himself, checks it, and asks you before anything changes.</p>
         <textarea id="selfGoal" rows="3" maxlength="3000" aria-label="What he should get better at" placeholder="Walk more smoothly, stop cutting out on long stories, make the chat easier to read…"></textarea>
-        <div class="teach-row"><span class="self-quiet">About $${(+this.budget || 3).toFixed(0)} of thinking at most</span><button class="primary" type="submit" ${now ? 'disabled' : ''}>${now ? 'He is busy' : 'Work on it'}</button></div>
+        <div class="teach-row"><span class="self-quiet">About $${(+this.budget || 3).toFixed(0)} of thinking at most</span><button class="primary" type="submit">${now ? 'Do it next' : 'Work on it'}</button></div>
       </form>
       ${this.ideasList()}
+      ${this.againList()}
       ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
       ${this.builtList(built)}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
@@ -569,6 +589,12 @@ export class SelfWork {
       const r = await api('/api/self/start', body);
       if (!r.ok) return toast(r.error || 'He could not start');
       $('#selfGoal').value = '';
+      // (he is busy, or today's money for it is used up: it waits its turn)
+      if (r.later) {
+        toast(r.why === 'busy' ? 'He will start on it as soon as he is free' : 'He will start on it later, when there is money for it again', 4200);
+        await this.load();
+        return this.render();
+      }
       toast('He is having a proper look at himself');
       this.onEvent({ type: 'job', job: r.job });
     } catch (e) {
