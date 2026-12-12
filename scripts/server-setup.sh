@@ -44,6 +44,18 @@ echo "== Chromium (for looking at himself and reading pages)"
 sudo -u "$SUDO_USER" -H npx -y playwright@1 install chromium
 npx -y playwright@1 install-deps chromium
 CHROME=$(sudo -u "$SUDO_USER" -H bash -c 'ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | sort | tail -1')
+# (Chromium's own sandbox needs user namespaces too, which Ubuntu allows per program)
+cat > /etc/apparmor.d/ignacious-chromium <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+# Ignacious: Chromium (Playwright's copy) keeps its own sandbox on, which needs user namespaces.
+profile ignacious-chromium /home/*/.cache/ms-playwright/chromium-*/chrome-linux*/chrome flags=(unconfined) {
+  userns,
+}
+EOF
+apparmor_parser -r /etc/apparmor.d/ignacious-chromium
+if [ -n "$CHROME" ] && sudo -u "$SUDO_USER" timeout 30 "$CHROME" --headless=new --dump-dom about:blank >/dev/null 2>&1; then echo "Chromium starts"; else echo "CHROMIUM DOES NOT START"; fi
 echo "Chromium: ${CHROME:-not found}  (put CHROME_PATH=$CHROME in .env)"
 
 echo "== cloudflared (only used if you reach him through a Cloudflare tunnel)"
