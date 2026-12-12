@@ -38,6 +38,7 @@ import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
 import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn, workingOn } from './selfwork.js';
+import { selfIdeasRoutes, initSelfIdeas } from './selfideas.js';
 import { mindApi } from './mind-api.js';
 import { recordAnswer } from './offers.js';
 import { saveHerDocs, saveHerFile, MAX_AV_BYTES } from './docs.js';
@@ -212,6 +213,7 @@ initDoctor();
 initDesigner({ baseUrl: `http://127.0.0.1:${PORT}`, broadcast });
 initSkillApi();
 initSelf();
+initSelfIdeas();
 initWeather({ broadcast });
 initMilestones({ broadcast });
 initDecor({ broadcast });
@@ -320,6 +322,7 @@ async function route(req, res) {
   // The workshop's own routes (live preview, skill SDK, quick tweaks, lessons): see skill-api.js.
   if (await extraRoutes(req, res, url, { isAuthed })) return;
   // Working on himself (selfwork.js).
+  if (await selfIdeasRoutes(req, res, url, { isAuthed })) return;
   if (await selfRoutes(req, res, url, { isAuthed })) return;
 
   // Skill frames, screenshots and pictures carry their own signed token, because the sandboxed frame

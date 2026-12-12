@@ -988,3 +988,54 @@ test('kept conversation cases are checked for their shape', () => {
   fs.writeFileSync(f, JSON.stringify([{ she: 'hi', good: 'says hello back' }]));
   assert.equal(sw._test.talkCasesProblem(f), null, 'a plain list too');
 });
+
+test('one of his own ideas she said yes to: built by the recipe, checked, put in by itself; something new goes wrong and it comes out by itself', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 300_000 }, async () => {
+  const ideas = await load('server/selfideas.js');
+  ideas.initSelfIdeas();
+  // the recipe he builds by is in his repo (and he cannot change it)
+  put('docs/building-on-me.md', '# Building on me\n\nEvery new ability comes with a test of its own.\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'the recipe');
+  const idea = { id: 'iweather', title: 'Say the weather kindly', forHer: 'I tell you the weather in a kinder way.', why: 'She asked twice.', goal: 'Add public/weather.js with a kind weather line, and its test.', size: 'small', state: 'approved', tries: 0 };
+  ideas._test.load().rounds.push({ id: 'rtest', at: Date.now(), answeredAt: Date.now(), ideas: [idea] });
+  Object.assign(ideas.ideasHooks, { lastHerAt: () => 0, spendLeft: () => 5, deliver: async (n) => told.push(n) });
+  const seen = script([
+    [['write_file', { path: 'docs/building-on-me.md', content: 'my own rules' }]],
+    [
+      ['write_file', { path: 'public/weather.js', content: "export const weather = (t) => `It is ${t} degrees: a good day for a walk.`;\n" }],
+      ['write_file', { path: 'tests/weather.test.mjs', content: "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { weather } from '../public/weather.js';\ntest('the weather is said kindly', () => assert.match(weather(12), /12 degrees: a good day/));\n" }],
+    ],
+    [['finish', { title: 'A kinder weather line', for_her: 'I tell you the weather in a kinder way now.', details: 'public/weather.js and its test.', checks: ['its test passes'] }]],
+  ]);
+  const thinking = [];
+  const scripted = sw.selfHooks.generate;
+  sw.selfHooks.generate = (req) => (req.kind === 'self' && thinking.push(req.thinking), scripted(req));
+  const r = ideas.nextIdea();
+  assert.ok(r.ok, r.why || r.error);
+  const j = sw._test.load().at(-1);
+  assert.equal(j.origin, 'idea');
+  assert.equal(j.idea, 'iweather');
+  // (it is put in, then the idea is marked and she is told, a moment later)
+  for (let i = 0; i < 600 && (j.status !== 'applied' || idea.state !== 'in'); i++) await new Promise((res) => setTimeout(res, 200));
+  assert.equal(j.status, 'applied', why(j));
+  assert.equal(j.applied.auto, true, 'it went in by itself');
+  assert.match(responses(seen[1])[0].error, /cannot change/i, 'the recipe is protected');
+  assert.match(seen.system, /HOW THINGS ARE BUILT HERE \(follow it, all of it: this is a new ability\)\n# Building on me[\s\S]*Every new ability comes with a test of its own/);
+  assert.match(seen.system, /and 120 turns/);
+  assert.equal(thinking[0], 'HIGH');
+  assert.match(g('show', 'HEAD:public/weather.js'), /a good day for a walk/);
+  assert.equal(idea.state, 'in');
+  assert.match(told.at(-1).text, /^I built something you said yes to: I tell you the weather in a kinder way now\. It passed all my checks and a second look, so it is in now\./);
+
+  // something new goes wrong in his log after it: it comes out by itself, and she is told
+  const logf = path.join(repo, 'logs', 'bear.log');
+  fs.appendFileSync(logf, '11:00:00 the weather failed to load: boom\n11:01:00 the weather failed to load: boom\n');
+  sw.watchTick();
+  for (let i = 0; i < 100 && j.status !== 'undone'; i++) await new Promise((res) => setTimeout(res, 100));
+  assert.equal(j.status, 'undone', why(j));
+  assert.ok(!fs.existsSync(path.join(repo, 'public', 'weather.js')), 'taken out of his code');
+  for (let i = 0; i < 50 && !/took it out again/.test(told.at(-1)?.text || ''); i++) await new Promise((res) => setTimeout(res, 50));
+  assert.match(told.at(-1).text, /Since my change \(A kinder weather line\) went in, something new kept going wrong in my log \(2 times\).*So I took it out again\./);
+  assert.equal(idea.state, 'out');
+  sw.selfHooks.generate = scripted;
+});

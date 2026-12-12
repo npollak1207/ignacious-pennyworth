@@ -28,6 +28,9 @@ const VERB = { read: 'Reading', search: 'Looking for', edit: 'Changed', test: 'T
 const TRIED = { problem: 'You tried it for a day; something new went wrong, so he took it out again.', 'no answer': 'You tried it for a day and did not say, so he took it out again.', her: 'You tried it, and took it out again.' };
 const VERDICT = { helped: 'It helped', same: 'It made no real difference', worse: 'It made it worse', unclear: 'Too little to tell' };
 const live = (j) => j && (j.status === 'working' || j.status === 'checking');
+// His own ideas for himself (server/selfideas.js): what each one is up to, in her words.
+const IDEA_SIZE = { small: 'Small', medium: 'Medium', large: 'Big: in steps' };
+const IDEA_STATE = { approved: 'Next up', working: 'Building it now', ready: 'Built, waiting for you', in: 'In', failed: 'Did not work out', out: 'Taken out again', discarded: 'You did not put it in' };
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
 function plainStat(s) {
   const n = (re) => +(re.exec(s) || [])[1] || 0;
@@ -56,6 +59,8 @@ export class SelfWork {
     this.tools = r.tools || [];
     this.nightly = !!r.nightly;
     this.nightUsd = r.nightUsd || 1.5;
+    this.autoApply = r.autoApply !== false;
+    this.ideas = await api('/api/self/ideas').catch(() => null);
   }
 
   async open(jobId) {
@@ -69,7 +74,7 @@ export class SelfWork {
       return;
     }
     this.render();
-    if (jobId) document.getElementById(`self-${jobId}`)?.scrollIntoView({ block: 'start' });
+    if (jobId) document.getElementById(jobId === 'ideas' ? 'selfIdeas' : `self-${jobId}`)?.scrollIntoView({ block: jobId === 'ideas' ? 'nearest' : 'start' });
   }
 
   onEvent(ev) {
@@ -103,6 +108,8 @@ export class SelfWork {
     for (const f of body.querySelectorAll('[data-clip]')) clearInterval(f._timer);
     const typed = $('#selfGoal')?.value || '';
     const asks = Object.fromEntries([...body.querySelectorAll('textarea[data-revise-text]')].map((t) => [t.dataset.reviseText, t.value]));
+    // (the ideas she unticked stay unticked while he works and the screen is drawn again)
+    const unpicked = new Set([...body.querySelectorAll('[data-idea-pick]')].filter((c) => !c.checked).map((c) => c.dataset.ideaPick));
     const now = this.jobs.find(live);
     const ready = this.jobs.filter((j) => j.status === 'ready');
     const plans = this.jobs.filter((j) => j.status === 'plan' && ['waiting', 'going'].includes(j.plan?.state));
@@ -110,6 +117,7 @@ export class SelfWork {
     const past = this.jobs.filter((j) => !live(j) && j.status !== 'ready' && !plans.includes(j) && !trying.includes(j)).slice(0, 12);
     body.innerHTML = `
       ${now ? this.working(now) : ''}
+      ${this.ideasWaiting()}
       ${trying.map((j) => this.trialCard(j)).join('')}
       ${plans.map((j) => this.planCard(j)).join('')}
       ${ready.map((j) => this.readyCard(j)).join('')}
@@ -119,9 +127,11 @@ export class SelfWork {
         <textarea id="selfGoal" rows="3" maxlength="3000" aria-label="What he should get better at" placeholder="Walk more smoothly, stop cutting out on long stories, make the chat easier to read…"></textarea>
         <div class="teach-row"><span class="self-quiet">About $${(+this.budget || 3).toFixed(0)} of thinking at most</span><button class="primary" type="submit" ${now ? 'disabled' : ''}>${now ? 'He is busy' : 'Work on it'}</button></div>
       </form>
+      ${this.ideasList()}
       ${this.noticed.length ? `<h3 class="self-h">Things he noticed</h3><ul class="self-noticed">${this.noticed.map((n, i) => this.noticedRow(n, i, now)).join('')}</ul>` : ''}
       ${past.length ? `<h3 class="self-h">Earlier</h3><ul class="self-past">${past.map((j) => this.pastRow(j)).join('')}</ul>` : ''}
-      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), and tells you in the morning. Nothing changes without your yes.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfNight" ${this.nightly ? 'checked' : ''}><span><b>Work on what he notices at night</b><span class="self-quiet">While you sleep, he works on the top thing he noticed (up to $${(+this.nightUsd).toFixed(2)}), or else on the next of his ideas you said yes to, and tells you in the morning. A fix waits for your yes.</span></span></label>
+      <label class="self-night"><input type="checkbox" id="selfAuto" ${this.autoApply ? 'checked' : ''}><span><b>Put in his ideas by themselves</b><span class="self-quiet">Once you have said yes to one of his ideas, what he builds goes in when it passes all his checks and a second look, and he tells you. You can take any of it out again. Off: he asks you first each time.</span></span></label>
       ${this.book()}`;
     $('#selfGoal').value = typed;
     for (const [id, v] of Object.entries(asks)) {
@@ -129,7 +139,73 @@ export class SelfWork {
       if (t) t.value = v;
     }
     for (const d of body.querySelectorAll('details[data-k]')) if (open.has(d.dataset.k)) (d.open = true), this.fillDiff(d);
+    for (const c of body.querySelectorAll('[data-idea-pick]')) if (unpicked.has(c.dataset.ideaPick)) c.checked = false;
     this.wire(body);
+  }
+
+  // The list he would like to build, waiting for her yes (all of them, the ticked ones, or none).
+  ideasWaiting() {
+    const w = this.ideas?.waiting;
+    if (!w) return '';
+    return `<article class="self-card idea-card" id="selfIdeas">
+      <p class="self-st">${icon('sparkle')}His ideas, for your yes</p>
+      <h3>He would like to build these into himself</h3>
+      <p class="self-quiet">From what you asked him for and could not get, and how you use him. He builds them one at a time, on his own${this.autoApply ? ', and each one goes in once it passes all his checks' : ''}.</p>
+      <ul class="idea-list">${w.ideas
+        .map(
+          (i) => `<li><label><input type="checkbox" data-idea-pick="${esc(i.id)}" ${i.state === 'proposed' ? 'checked' : 'disabled'}><span class="idea-words"><b>${esc(i.title)}</b><span>${esc(i.forHer)}</span>${i.why ? `<small>${esc(i.why)}</small>` : ''}</span></label><em class="idea-size">${esc(IDEA_SIZE[i.size] || '')}</em></li>`,
+        )
+        .join('')}</ul>
+      <div class="row idea-row"><button type="button" class="primary" data-ideas="all">${icon('check')}Build them all</button><button type="button" class="ghost" data-ideas="ticked">Just the ticked ones</button><button type="button" class="linkish" data-ideas="none">Not these</button></div>
+    </article>`;
+  }
+
+  // The ideas she said yes to, and how each is going; and asking him for new ones.
+  ideasList() {
+    const s = this.ideas;
+    if (!s) return '';
+    // (the first one she said yes to that is not built yet is next; the others wait their turn)
+    const next = (s.ideas || []).find((i) => i.state === 'approved');
+    const rows = (s.ideas || [])
+      .map((i) => `<li><div><b>${esc(i.title)}</b><span class="self-quiet">${esc(i.state === 'approved' && i !== next ? 'Waiting its turn' : IDEA_STATE[i.state] || i.state)}${i.state === 'in' && i.inAt ? ` · ${esc(ago(new Date(i.inAt).toISOString()))}${i.auto ? ', by itself' : ''}` : ''}</span></div></li>`)
+      .join('');
+    const think = s.waiting ? '' : `<button type="button" class="ghost idea-think" data-ideas="think" ${s.thinking ? 'disabled' : ''}>${icon('sparkle')}${s.thinking ? 'Thinking…' : 'Ask him for new ideas'}</button>`;
+    if (!rows && !think) return '';
+    return `<h3 class="self-h">His ideas</h3>${rows ? `<ul class="self-past idea-queue">${rows}</ul>` : '<p class="self-quiet">Every few days he thinks of things to build into himself, from what you needed and could not get. You will see them here, and in a note.</p>'}${think}`;
+  }
+
+  async answerIdeas(how) {
+    try {
+      if (how === 'think') {
+        await api('/api/self/ideas/think', {});
+        toast('He is thinking about it. The list comes in a minute or two.');
+        this.ideas = { ...(this.ideas || {}), thinking: true };
+        this.render();
+        return this.waitForIdeas();
+      }
+      const picked = [...document.querySelectorAll('[data-idea-pick]')].filter((c) => c.checked && !c.disabled).map((c) => c.dataset.ideaPick);
+      const all = [...document.querySelectorAll('[data-idea-pick]')].filter((c) => !c.disabled).map((c) => c.dataset.ideaPick);
+      const body = how === 'all' ? { build: 'all' } : how === 'none' ? { skip: all } : { build: picked, skip: all.filter((id) => !picked.includes(id)) };
+      if (how === 'ticked' && !picked.length) return toast('Tick the ones you would like first');
+      const r = await api('/api/self/ideas/answer', body);
+      this.ideas = r;
+      toast(r.approved ? `He will start on ${r.approved === 1 ? 'it' : r.approved === 2 ? 'both' : `all ${r.approved}`} when he has a quiet moment` : 'He will not build those');
+      this.render();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  // Thinking takes a minute or two: the list shows up here when it is ready.
+  async waitForIdeas() {
+    for (let k = 0; k < 40; k++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const s = await api('/api/self/ideas').catch(() => null);
+      if (!s) continue;
+      this.ideas = s;
+      if (!s.thinking) break;
+    }
+    if (isOpen('sheetSelf')) this.render();
   }
 
   working(j) {
@@ -317,6 +393,7 @@ export class SelfWork {
       for (const b of body.querySelectorAll(`[data-${attr}]`)) b.onclick = () => onlyOnce(`self-${attr}`, () => fn(b.dataset[attr]), [b]);
     };
     on('fix', (i) => this.start({ noticed: this.noticed[+i]?.key }));
+    on('ideas', (how) => this.answerIdeas(how));
     on('forget', async (id) => {
       await api(`/api/self/notes/${id}/forget`, {}).catch(() => {});
       this.notes = this.notes.filter((n) => n.id !== id);
@@ -352,6 +429,18 @@ export class SelfWork {
       f.onclick = () => this.playClip(f);
       f.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this.playClip(f));
     }
+    const auto = $('#selfAuto');
+    if (auto)
+      auto.onchange = async () => {
+        try {
+          const r = await api('/api/self/settings', { autoApply: auto.checked });
+          this.autoApply = r.autoApply !== false;
+          toast(this.autoApply ? 'What he builds from his ideas goes in by itself, and he tells you' : 'He will ask you before each change goes in');
+        } catch (e) {
+          auto.checked = this.autoApply;
+          toast(e.message);
+        }
+      };
     const night = $('#selfNight');
     if (night)
       night.onchange = async () => {

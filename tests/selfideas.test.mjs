@@ -1,0 +1,276 @@
+// His own ideas for himself (server/selfideas.js): every few days he thinks of things to build into himself from
+// what she needed and could not get; she says yes to all, some or none; he builds them one at a time on his own
+// (only when she is not talking to him, within the day's budget), and work on an idea she said yes to goes in by
+// itself once it passes every check and the reviewer agrees (or waits for her, if she switched that off). A model
+// and working on himself are stand-ins here; the real pieces of work are in selfwork.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isolate, load, QUIET_CONFIG } from './helpers/env.mjs';
+
+const env = isolate('selfideas', { config: { ...QUIET_CONFIG, budget: { dailyUsd: 5, perBuildUsd: 0.05 } } });
+const ideas = await load('server/selfideas.js');
+const gaps = await load('server/gaps.js');
+const brain = await load('server/brain.js');
+const { updateConfig, config } = await load('server/config.js');
+
+let now = Date.parse('2026-12-14T10:00:00Z');
+const told = [];
+const asked = [];
+let reply = null;
+let left = 5;
+let herAt = 0;
+// A stand-in for working on himself: jobs it was asked to start, put in, plan, or tell her about.
+const work = {
+  jobs: [],
+  started: [],
+  applied: [],
+  plans: [],
+  announced: [],
+  busy: null,
+  startJob(o) {
+    const j = { id: `w${work.jobs.length + 1}`, status: 'working', ...o };
+    work.jobs.push(j);
+    work.started.push(o);
+    return { ok: true, job: j };
+  },
+  async applyJob(id, o) {
+    work.applied.push({ id, ...o });
+    const j = work.jobs.find((x) => x.id === id);
+    j.status = 'applied';
+    return { ok: true };
+  },
+  startPlan(id) {
+    work.plans.push(id);
+    return { ok: true };
+  },
+  activeJob: () => work.busy,
+  announceJob: (id) => work.announced.push(id),
+  selfJobs: () => work.jobs.map((j) => ({ ...j })).reverse(),
+  noticed: () => [{ key: 'log:x', sample: 'Her reminders came late three times' }],
+};
+Object.assign(ideas.ideasHooks, {
+  now: () => now,
+  spendLeft: () => left,
+  lastHerAt: () => herAt,
+  deliver: async (n) => told.push(n),
+  abilities: () => '- Lists: her shopping and to-do lists\n- Cooking: a recipe one step at a time',
+  work,
+  generate: async (req) => {
+    asked.push(req);
+    return { text: JSON.stringify(reply), usd: 0.05 };
+  },
+});
+
+const idea = (title, size = 'small', extra = {}) => ({ title, for_her: `You get ${title.toLowerCase()}.`, why: 'She asked twice.', goal: `Build ${title.toLowerCase()} into yourself: a tool, a screen, tests and pictures at both sizes.`, size, ...extra });
+
+test('he thinks of ideas from what she needed, and she gets them as one list (not again for a while)', async () => {
+  gaps.logGap({ kind: 'cant-do', text: 'plan a week of dinners from what is in the fridge' });
+  reply = {
+    ideas: [
+      idea('Meal plans from the fridge', 'medium'),
+      idea('Gentle bedtime wind-down', 'large'),
+      idea('A second big thing', 'large'),
+      idea('Too short', 'small', { goal: 'short' }),
+      idea('Meal plans from the fridge'),
+      { title: '', for_her: 'nothing', goal: 'x'.repeat(60) },
+      idea('Read her the weather on cold days'),
+    ],
+  };
+  const r = await ideas.thinkOfIdeas();
+  assert.ok(r, 'a list');
+  assert.deepEqual(
+    r.ideas.map((i) => [i.title, i.size, i.state]),
+    [
+      ['Meal plans from the fridge', 'medium', 'proposed'],
+      ['Gentle bedtime wind-down', 'large', 'proposed'],
+      ['Read her the weather on cold days', 'small', 'proposed'],
+    ],
+    'only good ones, no repeats, at most one big one',
+  );
+  const prompt = asked[0].prompt;
+  assert.match(prompt, /Lists: her shopping/, 'what he can already do');
+  assert.match(prompt, /dinners from what is in the fridge/, 'what she asked for and he could not do');
+  assert.match(prompt, /reminders came late/, 'what keeps going wrong');
+  assert.equal(asked[0].thinking, 'HIGH');
+  const note = told.at(-1);
+  assert.deepEqual(note.action, { type: 'open_self', ideas: true });
+  assert.match(note.text, /these 3 things[\s\S]*• Meal plans from the fridge[\s\S]*Shall I\?/);
+  assert.ok(note.text.length <= 600);
+  // (not again while that list waits for her, nor within the week)
+  assert.equal(await ideas.thinkOfIdeas(), null);
+  assert.equal(asked.length, 1);
+});
+
+test('she says yes to some; he starts when she has not talked to him for a while, within the budget, one at a time', async () => {
+  const w = ideas.ideasState().waiting;
+  const [meal, bed, weather] = w.ideas;
+  const r = ideas.answerIdeas({ build: [meal.id, weather.id], skip: [] });
+  assert.equal(r.approved, 2);
+  assert.deepEqual(
+    ideas.ideasState().ideas.map((i) => [i.title, i.state]),
+    [
+      ['Meal plans from the fridge', 'approved'],
+      ['Read her the weather on cold days', 'approved'],
+    ],
+    'in the order he will build them',
+  );
+  assert.equal(ideas._test.findIdea(bed.id).state, 'declined', 'what she did not pick is let go');
+  assert.equal(ideas.ideasState().waiting, null);
+
+  // (she wrote to him five minutes ago)
+  herAt = now - 5 * 60_000;
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal(ideas.nextIdea().why, 'she is talking to me');
+  herAt = now - 60 * 60_000;
+  left = 2.5;
+  assert.equal(ideas.nextIdea().why, 'budget', 'what is left of the day is for her');
+  left = 5;
+  work.busy = { id: 'other' };
+  assert.equal(ideas.nextIdea().why, 'busy');
+  work.busy = null;
+  const s = ideas.nextIdea();
+  assert.equal(s.ok, true);
+  const o = work.started.at(-1);
+  assert.equal(o.origin, 'idea');
+  assert.equal(o.idea, meal.id);
+  assert.equal(o.capUsd, 3, 'a medium idea: up to $3.50, but $2 stays for her');
+  assert.match(o.goal, /Build meal plans from the fridge[\s\S]*What she will notice/);
+  assert.equal(ideas.nextIdea().why, 'one at a time');
+});
+
+test('finished work on an idea goes in by itself when the reviewer agrees, and she is told', async () => {
+  const j = work.jobs.at(-1);
+  Object.assign(j, { status: 'ready', review: { ok: true }, forHer: 'I can plan your dinners from the fridge.', title: 'Meal plans', restart: true });
+  await ideas.ideaEnded(j);
+  assert.deepEqual(work.applied.at(-1), { id: j.id, auto: true });
+  const i = ideas._test.findIdea(j.idea);
+  assert.equal(i.state, 'in');
+  assert.match(told.at(-1).text, /I built something you said yes to: I can plan your dinners from the fridge\. It passed all my checks and a second look, so it is in now/);
+  assert.deepEqual(told.at(-1).action, { type: 'open_self', jobId: j.id });
+  // (she takes it out later: it says so)
+  j.status = 'undone';
+  ideas._test.sync();
+  assert.equal(i.state, 'out');
+});
+
+test('when the reviewer could not look, or she switched it off, or she is talking and it would restart him, it waits', async () => {
+  // the next idea starts
+  assert.equal(ideas.nextIdea().ok, true);
+  const j = work.jobs.at(-1);
+  Object.assign(j, { status: 'ready', review: { skipped: 'no answer' }, restart: false });
+  const before = work.applied.length;
+  await ideas.ideaEnded(j);
+  assert.equal(work.applied.length, before, 'not put in');
+  assert.deepEqual(work.announced.at(-1), j.id, 'she is asked as usual');
+  assert.equal(ideas._test.findIdea(j.idea).state, 'ready');
+  // she puts it in herself
+  j.status = 'applied';
+  ideas._test.sync();
+  assert.equal(ideas._test.findIdea(j.idea).state, 'in');
+
+  // switched off: she is asked, even when the reviewer agrees
+  updateConfig({ selfAutoApply: false });
+  const k = work.startJob({ idea: j.idea }).job;
+  Object.assign(k, { status: 'ready', review: { ok: true } });
+  ideas._test.findIdea(j.idea).state = 'working';
+  await ideas.ideaEnded(k);
+  assert.equal(work.applied.length, before);
+  assert.equal(work.announced.at(-1), k.id);
+  updateConfig({ selfAutoApply: true });
+
+  // she is talking to him and it would restart him: later, from the tick
+  const m = work.startJob({ idea: j.idea }).job;
+  Object.assign(m, { status: 'ready', review: { ok: true }, restart: true });
+  ideas._test.findIdea(j.idea).state = 'working';
+  herAt = now - 60_000;
+  await ideas.ideaEnded(m);
+  assert.equal(work.applied.length, before, 'not while she is talking');
+  herAt = now - 60 * 60_000;
+  await ideas.ideasTick();
+  assert.deepEqual(work.applied.at(-1), { id: m.id, auto: true });
+  assert.equal(ideas._test.findIdea(j.idea).state, 'in');
+});
+
+test('work that does not work out is tried once more with what went wrong; then she hears; a big one goes ahead as a plan', async () => {
+  reply = { ideas: [idea('Remember where she parked'), idea('A calmer morning hello', 'large')] };
+  const r = await ideas.thinkOfIdeas({ force: true });
+  assert.equal(r.ideas.length, 2);
+  ideas.answerIdeas({ build: 'all' });
+  await new Promise((res) => setTimeout(res, 10));
+  const j1 = work.jobs.at(-1);
+  assert.equal(j1.what, 'Remember where she parked');
+  Object.assign(j1, { status: 'failed', summary: 'I ran out of time before I could finish.' });
+  await ideas.ideaEnded(j1);
+  const i = ideas._test.findIdea(j1.idea);
+  assert.equal(i.state, 'approved', 'tried again later');
+  assert.equal(ideas.nextIdea().ok, true);
+  const j2 = work.jobs.at(-1);
+  assert.match(j2.goal, /You tried this before and it did not work out: I ran out of time/);
+  Object.assign(j2, { status: 'failed', summary: 'Still too slow.' });
+  const said = work.announced.length;
+  await ideas.ideaEnded(j2);
+  assert.equal(i.state, 'failed');
+  assert.equal(work.announced.length, said + 1, 'she hears it did not work out');
+
+  // the big one: too big for one go, so a plan, which goes ahead (she already said yes)
+  assert.equal(ideas.nextIdea().ok, true);
+  const p = work.jobs.at(-1);
+  assert.equal(p.what, 'A calmer morning hello');
+  assert.match(p.goal, /propose_plan: she already said yes to the idea, so the plan goes ahead/);
+  Object.assign(p, { status: 'plan', plan: { state: 'waiting', steps: [{ title: 'one' }, { title: 'two' }] } });
+  await ideas.ideaEnded(p);
+  assert.deepEqual(work.plans, [p.id]);
+  // its first step ends ready and goes in; the idea is still being built; then the last step
+  const s1 = work.startJob({ idea: p.idea, planOf: p.id, step: 0 }).job;
+  p.plan.state = 'going';
+  Object.assign(s1, { status: 'ready', review: { ok: true }, forHer: 'The first part.' });
+  await ideas.ideaEnded(s1);
+  assert.equal(ideas._test.findIdea(p.idea).state, 'working');
+  assert.match(told.at(-1).text, /I put in step 1 of 2 of “A calmer morning hello”: The first part\. .*the next step is under way/);
+  const s2 = work.startJob({ idea: p.idea, planOf: p.id, step: 1 }).job;
+  Object.assign(s2, { status: 'ready', review: { ok: true }, forHer: 'The rest.' });
+  await ideas.ideaEnded(s2);
+  assert.equal(ideas._test.findIdea(p.idea).state, 'in');
+});
+
+test('at night he builds without waiting for a quiet moment, and keeps less of the budget back', () => {
+  reply = null;
+  const d = ideas._test.load();
+  d.rounds.push({ id: 'rn', at: now, answeredAt: now, ideas: [{ id: 'in1', title: 'Night idea', forHer: 'x', goal: 'y'.repeat(50), size: 'small', state: 'approved', tries: 0 }] });
+  herAt = now - 60_000;
+  left = 3;
+  assert.equal(ideas.nextIdea().why, 'she is talking to me');
+  const r = ideas.nextIdea({ night: true });
+  assert.equal(r.ok, true);
+  assert.equal(work.started.at(-1).capUsd, 2);
+});
+
+test('his tool: what he would like to build, thinking of new ones, and her yes or no', async () => {
+  // (the night idea is still being built: finished)
+  const n = work.jobs.at(-1);
+  ideas._test.findIdea(n.idea).state = 'in';
+  now += 8 * 86400_000;
+  herAt = 0;
+  left = 5;
+  reply = { ideas: [idea('Tidy her photo albums'), idea('Kinder wake-up alarm')] };
+  const t = await brain.executeTool('self_ideas', { action: 'think' }, () => {});
+  assert.equal(t.ok, true);
+  assert.deepEqual(
+    t.ideas.map((i) => i.title),
+    ['Tidy her photo albums', 'Kinder wake-up alarm'],
+  );
+  const shown = await brain.executeTool('self_ideas', { action: 'show' }, () => {});
+  assert.equal(shown.waiting_for_her.length, 2);
+  assert.equal(shown.puts_in_by_itself, true);
+  const no = await brain.executeTool('self_ideas', { action: 'skip', ids: [t.ideas[0].id] }, () => {});
+  assert.equal(no.approved, 0);
+  assert.equal(ideas._test.findIdea(t.ideas[0].id).state, 'declined');
+  assert.equal(ideas._test.findIdea(t.ideas[1].id).state, 'declined', 'once she has answered, the rest are let go');
+  // a step line she sees while he thinks
+  const steps = [];
+  reply = { ideas: [idea('Something else entirely')] };
+  await brain.executeTool('self_ideas', { action: 'think' }, (f) => f.type === 'step' && steps.push(f.text));
+  assert.ok(steps.includes('Thinking about what to build into myself'));
+  assert.equal(config().selfAutoApply, true);
+  env.readJSON('self', 'ideas.json');
+});

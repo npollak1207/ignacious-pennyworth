@@ -104,7 +104,7 @@ export class Notices {
       // His good morning, with the briefing he made overnight.
       if (k === 'briefing') this.app.today?.open('brief');
       // Something he did to himself: what he changed, and whether it goes in.
-      if (k === 'self') this.app.selfWork?.open(a.jobId);
+      if (k === 'self') this.app.selfWork?.open(a.ideas ? 'ideas' : a.jobId);
       if (k === 'ask') {
         this.done();
         this.app.openChat?.({ type: true });

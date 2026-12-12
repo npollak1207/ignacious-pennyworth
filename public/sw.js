@@ -1,6 +1,6 @@
 // Keeps the app shell available so it opens instantly; everything live (voice, chat, skills) needs the server.
 // Also shows the bear's notifications (good mornings, reminders) when the app is closed.
-const CACHE = 'brumm-shell-v30';
+const CACHE = 'brumm-shell-v31';
 const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/bear.js', '/js/svgsafe.js', '/js/audio.js', '/js/ui.js', '/js/skills-ui.js', '/js/workshop.js', '/js/self-ui.js', '/js/panels.js', '/js/pip.js', '/js/room.js', '/js/notices.js', '/js/mic-worklet.js', '/js/icons.js', '/js/wake.js', '/js/wake-worklet.js', '/js/calendar-ui.js', '/js/passkeys-ui.js', '/js/share-ui.js', '/js/voice-warm.js', '/js/talk-ui.js', '/js/media-ui.js', '/js/turns.js', '/js/cards.js', '/js/sounds.js', '/js/extras.js', '/js/speech-text.js', '/js/math.js', '/js/energy.js', '/js/hello-ui.js', '/js/system-ui.js', '/js/presence-ui.js', '/js/peek-ui.js', '/js/home-ui.js', '/js/where-ui.js', '/js/setup-ui.js', '/js/cooking-ui.js', '/js/pocket.js', '/js/speech-pieces.js', '/js/senses/senses.js', '/js/senses/face.js', '/js/senses/face-logic.js', '/js/senses/wake-embed.js', '/js/world/room/looks.js', '/js/decor-ui.js', '/js/knows-ui.js', '/js/assist-ui.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

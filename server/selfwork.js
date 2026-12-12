@@ -62,6 +62,8 @@ let REPO = ROOT;
 const PROTECTED = [
   'server/selfwork.js',
   'server/selfbook.js',
+  'server/selfideas.js',
+  'docs/building-on-me.md',
   'scripts/self-guard.mjs',
   'server/coderun.js',
   'server/sandbox.js',
@@ -79,6 +81,9 @@ export const isProtected = (rel) => PROTECTED.includes(rel) || /^(data|logs|node
 // voices: recordings of his voice per piece of work (her daily speech quota is shared with the real him).
 // calls: test calls per piece of work (callSeconds each at most); clipMs: the longest motion clip.
 const LIMITS = { turns: 70, minutes: 50, gateTries: 4, readLines: 500, searchHits: 60, shots: 6, voices: 8, talks: 12, calls: 2, callSeconds: 90, clipMs: 6000 };
+// Building one of his own ideas (a new ability, across server, screen and tests) needs more room than a fix.
+const IDEA_LIMITS = { turns: 120, minutes: 90 };
+const limitsFor = (j) => (j?.idea ? { ...LIMITS, ...IDEA_LIMITS } : LIMITS);
 // A piece of work's budget (a night's work has a smaller one); a request to change it gets a budget of its own.
 const budgetUsd = (j) => +j?.capUsd || +config().budget?.perSelfUsd || 3;
 const spent = (j) => (j.usd || 0) - (j.runStartUsd || 0);
@@ -1859,9 +1864,20 @@ async function finish(j, a) {
 const needsRestart = (rel) => !/^(public|tests|evals)\//.test(rel) && !/\.md$/i.test(rel);
 
 // ---------- running a job ----------
+// How things are built here (docs/building-on-me.md): the recipe a new ability follows, from the server to the
+// screen, the tests and the pictures at both sizes. In every piece of work; most of all in his own ideas.
+function recipe() {
+  try {
+    return clip(fs.readFileSync(path.join(REPO, 'docs', 'building-on-me.md'), 'utf8').trim(), 9000);
+  } catch {
+    return '';
+  }
+}
+
 function systemPrompt(map, j = {}) {
   const c = config();
   const book = relevantNotes(j.goal || '');
+  const how = recipe();
   const tools = toolkit();
   return `You are ${c.bearName || 'a teddy bear'}, the teddy bear who lives in an app on her phone and computer, and right now you are working on your own code: the program that is you (how you walk and move, sound, think, remember and look, and your screens). This is real engineering on the real thing. You work on a copy; nothing reaches the real you until every check passes and she says yes.
 
@@ -1889,7 +1905,7 @@ ${PROOF.has(j.origin) ? 9 : 8}. If, after looking, the goal is too big to do wel
   }
 Independent tool calls can go in one turn (reading three files, say). Keep going until you finish or give up; do not stop to ask (nobody is watching while you work).
 
-WHAT YOU LEARNED BEFORE (your notebook${book.length ? '' : ': empty so far'})
+${how ? `HOW THINGS ARE BUILT HERE (follow it${j.idea ? ', all of it: this is a new ability' : ' where it fits'})\n${how}\n\n` : ''}WHAT YOU LEARNED BEFORE (your notebook${book.length ? '' : ': empty so far'})
 ${book.map((n) => `- ${n.text}`).join('\n')}
 
 YOUR MEASURING TOOLS (use_tool)
@@ -1902,7 +1918,7 @@ RULES
 - Never weaken a safety: logins and passphrases, what skills may do, the sandboxes, her privacy, or her approvals.
 - The test copy of you has made-up data and no keys of its own: it reaches Google's models through a gatekeeper with a small budget ($${testBudget(j).toFixed(2)} for this piece of work), at most ${LIMITS.voices} recordings of speech (her daily speech quota is shared with the real you) and ${LIMITS.calls} test calls. Typed chat, your voice and calls work there; her Google account, the web, and pictures or music made by Google do not. Test that logic with run_node and stand-ins (the tests show how).
 - A change to how you talk (your instructions, chat, memory or calls code) is also checked by conversation checks: a few made-up messages answered by you before and after the change, compared by a judge. Make sure you talk at least as well as before.
-- You have about $${budgetUsd(j).toFixed(2)} of model time for this piece of work and ${LIMITS.turns} turns. Work efficiently: read only what you need.`;
+- You have about $${budgetUsd(j).toFixed(2)} of model time for this piece of work and ${limitsFor(j).turns} turns. Work efficiently: read only what you need.`;
 }
 
 function canStart() {
@@ -1918,7 +1934,7 @@ export function workingOn() {
   return j ? clip(j.title || j.what || j.goal || '', 80) : null;
 }
 
-export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step } = {}) {
+export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd, what, planOf, step, idea } = {}) {
   const text = clip(String(goal || '').trim(), 3000);
   if (!text) return { ok: false, error: 'What should I work on?' };
   const no = canStart();
@@ -1935,6 +1951,8 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
     ...(what ? { what: clip(String(what).replace(/\s+/g, ' ').trim(), 160) } : {}),
     // (a step of a plan she said yes to: the plan's piece of work, and which step)
     ...(planOf ? { planOf, step } : {}),
+    // (one of his own ideas she said yes to: ideas.js follows it, and may put it in without asking again)
+    ...(idea ? { idea: String(idea).slice(0, 40) } : {}),
     status: 'working',
     started: Date.now(),
     usd: 0,
@@ -2001,7 +2019,14 @@ function launch(j) {
       j.ended = Date.now();
       live.delete(j.id);
       changed(j);
-      announce(j);
+      if (j.idea && selfHooks.ideaEnded) {
+        try {
+          await selfHooks.ideaEnded(j);
+        } catch (e) {
+          log('following up an idea failed', e.message);
+          announce(j);
+        }
+      } else announce(j);
     });
 }
 
@@ -2031,7 +2056,7 @@ async function run(j) {
   })().catch(() => (j.baseline = { failed: [], pageErrors: [] }));
   const map = await codeMap(j);
   const system = systemPrompt(map, j);
-  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it' }[j.origin] || 'asked';
+  const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it', idea: 'it was one of your own ideas for being more use to her, and she said yes to it' }[j.origin] || 'asked';
   const first = j.prevReady
     ? `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${j.prevReady.title}\nWhat you told her: ${j.prevReady.forHer}\nYour details: ${clip(j.prevReady.details || '', 2500)}\n\nShe looked at it and asked for a change:\n«${j.revisions.at(-1).note}»${j.revisions.length > 1 ? `\n(Earlier she asked: ${j.revisions.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\nYour earlier change is already in your copy (show_changes shows it). Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`
     : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
@@ -2042,7 +2067,7 @@ async function run(j) {
   let warned = false;
   while (!j.done) {
     if (ctl.signal.aborted) return;
-    if (j.turns >= LIMITS.turns || Date.now() - j.runStarted > LIMITS.minutes * 60_000 || spent(j) >= budgetUsd(j)) {
+    if (j.turns >= limitsFor(j).turns || Date.now() - j.runStarted > limitsFor(j).minutes * 60_000 || spent(j) >= budgetUsd(j)) {
       j.status = 'failed';
       j.summary = `I ran out of ${spent(j) >= budgetUsd(j) ? 'budget' : 'time'} before I could finish, so I changed nothing.`;
       return;
@@ -2053,7 +2078,8 @@ async function run(j) {
       system,
       contents,
       tools: [{ functionDeclarations: declsFor(j) }],
-      thinking: config().selfThinking || 'MEDIUM',
+      // (his own ideas are new abilities: they get his deepest thinking)
+      thinking: config().selfThinking || (j.idea ? 'HIGH' : 'MEDIUM'),
       maxOutputTokens: 32_000,
       kind: 'self',
       signal: ctl.signal,
@@ -2157,6 +2183,10 @@ async function retro(j) {
 }
 
 // He tells her when a piece of work is ready (or did not work out). Work done at night waits for the morning.
+export const announceJob = (id, o) => {
+  const j = find(id);
+  if (j) announce(j, o);
+};
 function announce(j, { morning = false } = {}) {
   if (j.origin === 'night' && !morning) {
     if (j.status === 'ready' || j.status === 'failed' || j.status === 'plan') j.announceLater = true;
@@ -2190,7 +2220,7 @@ async function dirtyIn(files) {
   if (!files.length) return '';
   return (await git(['status', '--porcelain', '--', ...files])).trim();
 }
-export async function applyJob(id, { trial = false } = {}) {
+export async function applyJob(id, { trial = false, auto = false } = {}) {
   const j = find(id);
   if (!j || j.status !== 'ready' || !j.commit) return { ok: false, error: 'That change is not waiting to go in.' };
   // (the steps of a plan build on each other: each one goes in for good)
@@ -2207,7 +2237,7 @@ export async function applyJob(id, { trial = false } = {}) {
       return { ok: false, error: 'My change no longer fits my code as it is now (it changed since). Ask me to do it again.', detail: clip(e.message, 300) };
     }
     const commit = (await git(['rev-parse', 'HEAD'])).trim();
-    j.applied = { commit, prev, at: Date.now() };
+    j.applied = { commit, prev, at: Date.now(), ...(auto ? { auto: true } : {}) };
     j.status = 'applied';
     startWatch(j);
     // Work on something he noticed gets a verdict a week later: did it help?
@@ -2219,7 +2249,7 @@ export async function applyJob(id, { trial = false } = {}) {
       if (j.trial && !j.trial.done) j.trial.done = 'kept';
       await git(['branch', '-D', j.branch]).catch(() => {});
     }
-    feed(j, 'note', trial ? 'put in, to try for a day' : 'put in');
+    feed(j, 'note', trial ? 'put in, to try for a day' : auto ? 'put in by itself (one of my ideas she said yes to)' : 'put in');
     log(trial ? 'put a change to myself in, for a day' : 'put a change to myself in', j.title, commit.slice(0, 7));
     const out = { ok: true, restart: false };
     if (j.restart) Object.assign(out, restartMe(j, commit, 'apply'));
@@ -2344,7 +2374,7 @@ function startStep(p, k) {
   const goal = `This piece of work is step ${k + 1} of ${steps.length} of a plan she said yes to: ${s.title}.\n${s.what}\nDo only this step, so it is useful and checked on its own; the next steps come later.\n\nThe plan:\n${steps.map((x, i) => `${i + 1}. ${x.title}${i === k ? ' (this one)' : `: ${clip(x.what, 200)}`}${x.state === 'applied' ? ' (done: in your code now)' : ''}`).join('\n')}\n\nWhat it is all for:\n${clip(p.goal, 1200)}`;
   // (a plan he made at night is done in the day, after her yes: told as it is ready, with the usual budget)
   const night = p.origin === 'night';
-  const r = startJob({ goal, origin: night ? 'noticed' : p.origin, capUsd: night ? undefined : p.capUsd, what: `step ${k + 1} of ${steps.length}: ${s.title}`, planOf: p.id, step: k });
+  const r = startJob({ goal, origin: night ? 'noticed' : p.origin, capUsd: night ? undefined : p.capUsd, what: `step ${k + 1} of ${steps.length}: ${s.title}`, planOf: p.id, step: k, idea: p.idea });
   if (r.ok) {
     s.job = r.job.id;
     s.state = 'working';
@@ -2629,7 +2659,8 @@ export function watchTick(now = Date.now()) {
       claimed.add(c.key);
       w.flagged = { at: now, key: c.key, sample: c.sample, count: c.count, isNew: !c.was, more: worse.length - 1 };
       feed(j, 'note', `since it went in: ${c.sample} (${c.count} times)`);
-      if (!(j.trial && !j.trial.done))
+      if (j.applied?.auto) autoTakeOut(j, c);
+      else if (!(j.trial && !j.trial.done))
         selfHooks
         .deliver({
           kind: 'note',
@@ -2648,6 +2679,20 @@ export function watchTick(now = Date.now()) {
   }
   for (const j of all) if (j.impact && !j.impact.done && j.status === 'applied' && now >= j.impact.due) judgeImpact(j, now);
   trialTick(now);
+}
+
+// A change that went in without her asking again (one of his ideas she said yes to) comes out by itself when
+// something new goes wrong after it, and she is told; she can put it back from Working on himself.
+function autoTakeOut(j, c) {
+  undoJob(j.id)
+    .then((r) => {
+      const say = r.ok
+        ? `Since my change (${j.title}) went in, something new kept going wrong in my log (${c.count} times): ${clip(c.sample, 140)} So I took it out again. I will look at why before I try it again.`
+        : `Since my change (${j.title}) went in, something new keeps going wrong in my log (${clip(c.sample, 140)}), and I could not take it out by myself: ${r.error}`;
+      selfHooks.deliver({ kind: 'note', text: say, action: { type: 'open_self', jobId: j.id } }).catch(() => {});
+      if (r.ok) selfHooks.ideaTakenOut?.(j, c);
+    })
+    .catch((e) => log('taking a change out failed', e.message));
 }
 
 // ---------- did it help? ----------
@@ -2729,7 +2774,7 @@ export function nightWork() {
   if (spendToday().left < nightCap() + 2) return { ok: false, why: 'budget' };
   const tried = (k) => load().some((j) => (j.noticedKey === k || j.noticedSig === k) && Date.now() - j.started < 3 * 86400_000);
   const c = noticed().find((x) => x.source !== 'wishes' && !tried(x.key));
-  if (!c) return { ok: false, why: 'nothing noticed' };
+  if (!c) return selfHooks.nightIdea?.() || { ok: false, why: 'nothing noticed' };
   return fixNoticed(c.key, { origin: 'night', capUsd: nightCap() });
 }
 function morningNews() {
@@ -2883,6 +2928,7 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
         budgetUsd: budgetUsd(),
         nightly: config().selfNightly === true,
         nightUsd: nightCap(),
+        autoApply: config().selfAutoApply !== false,
         notes: notes().map(({ id, text, count, at }) => ({ id, text, count, at })),
         tools: toolkit().map(({ name, kind, description, by }) => ({ name, kind, description, by })),
       }),
@@ -2892,7 +2938,8 @@ export async function selfRoutes(req, res, url, { isAuthed }) {
   if (p === '/api/self/settings' && m === 'POST') {
     const b = await readBody(req, 4096);
     if (typeof b.nightly === 'boolean') updateConfig({ selfNightly: b.nightly });
-    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true }), true;
+    if (typeof b.autoApply === 'boolean') updateConfig({ selfAutoApply: b.autoApply });
+    return sendJSON(res, 200, { ok: true, nightly: config().selfNightly === true, autoApply: config().selfAutoApply !== false }), true;
   }
   if ((mm = p.match(/^\/api\/self\/(w[a-z0-9]+)\/revise$/)) && m === 'POST') {
     const r = reviseJob(mm[1], (await readBody(req, 16 * 1024)).note);

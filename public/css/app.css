@@ -1589,3 +1589,17 @@ body.app-open .cook.folded, body:has(#sheetTalk:not([hidden])) .cook.folded { to
 .away-bar { position: fixed; z-index: 70; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: 92vw; min-height: 44px; padding: 0 16px; border-radius: 999px; background: #2d2a3a; color: #f6eedf; font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-2); }
 .away-bar .ic { flex: none; width: 18px; height: 18px; color: #f2dfae; }
 .away-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* His own ideas for himself (self-ui.js): the list waiting for her yes, and how the ones she said yes to are going. */
+.self-card.idea-card { border-color: var(--brass-2); }
+.idea-list { list-style: none; margin: 10px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.idea-list li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); }
+.idea-list label { display: flex; gap: 10px; align-items: flex-start; flex: 1; min-width: 0; cursor: pointer; }
+.idea-list input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--forest); }
+.idea-words { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 14.5px; line-height: 1.4; }
+.idea-words b { font-weight: 600; }
+.idea-words small { color: var(--ink-2); font-size: 12.5px; }
+.idea-size { flex: none; font: 600 11px/1 var(--sans); letter-spacing: .04em; color: var(--brass-text); font-style: normal; padding: 5px 8px; border-radius: 999px; background: var(--paper-2, rgba(0,0,0,.04)); white-space: nowrap; }
+.idea-row .linkish { margin-left: auto; }
+.idea-think { margin: 4px 0 12px; }
+.idea-queue li b { -webkit-line-clamp: 1; }

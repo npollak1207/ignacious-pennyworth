@@ -216,7 +216,7 @@ test('where she is, birthdays, Google Tasks and Photos: behind the login, and ho
 });
 
 test('set-up steps, the backup off the Mac, the phone copy, the recipe card, On this day: behind the login', async () => {
-  for (const p of ['/api/setup', '/api/offsite', '/api/pocket', '/api/cooking', '/api/onthisday']) assert.equal((await get(p)).status, 401, p);
+  for (const p of ['/api/setup', '/api/offsite', '/api/pocket', '/api/cooking', '/api/onthisday', '/api/self/ideas']) assert.equal((await get(p)).status, 401, p);
   const su = await authed('/api/setup');
   assert.equal(su.status, 200);
   assert.equal(su.json.steps.length, 6);
@@ -238,6 +238,15 @@ test('set-up steps, the backup off the Mac, the phone copy, the recipe card, On 
   assert.equal((await authed('/api/cooking', { method: 'POST', body: { go: 'rm -rf' } })).status, 400);
   assert.equal((await authed('/api/onthisday')).json.on, true);
   assert.equal((await authed('/api/onthisday', { method: 'POST', body: { on: false } })).json.on, false);
+  // his own ideas for himself: none waiting yet; her answer needs a list; putting them in by itself is on, and can be switched off
+  const ideas = await authed('/api/self/ideas');
+  assert.equal(ideas.status, 200);
+  assert.equal(ideas.json.waiting, null);
+  assert.deepEqual(ideas.json.ideas, []);
+  assert.equal(ideas.json.autoApply, true);
+  assert.equal((await authed('/api/self/ideas/answer', { method: 'POST', body: { build: 'all' } })).status, 409);
+  assert.equal((await authed('/api/self/settings', { method: 'POST', body: { autoApply: false } })).json.autoApply, false);
+  assert.equal((await authed('/api/self/ideas')).json.autoApply, false);
   // three.js for his 3D apps: readable from their sandboxed frames (no origin of their own).
   const three = await get('/vendor/three/three.module.js');
   assert.equal(three.status, 200);
