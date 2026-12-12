@@ -10,7 +10,8 @@
     "export-site": "node scripts/export-site.mjs",
     "screenshots": "node --env-file-if-exists=.env scripts/screenshots.mjs",
     "autostart": "node scripts/autostart.mjs",
-    "tailscale": "node scripts/tailscale.mjs"
+    "tailscale": "node scripts/tailscale.mjs",
+    "tunnel": "node scripts/tunnel.mjs"
   },
   "engines": {
     "node": ">=22"

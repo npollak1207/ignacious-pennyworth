@@ -260,6 +260,17 @@ test('private words, keys, email addresses and home addresses are caught', () =>
   assert.ok(sw.privacyProblems('mail me at someone@mailbox.org').some((p) => /email/.test(p)));
   assert.deepEqual(sw.privacyProblems("const to = 'sam@example.com', me = 'bear@localhost';"), []);
   assert.ok(sw.privacyProblems("const host = '10.0.0.7';").some((p) => /home network/.test(p)));
+  // his web address's name, even without .com (the whole address is a .env value, caught like any other)
+  const was = process.env.BEAR_PUBLIC_HOST;
+  process.env.BEAR_PUBLIC_HOST = 'bear.wombatgarden.net';
+  try {
+    assert.ok(sw.privacyProblems('// see wombatgarden for the live one').length);
+    process.env.BEAR_PUBLIC_HOST = 'bear.example.com';
+    assert.deepEqual(sw.privacyProblems("const site = 'https://bear.example.com';"), []);
+  } finally {
+    if (was === undefined) delete process.env.BEAR_PUBLIC_HOST;
+    else process.env.BEAR_PUBLIC_HOST = was;
+  }
 });
 
 test('test results are read from the spec reporter', () => {

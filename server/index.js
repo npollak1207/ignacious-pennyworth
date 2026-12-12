@@ -32,6 +32,7 @@ import { initDecor, decorState, setDecor } from './decor.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
+import { TUNNEL_PORT, isTunnel, accessCheck, refreshKeys, publicHost, startTunnelWatch, tunnelState } from './tunnel.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
 import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
 import { handleShareTarget, sharedApi } from './share.js';
@@ -102,15 +103,17 @@ function isLoopback(req) {
 }
 // Requests relayed by `tailscale serve` also arrive from 127.0.0.1, but they come from another device, so
 // only a loopback request without forwarding headers counts as "this computer".
+// (nor one through the Cloudflare tunnel: it has its own port, tunnel.js)
 function isLocal(req) {
-  return isLoopback(req) && !isProxied(req);
+  return isLoopback(req) && !isProxied(req) && !isTunnel(req);
 }
-// HTTPS directly (home Wi-Fi), or HTTPS ended by the Tailscale proxy on this computer.
+// HTTPS directly (home Wi-Fi), HTTPS ended by the Tailscale proxy on this computer, or by Cloudflare (the tunnel).
 function isSecure(req) {
-  return !!req.socket.encrypted || (isLoopback(req) && req.headers['x-forwarded-proto'] === 'https');
+  return !!req.socket.encrypted || isTunnel(req) || (isLoopback(req) && req.headers['x-forwarded-proto'] === 'https');
 }
 function isAuthed(req) {
   if (isFunnel(req)) return false; // never from the public internet
+  if (isTunnel(req) && !accessCheck(req).ok) return false; // through the tunnel: only after Cloudflare Access
   if (!PASS) return isLocal(req);
   const c = parseCookies(req.headers.cookie)[COOKIE];
   return !!c && safeEqual(c, sign(`ok:${PASS}`));
@@ -285,6 +288,7 @@ function state() {
     maps: !!process.env.GOOGLE_MAPS_KEY,
     google: googleStatus(),
     remote: remote(),
+    tunnel: tunnelState(),
     keepAwake: c.keepAwake !== false,
     mode: currentMode(),
     briefing: (() => {
@@ -1232,6 +1236,32 @@ ${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
 <p>Then use <b>Add to Home screen</b> (Chrome menu ⋮, or Safari's Share button) so it opens like an app and can send you notifications.</p>
 <p class="note">This certificate only works for this computer on your home network (it is limited to .local names and home network addresses), so it can't be used to impersonate or listen in on any other website.</p>
 </body></html>`;
+}
+
+// ---------- anywhere: the Cloudflare tunnel (tunnel.js, `npm run tunnel`) ----------
+// Its own port, on this Mac only: cloudflared relays the public address here. Nothing gets past this without
+// Cloudflare Access's signed sign-in (then the passphrase, as everywhere).
+if (publicHost()) {
+  if (!PASS) log('BEAR_PUBLIC_HOST is set but BEAR_PASSPHRASE is not, so nothing could log in from there. The tunnel port stays closed.');
+  else {
+    const tunnel = http.createServer(async (req, res) => {
+      let a = accessCheck(req);
+      if (!a.ok && a.why === 'unknown key') {
+        await refreshKeys();
+        a = accessCheck(req);
+      }
+      if (!a.ok) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end('This address opens only after signing in with Cloudflare Access.');
+      }
+      res.setHeader('strict-transport-security', 'max-age=31536000');
+      handler(req, res);
+    });
+    tunnel.requestTimeout = 0;
+    tunnel.listen(TUNNEL_PORT, '127.0.0.1', () => log(`Anywhere: https://${publicHost()} (through the Cloudflare tunnel to port ${TUNNEL_PORT})`));
+    servers.push(tunnel);
+    startTunnelWatch();
+  }
 }
 
 attachLive(servers, { isAuthed });

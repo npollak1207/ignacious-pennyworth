@@ -1235,7 +1235,9 @@ export function privateWords() {
     .flatMap((n) => String(n || '').split(/\s+/))
     .filter((w) => w.length >= 3 && !/^(sam|her|you)$/i.test(w));
   const machine = [os.userInfo().username, os.hostname().replace(/\.local$/, '')].filter((w) => w && w.length >= 4);
-  return { names, exact: [...machine, ...envValues(), ...(Array.isArray(c.privateWords) ? c.privateWords.map(String) : [])].filter((w) => w.length >= 3) };
+  // (his web address is in .env, so it is caught whole; its name alone, without .com, too)
+  const site = String(process.env.BEAR_PUBLIC_HOST || '').toLowerCase().split('.').slice(-2, -1).filter((w) => w.length >= 6 && w !== 'example');
+  return { names, exact: [...machine, ...site, ...envValues(), ...(Array.isArray(c.privateWords) ? c.privateWords.map(String) : [])].filter((w) => w.length >= 3) };
 }
 export function privacyProblems(text) {
   const { names, exact } = privateWords();

@@ -15,10 +15,10 @@ export function remote() {
   return state;
 }
 
-// Requests relayed by `tailscale serve` (or any reverse proxy on this computer) carry forwarding headers.
+// Requests relayed by `tailscale serve`, cloudflared (or any reverse proxy on this computer) carry forwarding headers.
 export function isProxied(req) {
   const h = req.headers;
-  return !!(h['x-forwarded-for'] || h['x-forwarded-host'] || h['forwarded'] || h['tailscale-user-login'] || h['tailscale-funnel-request']);
+  return !!(h['x-forwarded-for'] || h['x-forwarded-host'] || h['forwarded'] || h['tailscale-user-login'] || h['tailscale-funnel-request'] || h['cf-connecting-ip'] || h['cf-ray']);
 }
 
 // `tailscale funnel` would put the bear on the public internet. It's never set up by this project; if

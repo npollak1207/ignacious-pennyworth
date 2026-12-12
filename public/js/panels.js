@@ -290,8 +290,16 @@ export class Panels {
 
   renderRemote() {
     const r = this.app.state.remote;
+    const t = this.app.state.tunnel;
     const el = $('#remoteInfo');
-    if (!r) return (el.innerHTML = '');
+    if (!r && !t?.host) return (el.innerHTML = '');
+    // (anywhere, any browser: the Cloudflare tunnel, behind its sign-in; server/tunnel.js)
+    if (t?.host)
+      return (el.innerHTML = t.configured && t.running
+        ? `<b>Anywhere:</b> on. Any browser can open <code>https://${esc(t.host)}</code>, after the sign-in (only the email addresses you allowed get past it), then the passphrase.`
+        : t.configured
+          ? `<b>Anywhere:</b> set up for <code>${esc(t.host)}</code>, but the tunnel is not running. Run <code>npm run tunnel</code> on this computer.`
+          : `<b>Anywhere:</b> <code>${esc(t.host)}</code> is chosen, but the sign-in is not set up yet (the README, "Anywhere, with Cloudflare"). Until it is, nobody gets in that way.`);
     el.innerHTML = r.serving && r.url
       ? `<b>Away from home:</b> on, privately through Tailscale. Your phone (signed in to Tailscale) can open <code>${esc(r.url)}</code> from anywhere.`
       : r.tailscale

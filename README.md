@@ -75,6 +75,34 @@ funnel anyway are refused.
 restarts until turned off. The passphrase is still required: requests relayed by the proxy are never treated as
 "this computer". Settings shows whether he is reachable this way (`remote` in `/api/state`).
 
+## Anywhere, with Cloudflare
+
+For any browser on any device, with nothing to install on it: a Cloudflare Tunnel from this Mac to a web address
+on a domain you own, with Cloudflare Access in front. Visitors get a plain sign-in page first (an email address,
+then a code sent to it); only the addresses you list ever get a code, and nobody sees anything of him before that.
+Then his passphrase, as on every other way in.
+
+1. Put the domain's DNS on Cloudflare (free plan): add the domain in the Cloudflare dashboard, keep the records it
+   finds, and change the nameservers at the registrar to the two Cloudflare gives you.
+2. Zero Trust (free plan, in the dashboard): pick a team name (it is in the sign-in page's address, so make it
+   one that gives nothing away). Under Access, add a self-hosted application for the address, with a policy that
+   allows only your list of email addresses (sign-in method: one-time PIN). Copy its Application Audience (AUD) tag.
+3. In `.env`: `BEAR_PUBLIC_HOST=<the address>`, `BEAR_ACCESS_TEAM=<team>.cloudflareaccess.com`,
+   `BEAR_ACCESS_AUD=<the AUD tag>`, and `BEAR_ACCESS_EMAILS=<the same addresses, comma-separated>`. A passphrase
+   must be set too (`npm run phone-setup`).
+4. `brew install cloudflared`, then `cloudflared tunnel login` once (it opens the browser: pick the domain).
+5. `npm run tunnel`: it makes the tunnel, points the address at it, and keeps it running at every login. Then
+   `npm run autostart -- restart` so the bear opens his tunnel port.
+
+The tunnel reaches only his own port for it (`BEAR_TUNNEL_PORT`, default 8789, on 127.0.0.1). Everything that
+arrives there must carry Access's signed sign-in, which he checks himself with Cloudflare's keys (this team, this
+application, a listed address, not expired), so a mistake in the Cloudflare settings can never open him up; it is
+never treated as "this computer", so what may only be done on the Mac (connecting her Google account, Spotify)
+stays on the Mac. `npm run tunnel -- status` shows it; `npm run tunnel -- off` stops it. The Mac has to be on and
+awake for the address to answer. A new address counts as a new app to a phone: type the passphrase once there,
+"Add to Home screen" again, and turn notifications on again. To connect her Google account from that address, add
+`https://<the address>/api/google/callback` to the OAuth client's redirect URIs first.
+
 ## Keeping the Mac awake
 
 With **Keep awake** on (the default, in Settings), the bear runs macOS's `caffeinate -s` tied to his own process:
