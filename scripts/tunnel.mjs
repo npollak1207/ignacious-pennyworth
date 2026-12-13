@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Anywhere, in any browser: a Cloudflare Tunnel from this Mac to your own web address (server/tunnel.js).
+// Anywhere, in any browser: a Cloudflare Tunnel from the computer he lives on to your own web address
+// (server/tunnel.js).
 //   npm run tunnel               set it up (once), and start it now and at every login
 //   npm run tunnel -- status     is it running, and where
 //   npm run tunnel -- off        stop it (the address stops answering; the set-up stays for next time)
@@ -7,9 +8,11 @@
 // Before the first run (the README's "Anywhere, with Cloudflare" says how):
 //   - the domain's DNS is on Cloudflare (a free plan is enough);
 //   - `cloudflared tunnel login` was run once (it opens the browser: pick the domain);
-//   - .env has BEAR_PUBLIC_HOST (the address, e.g. bear.example.com), BEAR_PASSPHRASE, and, from the Cloudflare
-//     Access application for that address, BEAR_ACCESS_TEAM (<team>.cloudflareaccess.com) and BEAR_ACCESS_AUD
-//     (its Application Audience tag). BEAR_ACCESS_EMAILS (who may sign in, comma-separated) is checked here too.
+//   - .env has BEAR_PUBLIC_HOST (the address, e.g. bear.example.com);
+//   - and a way in fit for the open internet: codes (`npm run code`), or a passphrase of 16 characters or more,
+//     or Cloudflare Access in front (from its application for that address: BEAR_ACCESS_TEAM, i.e.
+//     <team>.cloudflareaccess.com, and BEAR_ACCESS_AUD, its Application Audience tag; BEAR_ACCESS_EMAILS too).
+//     The bear checks the same thing himself (server/index.js, strongPass), so this is only to say so early.
 // Nothing secret is printed. The tunnel's own key stays in ~/.cloudflared, never in this project.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,8 +94,16 @@ const host = String(env.BEAR_PUBLIC_HOST || '').trim().toLowerCase();
 const problems = [];
 if (!CLI) problems.push(`cloudflared is not installed: ${LINUX ? 'sudo bash scripts/server-setup.sh' : 'brew install cloudflared'}`);
 if (!host) problems.push('.env has no BEAR_PUBLIC_HOST (the address, e.g. bear.example.com)');
-if (!env.BEAR_PASSPHRASE) problems.push('.env has no BEAR_PASSPHRASE (npm run phone-setup sets one)');
-if (!env.BEAR_ACCESS_TEAM || !env.BEAR_ACCESS_AUD) problems.push('.env needs BEAR_ACCESS_TEAM and BEAR_ACCESS_AUD from the Cloudflare Access application (without them he lets nobody in this way)');
+// (who can get in through the address: Cloudflare Access, or codes, or a long passphrase; as server/index.js)
+const access = !!(env.BEAR_ACCESS_TEAM && env.BEAR_ACCESS_AUD);
+let codes = false;
+try {
+  codes = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'codes.json'), 'utf8')).people?.length > 0;
+} catch {}
+const pass = String(env.BEAR_PASSPHRASE || '');
+const strong = /^[A-Z0-9]{4}(-[A-Z0-9]{4}){2,}$/.test(pass) ? pass.replace(/[^A-Z0-9]/g, '').length >= 12 : pass.length >= 16;
+if (!access && !codes && !strong)
+  problems.push('no way in fit for the internet yet: make codes (npm run code -- <name>), or a passphrase of 16 characters or more, or put Cloudflare Access in front (BEAR_ACCESS_TEAM and BEAR_ACCESS_AUD in .env)');
 if (!fs.existsSync(path.join(DIR, 'cert.pem'))) problems.push('run `cloudflared tunnel login` once first (it opens the browser: pick the domain)');
 if (problems.length) {
   console.error(`Not yet:\n- ${problems.join('\n- ')}`);

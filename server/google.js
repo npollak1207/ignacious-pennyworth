@@ -1,8 +1,8 @@
 // Her own Google account, when she connects it (Settings, Google account): Gmail to read and to put drafts in (he
 // never sends, deletes or changes an email: a draft waits in her Gmail until she sends it herself), Google Calendar
-// to read and add to, and Google Drive to search and read her files and to make new Docs and Sheets (drive.js). Connecting is a one-time Google sign-in she does herself, on the
-// computer he lives on (Google sends the sign-in back to this computer's own address, 127.0.0.1). What Google gives
-// back stays in data/google.json, readable only by this computer's user; her email is fetched only when she asks
+// to read and add to, and Google Drive to search and read her files and to make new Docs and Sheets (drive.js). Connecting is a one-time Google sign-in she does herself, in her
+// own bear (her code), through his address or on the computer he lives on (Google sends the sign-in back to the
+// address it started from). What Google gives back stays in data/google.json, readable only by this computer's user; her email is fetched only when she asks
 // about it and goes only to Google's model to answer her. Disconnecting revokes the access at Google too.
 //
 // Setup, once, by whoever runs him: a Google Cloud OAuth client of the "Desktop app" type, with the Gmail API and

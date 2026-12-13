@@ -1,15 +1,15 @@
-// Anywhere, in any browser: a Cloudflare Tunnel from this Mac to a web address (BEAR_PUBLIC_HOST in .env), with
-// Cloudflare Access in front, so only the people allowed in (her, and whoever looks after him) can even reach the
-// page; then his passphrase, as on every other way in. `npm run tunnel` sets it up (scripts/tunnel.mjs).
+// Anywhere, in any browser: a Cloudflare Tunnel from the computer he lives on to a web address (BEAR_PUBLIC_HOST
+// in .env). Who gets in is decided by a code (codes.js; or a passphrase of 16 characters or more), optionally with
+// Cloudflare Access in front, so only the people allowed in can even reach the page. `npm run tunnel` sets it up
+// (scripts/tunnel.mjs).
 //
 // cloudflared relays the address to its own port here (BEAR_TUNNEL_PORT, default 8789, on 127.0.0.1 only, so
-// nothing but cloudflared on this Mac reaches it). Everything that arrives on that port:
+// nothing but cloudflared on this computer reaches it). Everything that arrives on that port:
 // - is never "this computer" (it comes from another device, through Cloudflare);
-// - must carry Cloudflare Access's signed sign-in (the Cf-Access-Jwt-Assertion header), checked here with
-//   Cloudflare's published keys, for this application (BEAR_ACCESS_AUD) of this team (BEAR_ACCESS_TEAM), and, if
-//   BEAR_ACCESS_EMAILS is set, for one of those addresses. Anything else is turned away, so a mistake in the
-//   Cloudflare settings can never open him to the internet. Without BEAR_ACCESS_TEAM and BEAR_ACCESS_AUD nothing
-//   gets in this way at all.
+// - with Access on (BEAR_ACCESS_TEAM and BEAR_ACCESS_AUD set), must carry its signed sign-in (the
+//   Cf-Access-Jwt-Assertion header), checked here with Cloudflare's published keys, for this application of this
+//   team, and, if BEAR_ACCESS_EMAILS is set, for one of those addresses, so a mistake in the Cloudflare settings
+//   can never open him up; without Access, it needs a code made for the internet (server/index.js, strongPass).
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';

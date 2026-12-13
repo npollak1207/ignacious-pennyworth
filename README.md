@@ -9,7 +9,9 @@ He also has a life between conversations: he says good morning, keeps the remind
 apps when they break, suggests new things to build, decorates his room with what he has learned, and designs
 his own clothes for the seasons.
 
-Runs on Google Gemini. Plain Node, no build step. Everything runs on this Mac; nothing is hosted online.
+Runs on Google Gemini. Plain Node, no build step. He lives on one computer of your own, a Mac or a small Linux
+server, and nowhere else; her phone reaches him on the home Wi-Fi, through Tailscale, or at his own web address (a
+Cloudflare tunnel) with her code.
 
 ## Run it
 
@@ -20,7 +22,7 @@ npm start                             # http://127.0.0.1:8787
 npm run autostart                     # or: start at login and restart after a crash (macOS launchd)
 ```
 
-Google Chrome must be installed: the bear uses it to test the skills he writes, to try on his outfits and to make PDFs.
+Google Chrome must be installed (Chromium on a Linux server, `CHROME_PATH` in `.env`): the bear uses it to test the skills he writes, to try on his outfits and to make PDFs.
 
 Optional: `GOOGLE_PLACES_KEY=...` in `.env` (a Google Maps Platform key with the Places API (New) on) lets him look up real
 places near her with `find_places`. Without it that tool is simply not offered. With `GOOGLE_MAPS_KEY=...` as well (a key
@@ -30,7 +32,7 @@ Optional: his phone line (texts and calls to her real number) needs an account w
 `TWILIO_ACCOUNT_SID=...`, `TWILIO_AUTH_TOKEN=...` and `TWILIO_FROM=+1...` (his own number, bought in Twilio, about $1 a
 month). Then she adds her mobile number in Settings, His phone line. Calls work straight away; texts to US numbers
 need the number registered for texting first (A2P 10DLC for a local number, or toll-free verification), which Twilio
-walks you through. Nothing on the Mac is reachable from the internet: he asks Twilio for her texts once a minute.
+walks you through. He needs no open address for it: he asks Twilio for her texts once a minute.
 
 | Command | What it does |
 |---|---|
@@ -38,6 +40,10 @@ walks you through. Nothing on the Mac is reachable from the internet: he asks Tw
 | `npm run autostart` | Starts him at login and restarts him if he crashes (`-- off`, `-- restart`, `-- status`). Log: `logs/bear.log`. |
 | `npm run phone-setup` | Sets up her phone on the home Wi-Fi (below). |
 | `npm run tailscale` | Lets her phone reach him away from home, inside your private Tailscale network only (`-- off`, `-- status`). |
+| `npm run tunnel` | His own web address, anywhere, through a Cloudflare tunnel (`-- status`, `-- off`). See "Anywhere, with Cloudflare". |
+| `npm run code` | A code for each person, and whose bear it opens (`-- list`, `-- remove <name>`). See "Codes" below. |
+| `npm run server` | On a Linux server: keeps him running with systemd (`-- status`, `-- restart`, `-- off`). See [docs/server.md](docs/server.md). |
+| `node scripts/opening.mjs` | The opening-night show: `status`, `arm`, `disarm`, `unframe`, `voice`, `lines`. See "Opening night" below. |
 | `npm run screenshots` | Screenshots of every screen at phone and desktop size (the bear must be running). |
 | `npm run export-site` | Builds the public showcase page in `site/` (no private data, no key). |
 
@@ -77,35 +83,32 @@ restarts until turned off. The passphrase is still required: requests relayed by
 
 ## Anywhere, with Cloudflare
 
-For any browser on any device, with nothing to install on it: a Cloudflare Tunnel from this Mac to a web address
-on a domain you own, with Cloudflare Access in front. Visitors get a plain sign-in page first (an email address,
-then a code sent to it); only the addresses you list ever get a code, and nobody sees anything of him before that.
-Then his passphrase, as on every other way in.
+For any browser on any device, with nothing to install on it: a Cloudflare Tunnel from the computer he lives on to
+a web address on a domain you own. Whoever opens the address sees only a box for a code, and each person's code
+opens their own bear (codes, below).
 
 1. Put the domain's DNS on Cloudflare (free plan): add the domain in the Cloudflare dashboard, keep the records it
    finds, and change the nameservers at the registrar to the two Cloudflare gives you.
-2. Zero Trust (free plan, in the dashboard): pick a team name (it is in the sign-in page's address, so make it
-   one that gives nothing away). Under Access, add a self-hosted application for the address, with a policy that
-   allows only your list of email addresses (sign-in method: one-time PIN). Copy its Application Audience (AUD) tag.
-3. In `.env`: `BEAR_PUBLIC_HOST=<the address>`, `BEAR_ACCESS_TEAM=<team>.cloudflareaccess.com`,
-   `BEAR_ACCESS_AUD=<the AUD tag>`, and `BEAR_ACCESS_EMAILS=<the same addresses, comma-separated>`. A passphrase
-   must be set too (`npm run phone-setup`).
-4. `brew install cloudflared`, then `cloudflared tunnel login` once (it opens the browser: pick the domain).
-5. `npm run tunnel`: it makes the tunnel, points the address at it, and keeps it running at every login. Then
-   `npm run autostart -- restart` so the bear opens his tunnel port.
+2. Make the codes (`npm run code`, below), and put `BEAR_PUBLIC_HOST=<the address>` in `.env`.
+3. Install cloudflared (`brew install cloudflared` on a Mac; on a server `scripts/server-setup.sh` installs it), then
+   run `cloudflared tunnel login` once (it opens the browser, or prints a link to open: pick the domain).
+4. `npm run tunnel`: it makes the tunnel, points the address (and its www.) at it, and keeps it running (launchd on a
+   Mac, systemd on a server). Then restart him (`npm run autostart -- restart`, or `npm run server -- restart`) so
+   he opens his tunnel port.
 
-The tunnel reaches only his own port for it (`BEAR_TUNNEL_PORT`, default 8789, on 127.0.0.1). Everything that
-arrives there must carry Access's signed sign-in, which he checks himself with Cloudflare's keys (this team, this
-application, a listed address, not expired), so a mistake in the Cloudflare settings can never open him up; it is
-never treated as "this computer". Google sign-ins started there come back there (see its section below for the
-redirect addresses to register); www. sends everyone on to the bare address, so there is only one place to sign in. `npm run tunnel -- status` shows it; `npm run tunnel -- off` stops it. The Mac has to be on and
-awake for the address to answer. A new address counts as a new app to a phone: type the passphrase once there,
-"Add to Home screen" again, and turn notifications on again. To connect a Google account from that address, use an OAuth
-client of type Web application with `https://<the address>/api/google/callback` among its redirect URIs.
+The tunnel reaches only his own port for it (`BEAR_TUNNEL_PORT`, default 8789, on 127.0.0.1). What arrives there is
+never treated as "this computer", and he lets nobody in through it without a way in made for the open internet:
+codes, or a passphrase of 16 characters or more, or Cloudflare's sign-in in front (below). He checks this himself,
+and `npm run tunnel` says so before it starts.
+Google sign-ins started there come back there (see its section below for the redirect addresses to register); www.
+sends everyone on to the bare address, so there is only one place to sign in. `npm run tunnel -- status` shows it;
+`npm run tunnel -- off` stops it. The computer has to be on (and, for a Mac, awake) for the address to answer. A new
+address counts as a new app to a phone: type the code once there, "Add to Home screen" again, and turn notifications
+on again.
 
-### Or with codes: a bear for each person
+### Codes: a bear for each person
 
-Without Cloudflare Access, the address opens straight to his page with one box: a code. Everyone has their own
+His page opens with one box: a code (after Cloudflare's sign-in, if that is in front, below). Everyone has their own
 (XXXX-XXXX-XXXX, 60 random bits, or words of their own with `--use "..."`: 12 or more letters and digits; upper or
 lower case, spaces, dashes and accents do not matter when it is typed), and whose code it is decides whose bear
 opens:
@@ -128,9 +131,22 @@ opens:
 there are codes, the passphrase opens nothing. Each phone or computer asks once and stays in for a year. Wrong
 codes are counted per place (10, then that place waits 10 minutes), so a stranger cannot lock anyone out. Without
 codes, `BEAR_PASSPHRASE` still works as before (a passphrase of 16 characters or more opens the address this way;
-anything shorter keeps it shut). To switch from Cloudflare Access: make the codes, take `BEAR_ACCESS_TEAM`,
-`BEAR_ACCESS_AUD` and `BEAR_ACCESS_EMAILS` out of `.env`, restart him, then delete the application under Access in
-Zero Trust.
+anything shorter keeps it shut).
+
+### Optional: Cloudflare's sign-in in front
+
+So that strangers do not even see the code box: Cloudflare Access puts a plain sign-in page first (an email address,
+then a code sent to it); only the addresses you list ever get a code.
+
+1. Zero Trust (free plan, in the dashboard): pick a team name (it is in the sign-in page's address, so make it one
+   that gives nothing away). Under Access, add a self-hosted application for the address, with a policy that allows
+   only your list of email addresses (sign-in method: one-time PIN). Copy its Application Audience (AUD) tag.
+2. In `.env`: `BEAR_ACCESS_TEAM=<team>.cloudflareaccess.com`, `BEAR_ACCESS_AUD=<the AUD tag>`, and
+   `BEAR_ACCESS_EMAILS=<the same addresses, comma-separated>`. Restart him.
+
+He checks every request's Access sign-in himself with Cloudflare's keys (this team, this application, a listed
+address, not expired), so a mistake in the Cloudflare settings can never open him up; then the code, as always. To
+take it away again: those three lines out of `.env`, restart him, then delete the application under Access.
 
 ## On a server, so the Mac can be off
 
@@ -189,7 +205,7 @@ whether the guard is active.
 | Taste | `server/taste.js` | Learns her taste from how she reacts to what he makes (kept or not and why, changes she asks for, time spent in each app, outfits, ideas she says yes or no to), distilled a few times a day into a dozen short notes that guide the workshop, his drawings, his ideas and his persona. Notes can be added or removed by hand. |
 | Chat | `public/js/talk-ui.js`, `public/js/speech-text.js`, `server/memory.js` | The keyboard button (or the conversation card over the room) opens the chat: the whole conversation, typed and spoken, by day, like any AI chat, with the typing box at the bottom (pictures and documents, a mic to talk out loud, Stop while he answers). On a phone he stays in view above it; on a computer it sits beside him. His replies show their formatting when it helps (a list, bold, a small table, code) with Copy and Hear it under each; only his sentences are read aloud, and they appear as his voice starts (a speaker button turns his voice off). Earlier days load as she scrolls up, and a search finds things again ("what was that recipe?"). `recall` searches the same history, so he can look back at what they said. |
 | Running cool | `public/js/world/stage.js`, `server/frame.js`, `server/harness.js` | The 3D room draws 30 frames a second when calm and up to 60 while he talks or she touches it, fewer in the background or on battery, and none while an app covers it. No full-screen bloom (its halo is drawn by glow cards), and the drawing buffer is capped at about 3 megapixels. Apps he builds get the same 60 fps ceiling and pause when hidden; the test bench measures how busy an app keeps the processor while untouched. |
-| Any language | `server/coderun.js` | He writes and runs programs in every language this Mac has (Python, JavaScript, TypeScript, C, C++, Objective-C, Swift, Java, Ruby, PHP, Perl, Bash, zsh, SQL, Tcl, awk, Go, Rust, Kotlin, Lua, R, Julia, Haskell: `brew install go rust kotlin lua r julia ghc` adds the last seven; the installed ones are found in the background when the server starts) inside macOS's own sandbox (Seatbelt): no network, nothing readable in the home folder (so not `.env` or her data), writes only in a temporary folder that is deleted afterwards, and limits on time, CPU, memory, processes and output. |
+| Any language | `server/coderun.js` | He writes and runs programs in every language this Mac has (Python, JavaScript, TypeScript, C, C++, Objective-C, Swift, Java, Ruby, PHP, Perl, Bash, zsh, SQL, Tcl, awk, Go, Rust, Kotlin, Lua, R, Julia, Haskell: `brew install go rust kotlin lua r julia ghc` adds the last seven; the installed ones are found in the background when the server starts) inside macOS's own sandbox (Seatbelt; bubblewrap on a Linux server, without Objective-C and Swift): no network, nothing readable in the home folder (so not `.env` or her data), writes only in a temporary folder that is deleted afterwards, and limits on time, CPU, memory, processes and output. |
 | Show, not just tell | `server/media.js`, `public/js/media-ui.js` | In typed chat and in voice he can put things on her screen: code he ran with its output (`run_code`), code to use elsewhere (`show_code`), pictures from the image model and changes to them (`draw_picture`), and graphics he writes himself (`show_graphic`: an SVG diagram or chart, shown as an image, or a small interactive HTML page in a locked frame that only runs while on screen). They appear on the conversation card and in the whole conversation, with syntax colouring and a copy button; each is a line of the history (`data/media/`), so he can refer back to it. |
 | Her pictures | `server/media.js`, `public/js/app.js` | She can send him pictures: the picture button by the typing box (several at once, up to six), pasting (Cmd/Ctrl+V anywhere on a computer; on a phone the picture button offers "Paste a copied picture", read from the clipboard, because Android will not paste a picture into a text box), dropping files on the window, or the camera. Any picture in the viewer (his or hers) has Copy, which puts it on the clipboard as PNG. He looks closely (writing, numbers, small print) and works out sums from them with `run_code`. Her pictures are kept with her words in the conversation (`data/media/`, kind `photo`), and her last few (from the past two hours) go back to him with the next messages, so follow-up questions about them work. In voice they go into the live session the same way. |
 | The web | `server/web.js` | Google Search answers show their sources under the reply (tappable site names, real addresses looked up behind Google's redirect) and Google's search suggestions in a locked frame; in voice, Google gives what was searched but no site list, so a "Searched" card shows instead. `read_link` opens a page through the link-preview fetcher (public addresses only, every redirect checked) and gives him its readable text, with a page's structured recipe (ingredients and steps) first. `show_link` puts a link card on her screen after opening it, so a made-up address is never shown. |
@@ -223,7 +239,7 @@ whether the guard is active.
 | Projects | `server/projects.js`, `public/js/assist-ui.js` | Folders for the bigger things (a trip, a wedding, a course): while one is open, new chats, shared files, canvases and tasks go in it, he follows its own instructions, and he keeps short notes in it that he sees every time. Today > Projects; a chip in the chat shows which one is open. |
 | Modes and quizzes | `server/modes.js`, `server/study.js` | Modes she can ask for: cheeky, roast me (gentle), debate (he takes the other side), story (they make one up together) and study (he asks, she answers). A chip by his name shows the mode; a tap ends it, and it ends by itself after three quiet hours. Quiz cards come from a topic or a document she shares; cards she knows come back less and less often (1, 3, 7, 16, 35 days), cards she misses come back the same day. |
 | Web errands | `server/webagent.js` | For things a search cannot do (compare prices across shops, fill a basket, look something up behind a few clicks), he drives a hidden Chrome step by step, with a line by his name saying what he is doing. He stops and hands over before anything that pays, books, sends, signs in, signs up or asks for anything private, and he cannot reach addresses on the home network or download files. She gets a report card with what he found, screenshots and a link to carry on herself (her own sign-ins are not in his browser). At most six a day, one at a time, 20 steps, 4 minutes. |
-| Working on himself | `server/selfwork.js`, `server/selfbook.js`, `scripts/self-guard.mjs`, `public/js/self-ui.js` | He can change his own code (how he walks, sounds, talks, his screens), never the files that keep him and her safe. Each piece of work runs in a copy of his code (a git worktree) inside macOS's sandbox, with a test copy of him that reaches Google only through a gatekeeper with a small budget. Before she sees it, it must pass every test, start cleanly, talk at least as well as before (conversation checks, judged blind) and get a second look from a reviewer. She sees what he did in plain words, pictures, clips and recordings, and puts it in, tries it for a day (then he asks; it comes out by itself if something new goes wrong or she does not answer), asks for a change, or says no. Anything put in can be taken out again; a restart guard takes it out by itself if he does not come back well. He notices what to work on: problems in his log (kept across restarts, for a week and only since his code last changed), what keeps going wrong in typed chat and on calls (do-overs, "you got that wrong", "say that again", dropped calls, slow answers), and what she asked for three times that he could not do (offered as "Shall I try to teach myself?"). A fix must come with a check that fails on his code from before it (a test, or a case in `evals/talk-cases.json` that later conversation checks keep to). Work too big for one go comes as a plan of 2 to 5 steps for her yes, each put in before the next starts. His notebook (`data/self/notebook.json`, started with a few lessons about his own code) and his measuring tools make each piece of work quicker than the last. Night work (off by default) takes the top thing he noticed while she sleeps, within its own cap, and tells her in the morning. |
+| Working on himself | `server/selfwork.js`, `server/selfbook.js`, `scripts/self-guard.mjs`, `public/js/self-ui.js` | He can change his own code (how he walks, sounds, talks, his screens), never the files that keep him and her safe. Each piece of work runs in a copy of his code (a git worktree) inside his sandbox (macOS's own, or bubblewrap on a Linux server), with a test copy of him that reaches Google only through a gatekeeper with a small budget. Before she sees it, it must pass every test, start cleanly, talk at least as well as before (conversation checks, judged blind) and get a second look from a reviewer. She sees what he did in plain words, pictures, clips and recordings, and puts it in, tries it for a day (then he asks; it comes out by itself if something new goes wrong or she does not answer), asks for a change, or says no. Anything put in can be taken out again; a restart guard takes it out by itself if he does not come back well. He notices what to work on: problems in his log (kept across restarts, for a week and only since his code last changed), what keeps going wrong in typed chat and on calls (do-overs, "you got that wrong", "say that again", dropped calls, slow answers), and what she asked for three times that he could not do (offered as "Shall I try to teach myself?"). A fix must come with a check that fails on his code from before it (a test, or a case in `evals/talk-cases.json` that later conversation checks keep to). Work too big for one go comes as a plan of 2 to 5 steps for her yes, each put in before the next starts. His notebook (`data/self/notebook.json`, started with a few lessons about his own code) and his measuring tools make each piece of work quicker than the last. Night work (off by default) takes the top thing he noticed while she sleeps, within its own cap, and tells her in the morning. |
 | Trying again | `server/selfwork.js`, `server/selfideas.js`, `server/moments.js` | When work on himself does not work out, whatever the reason (checks he could not pass, its money or time ran out, a model that did not answer, a restart in the middle, he was busy), he tries again later and learns from what went wrong: half an hour later, then after 6 hours, a day, 3 days and a week, six tries in all; then he tells her. That holds for what she asked for, what he noticed, his own ideas, each step of a plan (the plan goes on instead of stopping), a finished change that would not go in (tried again, then built again on his code as it is now), one the restart guard or his watch took back out, and his checkups. A restart in the middle is not counted as a try unless it keeps happening. What she asks for while he is busy waits its turn and goes first. His scheduled self-work (at night, what he noticed, weekly ideas) runs again half an hour later when it fails. She hears the first time something did not work out and when he will try again, then nothing until it works or the last try did not. Working on himself shows what waits to be tried again. |
 | His own ideas | `server/selfideas.js`, `docs/building-on-me.md` | He wants to become better in every way, not only to fix what went wrong. Every few days he gives himself a checkup first: a piece of work that only looks (it cannot change anything), with clips of himself standing, talking and walking, a couple of recordings of his voice, a few messages to a copy of himself compared with how she really talks to him, his screens at both sizes and his log; he scores each area (body, face, voice, how he talks, mind, abilities, screens, reliability, improving himself) from 1 to 5 with the evidence. Once a week he also looks up what is new in AI and in companions on the web. Then he thinks of a list from all of it: the lowest scores first, what she asked for and he could not do, what keeps going wrong, her life and what would delight her, and what is new, checked against what he can already do, what changed in his code lately and what she said no to before. At least two ideas make him more alive, and a list covers at least four areas. A better way of working on himself that needs the files that keep his self-programming safe becomes a written proposal (`docs/proposals/`) for whoever looks after him. He decides on the list himself: nothing waits for her yes. She hears what he is going to build (a note, and on Working on himself, with his last checkup: scores, findings and pictures; a list he thought of at night is told in the morning, though he may start on it that night) and can say no to any he has not started yet; she can also just ask him for ideas, or for a checkup. (A switch on Working on himself, `selfIdeasAsk` in `data/config.json`, has him ask her first instead: then she says yes to all, some or none.) He builds them one at a time on his own, by the recipe in `docs/building-on-me.md` (the same one every ability so far was built by), with more room and deeper thinking than a fix: in the day only when she has not written to him for 20 minutes, at night if night work is on, and always leaving $2 of the day's budget for her. What he builds goes in by itself once it passes every check and the reviewer agrees, and he tells her (a switch turns that off: then he asks first). A change that touches logging in, her approvals or her privacy never goes in by itself: it waits for her yes; the files that keep his self-programming safe (the sandboxes, permissions, passkeys and the self-work code) he cannot change at all. Anything that went in can be taken out; if something new goes wrong after it, it comes out by itself. Work that fails is tried once more, then she hears about it. |
 | Her reactions to his replies | `server/reactions.js`, `public/js/talk-ui.js` | Under every reply in the chat: Loved it, or Not quite (then, if she likes, why: too long, not like you, wrong, missed the point, wrong tone). Every couple of hours after new ones the fast model turns them into up to six notes on how she likes him to talk, which go into his persona straight away; the reactions themselves (counts, reasons, the latest examples) go into his checkups and his ideas for himself. A reply that came in while the chat was open is found by its words. |
@@ -231,7 +247,7 @@ whether the guard is active.
 | His building money | `server/selfwork.js`, `server/config.js` | What working on himself may spend in a day (`budget.selfDailyUsd`, $3 by default, changed on Working on himself): every 'self' kind counts (his work, its test copy and calls, reviews, checkups, ideas, what is new). Whatever he spent, at least `budget.chatReserveUsd` ($1.50) of the day's budget stays for talking with her; a piece of work that would not fit is refused until tomorrow. |
 | His phone line | `server/phone.js`, `public/js/phone-ui.js` | Off until set up (see above). `phone_her`: when she asks, he texts her real phone (lists keep their lines) or rings it (Twilio's voice reads his words, then asks her to open the app; his own voice would need his server on the internet). A call he makes in the app that she does not answer in 3 minutes rings her real phone (8:00 to 21:00, unless she switched it off). Her texts to his number are fetched every minute and answered like typed messages, by text. Only ever her number; at most 3 calls and 12 texts a day. |
 | He knows your voice | `server/voiceid.js`, `server/live.js`, `public/js/phone-ui.js` | She reads four sentences once (16 seconds) in Settings; the Mac keeps a few numbers about her voice (12 mel-cepstral averages and spreads, her middle pitch and how much it moves), never the recording. In a voice chat each of her turns is compared with it; two turns in a row that clearly sound like someone else, and he is told quietly to be warm with them but keep her private things to himself until it sounds like her again. Made-up voices in the tests: men are told apart from her every time, a voice much like hers is not, noise makes it unsure (and unsure never warns him). |
-| Where she is | `server/location.js`, `public/js/where-ui.js` | Only with her OK (Settings > Where you are): her phone's position while the app is open (only the last one is kept), and/or her phone on the Wi-Fi of a place she picks (the Mac sees it answer on the home network, so this works with the app closed). Reminders for getting somewhere or leaving ("when I get home, remind me to…"), "near me" searches near where she is, and a note when it is time to leave for things in her calendar, with the travel time right now from Google Routes. |
+| Where she is | `server/location.js`, `public/js/where-ui.js` | Only with her OK (Settings > Where you are): her phone's position while the app is open (only the last one is kept), and/or her phone on the Wi-Fi of a place she picks (the computer he lives on sees it answer on the home network, so this works with the app closed; not when he lives on a server). Reminders for getting somewhere or leaving ("when I get home, remind me to…"), "near me" searches near where she is, and a note when it is time to leave for things in her calendar, with the travel time right now from Google Routes. |
 | People's days | `server/birthdays.js` | Birthdays and anniversaries from his map of her life and, if she brings them in, her Google Contacts (names and birthdays only). A week before, a note offering gift ideas; on the day, one offering to help write a message (one tap asks him); coming ones in her morning briefing. Reminders only for people close to her and contacts she starred, unless she turns on all of them. |
 | Spending | `server/spending.js` | Receipts she shows him (a photo, or the camera on a call) and things she tells him she spent, one line each (where, when, how much, what kind). Totals by kind with a chart for a week, a month or a year; all of it as a Google Sheet on request. |
 | Google Tasks and Photos | `server/gtasks.js`, `server/photos.js` | One of her lists (her to-do list) kept in step with Google Tasks both ways. "From Google Photos" on the picture button opens Google's own picker: he only ever gets the photos she picks, and the session is deleted at once. |
@@ -261,9 +277,9 @@ He asks for: reading her email, writing drafts (`gmail.compose`; he never sends)
 
 ## Safety rails
 
-- **Her approval**: new skills, new versions and self-repairs wait in review; she tries them, then keeps them, asks for changes, or says no.
+- **Her approval**: new skills, new versions and self-repairs wait in review; she tries them, then keeps them, asks for changes, or says no. His own ideas for himself go ahead without asking (she hears what he is building, can say no to any he has not started, and can take out any that went in), but never a change that touches logging in, her approvals or her privacy: that waits for her yes.
 - **Sandboxed code**: skill screens have no network, cookies or storage of their own; abilities have no imports, network or timers. Drawings he makes for himself are filtered to plain shapes.
-- **Protected core**: in the workshop the bear only writes a skill's own files, never his memory, other skills or the workshop. When he works on his own code, it is in a sandboxed copy; the files that keep him and her safe (passkeys, the sandboxes, skill permissions, the checks on her data, and his self-work itself) cannot be changed, and nothing goes in without her yes.
+- **Protected core**: in the workshop the bear only writes a skill's own files, never his memory, other skills or the workshop. When he works on his own code, it is in a sandboxed copy; the files that keep him and her safe (passkeys, the sandboxes, skill permissions, the checks on her data, and his self-work itself) cannot be changed, and nothing goes in without passing every check (and, for what she asked for or what touches her safety, her yes).
 - **Budget**: a daily cap ($5) and a per-build cap ($2.50), both editable in Settings. Proactive extras (good mornings, ideas, outfits, repairs) stop when the day's budget runs low. Spending figures are estimates from token counts; Google's bill is the real number.
 - **Not pushy**: at most one check-in every three days and only after a few quiet days, one idea a week, nothing built without a yes. Every proactive behaviour has its own switch in Settings.
 - **Memory hygiene**: he refuses to store passwords, card numbers or keys.
@@ -280,7 +296,9 @@ Everything lives in `data/` (git-ignored): `config.json`, `memory/`, `skills/<id
 `trivia.json`, `skill-rations.json`, `skill-speech.json` + `speech-cache/`, `signals.json` (anonymous app-use counts),
 `library/` + `library-state.json`, `prepared.json`, `art.json`, `timers.json`, `research.json` (reports per day), `version.json` (his version and what's new),
 `protocol.json`, `aware.json`, `home.json` (the Hue bridge key, chmod 600), `tasks.json`, `briefing.json`, `canvas/`, `projects.json`, `mode.json`,
-`study.json` (quiz cards), `webagent.json` (errands per day), `location.json` (her places, place reminders, her last position, her phone on the Wi-Fi), `birthdays.json`, `spending.json`, `gtasks.json`, `practice.json`, `self/ideas.json` (his ideas for himself and how each went), `reactions.json` (her reactions to his replies and what he learned from them), `usage-counts.json` (what she uses, per day), `phone.json` (calls and texts per day, texts already seen), `voiceprint.json` (a few numbers about her voice), `setup.json`, `offsite.json` (the backup key, chmod 600, never copied), `cooking.json`, `onthisday.json`, `opening/` (the opening-night photos, his recorded lines and the music; never copied into the repo or the site), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
+`study.json` (quiz cards), `webagent.json` (errands per day), `location.json` (her places, place reminders, her last position, her phone on the Wi-Fi), `birthdays.json`, `spending.json`, `gtasks.json`, `practice.json`, `self/ideas.json` (his ideas for himself and how each went), `reactions.json` (her reactions to his replies and what he learned from them), `usage-counts.json` (what she uses, per day), `phone.json` (calls and texts per day, texts already seen), `voiceprint.json` (a few numbers about her voice), `setup.json`, `offsite.json` (the backup key, chmod 600, never copied), `cooking.json`, `onthisday.json`, `opening/` (the opening-night photos and film, his recorded lines, the music and their song, and `memories.json` with the labels, the curtain call's card and the programme's credit; never copied into the repo or the site), `codes.json` (only fingerprints of the codes, chmod 600), `google.json` (Google's sign-in tokens, chmod 600), `hello.json` (his last hello), `hisday.json` (his own life between conversations), `lists.json` (her lists), `media/` (code, pictures and graphics he showed in the chat, and his songs and videos), `studio.json` (songs and videos per day), `youtube.json` (YouTube videos he watched, so one watched again is still one card), `proactive.json` (when his routines and scheduled jobs last ran), `demo-voice.json` (the public demo's spoken replies today), `skills/<id>/storage-history/`, and `secret` (signs frame links and the login cookie).
+
+Each person with a code of their own (not the original bear) has their own bear's folder in `people/<id>/` (git-ignored, chmod 700), with a `data/` of its own laid out the same way.
 
 ## Debugging
 

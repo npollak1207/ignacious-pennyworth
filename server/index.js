@@ -1352,8 +1352,8 @@ ${urls.map((u) => `<p><a class="btn" href="${e(u)}">${e(u)}</a></p>`).join('')}
 }
 
 // ---------- anywhere: the Cloudflare tunnel (tunnel.js, `npm run tunnel`) ----------
-// Its own port, on this Mac only: cloudflared relays the public address here. Nothing gets past this without
-// Cloudflare Access's signed sign-in (then the passphrase, as everywhere).
+// Its own port, on this computer only: cloudflared relays the public address here. Nothing gets past it without a
+// code fit for the internet, and Cloudflare Access's signed sign-in first when Access is on.
 if (publicHost() && !INSTANCE) {
   if (!PASS && !codesOn()) log('BEAR_PUBLIC_HOST is set but there is no code (npm run code), so nothing could log in from there. The tunnel port stays closed.');
   else {
