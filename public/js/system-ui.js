@@ -291,10 +291,11 @@ export function setupSystem(app) {
       } catch {}
     }
     readyFn();
-    // an update this screen has not seen yet (the very first time: only a recent one)
+    // an update this screen has not seen yet
     const up = status.lastUpgrade;
     const seen = localStorage.getItem(SEEN_V);
-    if (up && up.version !== seen && (seen || Date.now() - up.at < 7 * 86400_000)) setTimeout(() => upgrade(up), cold ? 2600 : 900);
+    // (a phone or computer that has never seen him has nothing to be updated from: it just notes where he is)
+    if (up && seen && up.version !== seen) setTimeout(() => upgrade(up), cold ? 2600 : 900);
     else if (up && !seen) localStorage.setItem(SEEN_V, up.version);
     if (r.fresh) setTimeout(() => file(r.fresh), up && up.version !== seen ? 9000 : 3200);
   })();
