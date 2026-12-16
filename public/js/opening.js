@@ -66,6 +66,30 @@ const smooth = (a, b, t) => {
 const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // a little smooth wobble for the lantern's flicker
+// Where the last phrase of a recorded line starts (after its last pause of a third of a second or more), in
+// seconds, or null: "Ignacious Pennyworth the Third. ... At your service." gives where "At your service" starts.
+function lastPhrase(buf) {
+  if (!buf) return null;
+  const d = buf.getChannelData(0);
+  const w = Math.round(buf.sampleRate * 0.02);
+  const quiet = [];
+  for (let i = 0; i + w <= d.length; i += w) {
+    let e = 0;
+    for (let j = i; j < i + w; j++) e += d[j] * d[j];
+    quiet.push(Math.sqrt(e / w) < 0.008);
+  }
+  // the last run of quiet windows (not the silence at the end) at least 0.34 s long
+  let k = quiet.length - 1;
+  while (k > 0 && quiet[k]) k--;
+  for (let end = k; end > 0; end--) {
+    if (!quiet[end]) continue;
+    let start = end;
+    while (start > 0 && quiet[start - 1]) start--;
+    if ((end - start + 1) * 0.02 >= 0.34 && start > 0) return (end + 1) * 0.02;
+    end = start;
+  }
+  return null;
+}
 const noise = (t, k) => Math.sin(t * 1.7 + k) * 0.5 + Math.sin(t * 3.1 + k * 2.3) * 0.3 + Math.sin(t * 7.9 + k * 0.7) * 0.2;
 
 // the show's (and the programme's) stylesheet, once
@@ -350,6 +374,7 @@ class Show {
       const dur = l.buf ? l.buf.duration : l.seconds || clamp(0.07 * l.text.length + 0.9, 1.8, 6.5);
       l.at = Math.max(this.lineWant(l.id) ?? end + 0.3, end + 0.3);
       l.dur = dur;
+      l.phrase = lastPhrase(l.buf);
       end = l.at + dur;
     }
     this.lines = lines;
@@ -820,6 +845,7 @@ class Show {
     const at = (id, d = 0) => (L[id] ? L[id].at + d : null);
     const end = (id, d = 0) => (L[id] ? L[id].at + L[id].dur + d : null);
     const C = this.cc || {};
+    const bowAt = L.intro?.phrase ? Math.max(0.6, L.intro.phrase - 0.25) : Math.max(1.2, (L.intro?.dur || 4) * 0.42);
     const list = [
       [CUE.curtain + 0.3, 'z-curtain', () => this.buzz([14, 70, 14])],
       [CUE.beam, 'z-beam', () => this.buzz([6, 60, 6, 60, 12])],
@@ -828,9 +854,9 @@ class Show {
       [at('wake'), 'l-wake', mood('surprised', 3000)],
       [at('hello'), 'l-hello', () => (b()?.setMood('happy', 4000), b()?.act('wave'))],
       [at('intro', 0.3), 'l-intro', mood('proud', 6000)],
-      // "At your service": a bow
-      [at('intro', Math.max(1.2, (L.intro?.dur || 4) * 0.42)), 'l-bow', () => b()?.act('bow')],
-      [at('intro', Math.max(1.2, (L.intro?.dur || 4) * 0.42) + 2.7), 'l-intro2', () => b()?.burst?.('sparkle', 8)],
+      // "At your service": a bow (as that last phrase of his line starts, where his recording says it does)
+      [at('intro', bowAt), 'l-bow', () => b()?.act('bow')],
+      [at('intro', bowAt + 2.7), 'l-intro2', () => b()?.burst?.('sparkle', 8)],
       // "made me": a paw on his heart
       [at('made'), 'l-made', mood('love', 0)],
       [at('made', Math.min(1.4, (L.made?.dur || 4) * 0.3)), 'l-heart', () => b()?.act('heart')],
