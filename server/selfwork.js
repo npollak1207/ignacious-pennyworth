@@ -2099,7 +2099,7 @@ function tryLater(j, { restart = false } = {}) {
   if (tries >= TRIES) return false;
   const ranOut = /ran out of budget/.test(j.summary || '');
   const wait = restart && restarts <= 3 ? RESTART_WAIT_MS : againWait(tries);
-  queueAgain({ goal: j.baseGoal || j.goal, origin: j.origin, what: j.what, capUsd: j.capUsd ? Math.min(+(j.capUsd * (ranOut ? 1.5 : 1)).toFixed(2), 10) : undefined, noticedKey: j.noticedKey, noticedSig: j.noticedSig, tries, lastTry: j.summary, restarts, wait, from: j.id });
+  queueAgain({ goal: j.baseGoal || j.goal, origin: j.origin, what: j.what, capUsd: j.capUsd ? Math.min(+(j.capUsd * (ranOut ? 1.5 : 1)).toFixed(2), 10) : undefined, noticedKey: j.noticedKey, noticedSig: j.noticedSig, tries, lastTry: j.error ? `${j.summary} (${j.error})` : j.summary, restarts, wait, from: j.id });
   j.again = { at: Date.now() + wait, n: tries };
   return true;
 }
@@ -2208,6 +2208,15 @@ export function reviseJob(id, note) {
   launch(j);
   return { ok: true, started: true, job: publicJob(j) };
 }
+// What stopped him, in words for her: never Google's raw error (a block of JSON) in a note on her screen.
+export function plainError(e) {
+  const m = String(e?.message ?? e ?? '');
+  if (/prepayment|credits? (are|is) (depleted|exhausted)|billing|\b402\b/i.test(m)) return 'My allowance with Google for thinking had run out.';
+  if (/\b429\b|quota|rate.?limit|resource.?exhausted/i.test(m)) return 'Google asked me to slow down for a while.';
+  if (/\b50[0234]\b|unavailable|overloaded|timed? ?out|ETIMEDOUT|ECONNRESET|ENOTFOUND|fetch failed|socket hang up/i.test(m)) return "Google's side was not answering.";
+  return 'Something went wrong on my side.';
+}
+
 function launch(j) {
   j.runStartUsd = j.usd || 0;
   j.runStarted = Date.now();
@@ -2217,7 +2226,9 @@ function launch(j) {
   run(j)
     .catch((e) => {
       j.status = 'failed';
-      j.summary = `Something went wrong: ${clip(e.message, 300)}`;
+      // for her, in plain words; the error itself stays in the log and (j.error) in what he learns from
+      j.summary = plainError(e);
+      j.error = clip(e.message, 300);
       log('working on myself failed', e.stack || e.message);
     })
     .finally(async () => {
@@ -2668,7 +2679,7 @@ function stepEnded(j, { restart = false } = {}) {
   if (!j.byHer && p.plan.state === 'going' && (s.tries || 1) < TRIES) {
     const wait = restart && s.restarts <= 3 ? RESTART_WAIT_MS : againWait(s.tries || 1);
     s.state = 'again';
-    if (!restart) s.lastTry = clip(j.summary || '', 500);
+    if (!restart) s.lastTry = clip(j.error ? `${j.summary} (${j.error})` : j.summary || '', 500);
     p.plan.next = j.step;
     p.plan.retryAt = Date.now() + wait;
     j.again = { at: p.plan.retryAt, n: s.tries || 1 };

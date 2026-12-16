@@ -92,3 +92,13 @@ test("with today's money for it used up, the next try waits a few hours", () => 
     updateConfig({ budget: { dailyUsd: 5, perBuildUsd: 0.05, selfDailyUsd: 2 } });
   }
 });
+
+test("what stopped him reads as plain words for her, never Google's raw error", () => {
+  const raw = (code, message) => new Error(JSON.stringify({ error: { code, message, status: 'X' } }));
+  assert.equal(sw.plainError(raw(402, 'Your prepayment credits are depleted.')), 'My allowance with Google for thinking had run out.');
+  assert.equal(sw.plainError(raw(429, 'Resource has been exhausted (e.g. check quota).')), 'Google asked me to slow down for a while.');
+  assert.equal(sw.plainError(raw(503, 'The model is overloaded.')), "Google's side was not answering.");
+  assert.equal(sw.plainError(new TypeError('fetch failed')), "Google's side was not answering.");
+  assert.equal(sw.plainError(new Error('x is not a function')), 'Something went wrong on my side.');
+  for (const e of [raw(402, 'a'), raw(500, 'b'), new Error('{"error":{"code":400}}')]) assert.doesNotMatch(sw.plainError(e), /[{}"]/);
+});
