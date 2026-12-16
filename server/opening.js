@@ -6,7 +6,8 @@
 // login like any other /api route:
 //   memories.json            the photos (id, file, aspect, focalPoint, warmTint) and two lines about them;
 //                            optional: film, song, and `card` (the curtain call's last card) and `maker` (the
-//                            programme's "Produced by")
+//                            programme's "Produced by"), and `message` ({ text }: surtitles for the message)
+//   message.m4a (or .mp3, .wav)  (optional) a few words in the maker's own voice, over the last card
 //   memories/<id>.webp       the photos themselves
 //   score.m4a (or .wav)      the music (scripts/opening-score.mjs makes it)
 //   voice/<line>.wav         his lines, recorded in his own voice (made here once Google can speak)
@@ -110,6 +111,18 @@ export function songFile() {
   return null;
 }
 
+// A message in the voice of the one who made him (recorded on a phone), played over the curtain call's last card.
+export function messageFile() {
+  for (const [f, mime] of [
+    ['message.m4a', 'audio/mp4'],
+    ['message.mp3', 'audio/mpeg'],
+    ['message.wav', 'audio/wav'],
+  ]) {
+    if (fs.existsSync(at(f))) return { file: at(f), name: f, mime };
+  }
+  return null;
+}
+
 export function scoreFile() {
   for (const [f, mime] of [
     ['score.m4a', 'audio/mp4'],
@@ -191,6 +204,7 @@ export function openingShow() {
   const score = scoreFile();
   const song = songFile();
   const fm = film();
+  const msg = messageFile();
   const v = (f) => {
     try {
       return Math.round(fs.statSync(f).mtimeMs).toString(36);
@@ -206,6 +220,7 @@ export function openingShow() {
     score: score ? `/api/opening/${score.name}?v=${v(score.file)}` : null,
     film: fm ? { ...fm, url: `/api/opening/memories/film.mp4?v=${v(at('memories', 'film.mp4'))}` } : null,
     song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, ...songTimes(memories()?.song) } : null,
+    message: msg ? { url: `/api/opening/${msg.name}?v=${v(msg.file)}`, text: words(memories()?.message?.text, 400) } : null,
     card: words(memories()?.card, 120),
     maker: words(memories()?.maker, 40),
     framed: !!state().framedAt,
@@ -246,7 +261,7 @@ export function openingFile(name) {
   if ((mm = /^memories\/([0-9]{2}_[a-z_]{2,24})\.webp$/.exec(name)) && SLOTS.includes(mm[1])) return { file: at('memories', `${mm[1]}.webp`), mime: 'image/webp' };
   if ((mm = /^voice\/([a-zA-Z]{2,16})\.wav$/.exec(name)) && LINE_ID.test(mm[1]) && LINES.some((l) => l.id === mm[1])) return { file: at('voice', `${mm[1]}.wav`), mime: 'audio/wav' };
   if (name === 'memories/film.mp4' && fs.existsSync(at('memories', 'film.mp4'))) return { file: at('memories', 'film.mp4'), mime: 'video/mp4' };
-  for (const s of [scoreFile(), songFile()]) if (s && name === s.name) return { file: s.file, mime: s.mime };
+  for (const s of [scoreFile(), songFile(), messageFile()]) if (s && name === s.name) return { file: s.file, mime: s.mime };
   return null;
 }
 

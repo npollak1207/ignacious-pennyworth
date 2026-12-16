@@ -219,3 +219,22 @@ test('the curtain call card, the programme credit and the song times: plain word
   fs.writeFileSync(path.join(dir, 'memories.json'), JSON.stringify(mem));
   assert.equal(json(await get('/api/opening/show')).card, '');
 });
+
+test('a message in the maker\'s own voice: only when the file is there, only behind the login', async () => {
+  const dir = path.join(srv.data, 'opening');
+  assert.equal(json(await get('/api/opening/show')).message, null);
+  assert.equal((await get('/api/opening/message.m4a')).status, 404);
+  fs.writeFileSync(path.join(dir, 'message.m4a'), Buffer.from('....ftypM4A message'));
+  const mem = JSON.parse(fs.readFileSync(path.join(dir, 'memories.json'), 'utf8'));
+  mem.message = { text: '  Hello   there  ' };
+  fs.writeFileSync(path.join(dir, 'memories.json'), JSON.stringify(mem));
+  const show = json(await get('/api/opening/show'));
+  assert.match(show.message.url, /^\/api\/opening\/message\.m4a\?v=/);
+  assert.equal(show.message.text, 'Hello there');
+  const r = await get('/api/opening/message.m4a');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'audio/mp4');
+  assert.equal((await get('/api/opening/message.m4a', { auth: false })).status, 401);
+  assert.equal((await get('/api/opening/message.mp3')).status, 404);
+  fs.rmSync(path.join(dir, 'message.m4a'));
+});

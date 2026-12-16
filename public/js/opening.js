@@ -9,7 +9,8 @@
 //                  watches with her from the front row
 //   IV  81 - 97    the last photo flies into a small brass frame on his shelf, where it stays; welcome home
 //   V   then       the curtain call: the curtain closes to applause and opens again for his bows; she can throw
-//                  roses onto the stage; a card from the one who made him; then the theatre goes and it is his room
+//                  roses onto the stage; a card from the one who made him (and, if there is one, a message in
+//                  their own voice); then the theatre goes and it is his room
 // It plays by itself once on each device while the server says it is due, and again from a long press on the
 // frame. ?opening plays it and changes nothing; &t=45 starts there; &still holds that moment (for screenshots).
 import { $, api } from './ui.js';
@@ -322,9 +323,10 @@ class Show {
         return null;
       }
     };
-    const [score, song, ...voices] = await Promise.all([decode(d.score), decode(d.song?.url), ...this.lines.map((l) => decode(l.url))]);
+    const [score, song, message, ...voices] = await Promise.all([decode(d.score), decode(d.song?.url), decode(d.message?.url), ...this.lines.map((l) => decode(l.url))]);
     this.score = score;
     this.song = song;
+    this.message = message;
     this.lines.forEach((l, i) => (l.buf = voices[i]));
     this.timeLines();
     // the theatre's own sounds (opening-sfx.js), made here, a little at a time so the ticket stays smooth
@@ -400,6 +402,15 @@ class Show {
         C.card += d * 0.6;
         C.rise += d;
         last += d;
+      }
+    }
+    // a message from the one who made him: over the last card, and the theatre waits for it to finish
+    if (this.message) {
+      C.msg = C.card + 1.8;
+      const need = C.msg + this.message.duration + 1.8;
+      if (need > C.rise) {
+        last += need - C.rise;
+        C.rise = need;
       }
     }
     this.cc = C;
@@ -726,6 +737,20 @@ class Show {
       this.app.audio.sources?.add(src);
       src.onended = () => this.app.audio.sources?.delete(src);
     }
+    // the message, in its own voice (not through his: his mouth does not move to it), the music stepping back
+    const C = this.cc || {};
+    if (this.message && C.msg !== undefined && from < C.msg + this.message.duration) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.message;
+      const mg = ctx.createGain();
+      mg.gain.value = 1;
+      src.connect(mg).connect(ctx.destination);
+      const start = Math.max(from, C.msg);
+      src.start(t0 + start, start - C.msg);
+      this.sources.push(src);
+      g.gain.setTargetAtTime(0.3, t0 + Math.max(start, C.msg - 0.4), 0.2);
+      g.gain.setTargetAtTime(0.9, t0 + C.msg + this.message.duration + 0.2, 0.5);
+    }
     this.theatreSounds(ctx, from, fadeAt);
   }
 
@@ -886,6 +911,7 @@ class Show {
       [C.bow2 ?? null, 'cc-bow2', () => (b()?.act('bow'), this.buzz(18))],
       [C.bow2 != null ? C.bow2 + 0.5 : null, 'cc-roses2', () => this.audienceRoses(2)],
       [C.bow2 != null ? C.bow2 + 2.8 : null, 'cc-heart', () => (b()?.setMood('love', 5000), b()?.act('heart'))],
+      [C.msg ?? null, 'cc-msg', () => this.data?.message?.text && this.say({ text: this.data.message.text, dur: this.message?.duration || 6, buf: null })],
       [this.outro || CUE.outro, 'outro', () => this.outroNow()],
       [(this.end || CUE.end) - 1.2, 'rest', () => ((this.gaze = null), b()?.setMood('happy', 5000), b()?.lookAt?.(null))],
     ].filter((e) => e[0] !== null && e[0] !== undefined);
