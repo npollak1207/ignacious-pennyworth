@@ -276,6 +276,13 @@ class Show {
   // the photos, the lines, the music (as bytes; decoded before she tears the ticket, so it starts at once)
   async load() {
     const d = await api('/api/opening/show');
+    // "Good morning" or "Good afternoon" by the clock on her phone, if he has those recorded ("Good evening"
+    // otherwise); it is still his hello, in its place in the show. (?opening&hour=9 tries one in a preview.)
+    const q = new URLSearchParams(location.search);
+    const h = this.preview && q.has('hour') ? +q.get('hour') : new Date().getHours();
+    const when = h >= 4 && h < 12 ? 'am' : h >= 12 && h < 17 ? 'pm' : null;
+    const g = when && (d.greetings || []).find((x) => x.when === when && x.url);
+    if (g) d.lines = d.lines.map((l) => (l.id === 'hello' ? { ...l, text: g.text, url: g.url, seconds: g.seconds } : l));
     this.data = d;
     for (const e of this.el.querySelectorAll('.op-her')) e.textContent = d.her || 'you';
     // the last card on the curtain: from the one who made him
@@ -612,6 +619,14 @@ class Show {
     if (this.begun) return;
     this.begun = true;
     this.el.classList.add('op-started');
+    // On an iPhone or iPad with the silent switch on, a page's sound is muted unless it says it is something to
+    // listen to (as a film is): for the show it says so, and afterwards it goes back to what it was (close()).
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        this.sessionWas = navigator.audioSession.type;
+        navigator.audioSession.type = 'playback';
+      }
+    } catch {}
     let ctx = null;
     try {
       ctx = await this.app.audio.ensure();
@@ -1356,6 +1371,9 @@ class Show {
   close(quick = false) {
     if (!this.active) return;
     this.active = false;
+    try {
+      if (this.sessionWas !== undefined) navigator.audioSession.type = this.sessionWas;
+    } catch {}
     // a few quiet minutes with him afterwards: no notes or offers popping up (notices.js waits)
     if (this.begun) this.app.quietUntil = performance.now() + QUIET_AFTER;
     cancelAnimationFrame(this.raf);

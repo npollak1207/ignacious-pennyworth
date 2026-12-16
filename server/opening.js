@@ -41,6 +41,14 @@ export const LINES = [
   { id: 'welcome', tone: 'love', text: "Welcome home, {her}. I'm so very glad it's you." },
 ];
 
+// Two more ways to say hello, chosen by the clock on her phone when the show plays: before noon, and from noon
+// until five ("Good evening" otherwise, and whenever one of these is not recorded). Recorded after the lines above,
+// and never waited for.
+export const GREETINGS = [
+  { id: 'helloAm', when: 'am', tone: 'happy', text: 'Good morning, {her}.' },
+  { id: 'helloPm', when: 'pm', tone: 'happy', text: 'Good afternoon, {her}.' },
+];
+
 // How every line is directed: on a little stage, opening night, for one person in the audience.
 export const DIRECTION = {
   scene: 'Opening night of his very first show, on a little stage, for the one person he loves most, sitting in the front row. The theatre is hushed and warm.',
@@ -134,12 +142,14 @@ export function scoreFile() {
   return null;
 }
 
-// The lines with her name and the photo lines filled in.
-export function lines() {
+// The lines with her name and the photo lines filled in (and the other greetings, the same way).
+export const lines = () => filled(LINES);
+export const greetings = () => filled(GREETINGS);
+function filled(base) {
   const c = config();
   const hooks = memories()?.scriptHooks || {};
   const own = readJSON(at('script.json'), null);
-  const list = Array.isArray(own?.lines) ? LINES.map((l) => ({ ...l, ...(own.lines.find((x) => x?.id === l.id) || {}), id: l.id })) : LINES;
+  const list = Array.isArray(own?.lines) ? base.map((l) => ({ ...l, ...(own.lines.find((x) => x?.id === l.id) || {}), id: l.id })) : base;
   const fill = (t) =>
     String(t || '')
       .replaceAll('{her}', c.herName || 'you')
@@ -147,7 +157,7 @@ export function lines() {
       .replaceAll('{B}', capital(sentence(hooks.sharedMemoryLineB)))
       .replace(/\s+/g, ' ')
       .trim();
-  return list.map((l) => ({ id: l.id, tone: l.tone, text: clip(fill(l.text), 300) })).filter((l) => l.text && !/\{[A-Za-z]+\}/.test(l.text));
+  return list.map((l) => ({ id: l.id, tone: l.tone, text: clip(fill(l.text), 300), ...(l.when ? { when: l.when } : {}) })).filter((l) => l.text && !/\{[A-Za-z]+\}/.test(l.text));
 }
 
 // A line's fingerprint: the words, the tone, his voice and accent. A changed one is recorded again.
@@ -162,7 +172,7 @@ function recorded() {
   const book = voiceBook().lines || {};
   const c = config();
   const out = {};
-  for (const l of lines()) {
+  for (const l of [...lines(), ...greetings()]) {
     const r = book[l.id];
     if (r && r.key === lineKey(l, c) && fs.existsSync(at('voice', `${l.id}.wav`))) out[l.id] = r;
   }
@@ -194,7 +204,11 @@ export function openingBrief() {
 }
 
 // Every line recorded in his voice as it reads now.
-export const voiced = () => Object.keys(recorded()).length === lines().length;
+// (the other greetings are not waited for)
+export const voiced = () => {
+  const r = recorded();
+  return lines().every((l) => r[l.id]);
+};
 
 // For the show itself.
 export function openingShow() {
@@ -217,6 +231,10 @@ export function openingShow() {
     bear: c.bearName || 'Ignacious',
     photos: photoList().map((p) => ({ ...p, url: `/api/opening/memories/${p.id}.webp?v=${v(at('memories', `${p.id}.webp`))}` })),
     lines: lines().map((l) => ({ id: l.id, text: l.text, tone: l.tone, url: rec[l.id] ? `/api/opening/voice/${l.id}.wav?v=${rec[l.id].key}` : null, seconds: rec[l.id]?.seconds ?? null })),
+    // only the recorded ones: the show picks one by her clock, or keeps "Good evening"
+    greetings: greetings()
+      .filter((l) => rec[l.id])
+      .map((l) => ({ id: l.id, when: l.when, text: l.text, tone: l.tone, url: `/api/opening/voice/${l.id}.wav?v=${rec[l.id].key}`, seconds: rec[l.id].seconds ?? null })),
     score: score ? `/api/opening/${score.name}?v=${v(score.file)}` : null,
     film: fm ? { ...fm, url: `/api/opening/memories/film.mp4?v=${v(at('memories', 'film.mp4'))}` } : null,
     song: song ? { url: `/api/opening/${song.name}?v=${v(song.file)}`, ...songTimes(memories()?.song) } : null,
@@ -259,7 +277,7 @@ export function openingFile(name) {
   if (!fs.existsSync(DIR())) return null;
   let mm;
   if ((mm = /^memories\/([0-9]{2}_[a-z_]{2,24})\.webp$/.exec(name)) && SLOTS.includes(mm[1])) return { file: at('memories', `${mm[1]}.webp`), mime: 'image/webp' };
-  if ((mm = /^voice\/([a-zA-Z]{2,16})\.wav$/.exec(name)) && LINE_ID.test(mm[1]) && LINES.some((l) => l.id === mm[1])) return { file: at('voice', `${mm[1]}.wav`), mime: 'audio/wav' };
+  if ((mm = /^voice\/([a-zA-Z]{2,16})\.wav$/.exec(name)) && LINE_ID.test(mm[1]) && [...LINES, ...GREETINGS].some((l) => l.id === mm[1])) return { file: at('voice', `${mm[1]}.wav`), mime: 'audio/wav' };
   if (name === 'memories/film.mp4' && fs.existsSync(at('memories', 'film.mp4'))) return { file: at('memories', 'film.mp4'), mime: 'video/mp4' };
   for (const s of [scoreFile(), songFile(), messageFile()]) if (s && name === s.name) return { file: s.file, mime: s.mime };
   return null;
@@ -293,7 +311,8 @@ export async function bakeVoice({ speak, force = false, onLine } = {}) {
     book.lines ||= {};
     const have = force ? {} : recorded();
     let done = 0;
-    const todo = lines().filter((l) => !have[l.id]);
+    // (his lines first: the show waits only for those)
+    const todo = [...lines(), ...greetings()].filter((l) => !have[l.id]);
     for (const l of todo) {
       const out = await speak(l.text, { tone: l.tone, scene: DIRECTION.scene, delivery: DIRECTION.delivery });
       const buf = Buffer.from(out.data, 'base64');
@@ -322,7 +341,8 @@ export function initOpening({ speak } = {}) {
   const tryNow = async () => {
     timer = null;
     if (!ready()) return;
-    if (lines().every((l) => recorded()[l.id])) return;
+    const rec = recorded();
+    if ([...lines(), ...greetings()].every((l) => rec[l.id])) return;
     try {
       const r = await bakeVoice({ speak });
       if (r.done) log('opening night: recorded', r.done, 'of his lines');

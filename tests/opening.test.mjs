@@ -144,7 +144,9 @@ test('his lines are recorded once, kept, and recorded again only when one change
       { cwd: REPO, env: { ...process.env, BEAR_DATA_DIR: srv.data } },
     ).toString();
   const first = JSON.parse(run());
-  assert.equal(first.calls, 9);
+  assert.equal(first.calls, 11, 'his nine lines, then good morning and good afternoon');
+  assert.deepEqual(first.said.slice(9).map(([t]) => t), ['Good morning, Sam.', 'Good afternoon, Sam.']);
+  assert.equal(first.show.length, 9);
   assert.ok(first.said.every(([, tone, scene, delivery]) => tone && scene && delivery), 'each line has its tone and the stage direction');
   assert.ok(first.show.every(([, url, secs]) => url && secs > 0.25));
   assert.equal(JSON.parse(run()).calls, 0, 'kept');
@@ -165,6 +167,19 @@ test('a recorded line is served as a WAV, the show points at it, and now it play
   assert.equal(r.status, 200);
   assert.equal(r.headers['content-type'], 'audio/wav');
   assert.equal(r.text.slice(0, 4), 'RIFF');
+  // good morning and good afternoon: served the same way, for the show to choose from by her clock
+  assert.deepEqual(show.greetings.map((g) => [g.id, g.when, g.text]), [['helloAm', 'am', 'Good morning, Sam.'], ['helloPm', 'pm', 'Good afternoon, Sam.']]);
+  const am = await get(show.greetings[0].url);
+  assert.equal(am.status, 200);
+  assert.equal(am.text.slice(0, 4), 'RIFF');
+  assert.equal((await get(show.greetings[0].url, { auth: false })).status, 401);
+  // and never waited for: without one, the show still plays by itself, and offers only what there is
+  const f = path.join(srv.data, 'opening', 'voice', 'helloAm.wav');
+  const keep = fs.readFileSync(f);
+  fs.rmSync(f);
+  assert.equal(json(await get('/api/state')).opening.due, true);
+  assert.deepEqual(json(await get('/api/opening/show')).greetings.map((g) => g.id), ['helloPm']);
+  fs.writeFileSync(f, keep);
 });
 
 test('labels, a few seconds of film and their song: in the show only when there, and only behind the login', async () => {

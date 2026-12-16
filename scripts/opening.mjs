@@ -38,6 +38,7 @@ try {
     console.log(`programme credit: ${show?.maker ? `"Produced by ${show.maker}, with love"` : '"Produced with love" ("maker" in memories.json)'}`);
     const rec = show ? show.lines.filter((l) => l.url).length : 0;
     console.log(`his lines recorded: ${rec} of ${show ? show.lines.length : 0}${rec < (show?.lines.length || 0) ? ' (until then the show has surtitles only)' : ''}`);
+    console.log(`good morning / good afternoon: ${show ? show.greetings.length : 0} of 2 recorded (by her clock; "Good evening" otherwise)`);
     const waits = s.armed && !s.withoutVoice && !voiced() ? ', once his lines are recorded' : '';
     console.log(`plays by itself: ${s.armed ? `yes${s.from ? `, from ${s.from}` : ''}${waits}` : 'no'}${openingBrief()?.due ? ' (due now)' : ''}`);
     console.log(`photo on his shelf: ${s.framedAt ? `since ${s.framedAt}` : 'not yet'}`);
