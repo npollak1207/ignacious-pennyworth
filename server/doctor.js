@@ -12,7 +12,7 @@ import { config } from './config.js';
 import * as skills from './skills.js';
 import { startBuild, onBuildEvent } from './builder.js';
 import { spendToday, quickText } from './gemini.js';
-import { history } from './memory.js';
+import { history, metHer } from './memory.js';
 import { deliver, routine, setChannel, inbox } from './moments.js';
 import { tasteBrief } from './taste.js';
 import { relevantLessons, addLesson } from './lessons.js';
@@ -154,7 +154,7 @@ routine('weekly-ideas', {
   everyDays: 7,
   days: [0], // Sundays
   // At most one proactive offer a week across everything (offers.js).
-  enabled: () => config().proactive?.ideas !== false && !spendToday().sleepy && canOffer(),
+  enabled: () => config().proactive?.ideas !== false && !spendToday().sleepy && canOffer() && metHer(),
   run: async () => {
     const c = config();
     const list = skills.listSkills().filter((s) => s.live || s.pending);

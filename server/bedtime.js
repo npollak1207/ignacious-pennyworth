@@ -4,7 +4,7 @@
 import { dataPath, readJSON, writeJSON, clip, log } from './util.js';
 import { config } from './config.js';
 import { parts, zonedToDate, addLocalDays } from './clock.js';
-import { history, diary } from './memory.js';
+import { history, diary, metHer } from './memory.js';
 import { spendToday } from './gemini.js';
 import { routine, deliver } from './moments.js';
 
@@ -86,7 +86,7 @@ export function bedtimeBrief() {
 routine('bedtime-nudge', {
   at: () => config().proactive?.bedtimeAt || '22:30',
   windowMin: 90,
-  enabled: () => config().proactive?.bedtime === true && !spendToday().sleepy && !bedtime().on,
+  enabled: () => config().proactive?.bedtime === true && !spendToday().sleepy && !bedtime().on && metHer(),
   run: async () => {
     await deliver({ kind: 'bedtime', text: 'Want a bedtime story tonight?' });
   },

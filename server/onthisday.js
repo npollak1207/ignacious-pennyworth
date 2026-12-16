@@ -4,7 +4,7 @@
 // the on_this_day tool gives him what happened that day). A switch in Settings turns the notes off.
 // data/onthisday.json: { on, lastAt, sent: [day keys] }.
 import { dataPath, readJSON, writeJSON, clip, log, noEmoji } from './util.js';
-import { history, diary } from './memory.js';
+import { history, diary, metHer } from './memory.js';
 import { reachedMilestones } from './milestones.js';
 import { getMedia } from './media.js';
 import { deliver, routine } from './moments.js';
@@ -143,5 +143,5 @@ export function runOnThisDayTool(name, args = {}) {
 }
 
 export function initOnThisDay() {
-  routine('on-this-day', { at: '18:30', windowMin: 180, enabled: () => load().on, run: () => onThisDay() });
+  routine('on-this-day', { at: '18:30', windowMin: 180, enabled: () => load().on && metHer(), run: () => onThisDay() });
 }

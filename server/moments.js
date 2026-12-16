@@ -8,7 +8,7 @@ import { dataPath, readJSON, writeJSON, id as newId, clip, log, noEmoji } from '
 import { config } from './config.js';
 import { parts, zonedToDate, addLocalDays, human, minutesOf, daysBetween } from './clock.js';
 import { quickText, spendToday } from './gemini.js';
-import { coreMemories, diary, history } from './memory.js';
+import { coreMemories, diary, history, metHer } from './memory.js';
 import * as skills from './skills.js';
 import { runAbility } from './abilities.js';
 import { weatherLine } from './weather.js';
@@ -267,6 +267,12 @@ export function routine(name, { at, windowMin = 120, everyDays = 1, days = null,
   routines.push({ name, at, windowMin, everyDays, days, enabled, run, retry });
 }
 
+// (for tests: would this routine run now, if its time had come?)
+export const routineOn = (name) => {
+  const r = routines.find((x) => x.name === name);
+  return r ? !!r.enabled() : null;
+};
+
 async function tick() {
   if (busy) return;
   busy = true;
@@ -366,7 +372,7 @@ It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long'
 routine('morning-hello', {
   at: () => pro().morningAt || '08:30',
   windowMin: 150,
-  enabled: () => pro().morning !== false && awake(),
+  enabled: () => pro().morning !== false && awake() && metHer(),
   run: async () => {
     // her morning briefing (briefing.js), when there is one today
     const brief = ch.briefingNote?.() || '';

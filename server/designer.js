@@ -14,6 +14,7 @@ import { parts } from './clock.js';
 import * as skills from './skills.js';
 import { onBuildEvent } from './builder.js';
 import { deliver, routine } from './moments.js';
+import { metHer } from './memory.js';
 import { tasteBrief } from './taste.js';
 
 const WARDROBE = dataPath('wardrobe.json');
@@ -223,7 +224,7 @@ export function occasionFor(date) {
 routine('wardrobe', {
   at: '07:00',
   windowMin: 14 * 60,
-  enabled: () => config().proactive?.outfits !== false && !spendToday().sleepy && !!chromePath(),
+  enabled: () => config().proactive?.outfits !== false && !spendToday().sleepy && !!chromePath() && metHer(),
   run: async () => {
     const occ = occasionFor(new Date());
     const w = wardrobe();

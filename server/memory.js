@@ -424,6 +424,9 @@ async function summarizeGroup(batch, category) {
 export function history() {
   return readJSON(HISTORY, []);
 }
+// Has she ever talked with him? Until she has, he sends nothing on his own (a "good morning" before they have
+// even met would be odd): the routines that write to her by themselves wait for it.
+export const metHer = () => history().some((t) => t.role === 'user');
 
 // Her typed messages may be long (a page of code, a long email to look over): kept whole, up to this.
 export const MAX_TYPED = 100_000;
