@@ -46,8 +46,8 @@ function firstConfig(user) {
   fs.chmodSync(bearDir(user.id), 0o700);
   if (fs.existsSync(f)) return;
   const c = config();
-  // (not for the public demo: where he lives would tell visitors where you live)
-  const start = Object.fromEntries(CARRY.filter((k) => c[k] !== undefined && c[k] !== null && !(user.role === 'demo' && k === 'location')).map((k) => [k, c[k]]));
+  // (not for the public demo: where he lives, or even his time zone, would tell visitors where you live)
+  const start = Object.fromEntries(CARRY.filter((k) => c[k] !== undefined && c[k] !== null && !(user.role === 'demo' && (k === 'location' || k === 'timezone'))).map((k) => [k, c[k]]));
   writeJSON(f, { ...start, herName: user.role === 'demo' ? 'friend' : user.name, pronoun: user.pronoun || 'she' });
 }
 
@@ -275,11 +275,12 @@ export function fromRouter(req) {
   return loop && got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
-// The demo keeps nothing for long: half an hour after its last visitor did something, it is wiped (all but its
-// settings, what it spent today and how much it spoke today, so its daily limits hold) and starts fresh.
-const DEMO_KEEP = new Set(['config.json', 'usage.json', 'demo-voice.json']);
+// The demo keeps nothing from one visitor to the next: each sign-in with its code wipes it (index.js), and so does
+// half an hour of quiet. All goes but what it spent and how much it spoke today, so its daily limits hold; its
+// settings too, so it always starts again from the original's practical ones.
+const DEMO_KEEP = new Set(['usage.json', 'demo-voice.json']);
 const DEMO_QUIET_MS = 30 * 60_000;
-export async function resetDemo(user) {
+export async function resetDemo(user, why = 'the demo was quiet for half an hour') {
   if (resetting.has(user.id)) return;
   resetting.add(user.id);
   try {
@@ -292,7 +293,7 @@ export async function resetDemo(user) {
       });
     const data = path.join(bearDir(user.id), 'data');
     if (fs.existsSync(data)) for (const f of fs.readdirSync(data)) if (!DEMO_KEEP.has(f)) fs.rmSync(path.join(data, f), { recursive: true, force: true });
-    log('bears: the demo was quiet for half an hour: wiped, and fresh again');
+    log(`bears: ${why}: the demo is wiped, and fresh again`);
   } finally {
     resetting.delete(user.id);
   }

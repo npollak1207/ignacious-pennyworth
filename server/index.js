@@ -33,8 +33,8 @@ import { initDecor, decorState, setDecor } from './decor.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
-import { codesOn, personOf, personById, personByCode, cookieFor, people as codePeople } from './codes.js';
-import { proxy as proxyToBear, proxyUpgrade, fromRouter, sync as syncBears, stopAll as stopBears, watchDemo } from './bears.js';
+import { codesOn, personOf, personById, personByCode, cookieFor, signOutAll, people as codePeople } from './codes.js';
+import { proxy as proxyToBear, proxyUpgrade, fromRouter, sync as syncBears, stopAll as stopBears, watchDemo, resetDemo, startBear } from './bears.js';
 import { TUNNEL_PORT, isTunnel, accessCheck, accessOn, refreshKeys, publicHost, startTunnelWatch, tunnelState } from './tunnel.js';
 import { applyKeepAwake, stopKeepAwake } from './awake.js';
 import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js';
@@ -472,12 +472,19 @@ async function route(req, res) {
     if (codesOn() && !INSTANCE) {
       const wait = loginWait(req);
       if (wait) return sendJSON(res, 429, { ok: false, error: `Too many wrong tries. Try again in ${Math.ceil(wait / 60000)} min.` }, { 'retry-after': String(Math.ceil(wait / 1000)) });
-      const who = personByCode(passphrase);
+      let who = personByCode(passphrase);
       if (!who) {
         loginFailed(req);
         return sendJSON(res, 401, { ok: false });
       }
       loginPlace(req).fails.length = 0;
+      if (who.role === 'demo') {
+        // A fresh demo for each visitor: wiped first, and whoever was in before is signed out (or they would see
+        // this visitor's chats, and this visitor theirs).
+        await resetDemo(who, 'someone signed in with the demo code');
+        who = signOutAll(who.id) || who;
+        startBear(who);
+      }
       log(`signed in: ${who.role === 'demo' ? 'the demo' : `${who.name}'s code`}`);
       return sendJSON(res, 200, { ok: true }, { 'set-cookie': cookieFor(who, isSecure(req)) });
     }

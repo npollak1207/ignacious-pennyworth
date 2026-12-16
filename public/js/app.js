@@ -1605,7 +1605,7 @@ function showLock() {
   };
   // A link with the code after # (like the demo's, on a website): it fills itself in. (What follows # never
   // reaches the server or its logs, and it is taken out of the address straight away.)
-  const code = /(?:^#|&)code=([A-Za-z0-9-]{12,20})(?:&|$)/.exec(location.hash)?.[1];
+  const code = /(?:^#|&)code=([A-Za-z0-9-]{4,20})(?:&|$)/.exec(location.hash)?.[1];
   if (code) {
     history.replaceState(null, '', location.pathname + location.search);
     $('#lockPass').value = code;

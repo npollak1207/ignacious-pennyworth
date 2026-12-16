@@ -2,8 +2,9 @@
 // with `npm run code`; or words of their own, --use "..."). Upper or lower case, spaces, dashes and accents never
 // matter when it is typed. One person's bear is this process itself, "the original": the bear who works on his own
 // code, so what he improves reaches everyone. Everyone else has a bear of their own (bears.js), with their own
-// chats, memories and settings; a demo code opens the public demo bear. Codes are kept only as keyed
-// fingerprints, in data/codes.json (chmod 600). Once there are codes, the passphrase opens nothing.
+// chats, memories and settings. The public demo's code is always the word "demo", so anyone can try him; each
+// sign-in with it starts a fresh demo and signs out whoever was in before (bears.js, index.js). Codes are kept only
+// as keyed fingerprints, in data/codes.json (chmod 600). Once there are codes, the passphrase opens nothing.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { dataPath, readJSON, writeJSON, sign, safeEqual, parseCookies } from './util.js';
@@ -46,6 +47,8 @@ export function newCode() {
   for (const b of crypto.randomBytes(12)) raw += ABC[b % 32];
   return raw.match(/.{4}/g).join('-');
 }
+// The public demo's code, always (anyone may know it: it opens a fresh demo and nothing else).
+export const DEMO_CODE = 'DEMO';
 // A code good enough to be typed on the open internet: 12 or more letters and digits. (The ones made here use only
 // ABC, so none can be misread; words someone chooses may use every letter.)
 export const goodCode = (c) => normCode(c).length >= 12;
@@ -59,7 +62,8 @@ export function personById(id) {
 }
 // Whose code is this? (every fingerprint is compared, so the time taken says nothing about which)
 export function personByCode(code) {
-  if (normCode(code).length < 12) return null;
+  const n = normCode(code);
+  if (n.length < 12 && n !== DEMO_CODE) return null;
   const f = fingerprint(code);
   let hit = null;
   for (const p of load().people) if (safeEqual(p.hash, f)) hit = p;
@@ -73,9 +77,11 @@ export function setCode(name, { code = null, role = null, pronoun = null } = {})
   if (!nm) throw new Error('Give the person a name.');
   if (role && !ROLES.has(role)) throw new Error(`role is one of: ${[...ROLES].join(', ')}`);
   if (pronoun && !PRONOUNS.has(pronoun)) throw new Error(`pronoun is one of: ${[...PRONOUNS].join(', ')}`);
-  const c = code ? String(code).trim().toUpperCase() : newCode();
-  if (!goodCode(c)) throw new Error('A code needs 12 or more letters or digits (case, spaces, dashes and accents do not count).');
   const s = structuredClone(load());
+  const had = s.people.find((x) => x.name.toLowerCase() === nm.toLowerCase());
+  const demo = role ? role === 'demo' : had?.role === 'demo';
+  const c = demo ? DEMO_CODE : code ? String(code).trim().toUpperCase() : newCode();
+  if (!demo && !goodCode(c)) throw new Error('A code needs 12 or more letters or digits (case, spaces, dashes and accents do not count).');
   if (s.people.some((p) => p.name.toLowerCase() !== nm.toLowerCase() && safeEqual(p.hash, fingerprint(c)))) throw new Error('Someone else already has that code.');
   let p = s.people.find((x) => x.name.toLowerCase() === nm.toLowerCase());
   if (!p) {
@@ -92,6 +98,15 @@ export function setCode(name, { code = null, role = null, pronoun = null } = {})
   p.gen = (p.gen || 0) + 1;
   save(s);
   return { person: view(p), code: c };
+}
+// Everyone signed in with this person's code is signed out; the code itself stays the same.
+export function signOutAll(id) {
+  const s = structuredClone(load());
+  const p = s.people.find((x) => x.id === id);
+  if (!p) return null;
+  p.gen = (p.gen || 0) + 1;
+  save(s);
+  return view(p);
 }
 export function removePerson(name) {
   const s = structuredClone(load());

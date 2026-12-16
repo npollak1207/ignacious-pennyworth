@@ -65,6 +65,8 @@ test('codes: each person gets one, and the address opens to the place for it', a
   assert.match(n, /Nick's own bear, with his own chats/);
   nick = { code: NICK };
   demo = { code: codeOf(code('Demo', '--demo')) };
+  assert.equal(demo.code, 'DEMO', 'the demo\'s code is always the word demo');
+  assert.throws(() => code('Someone', '--use', 'demo'), /12 or more/, 'nobody else may have a short code');
   assert.match(code('list'), /Sam {2}\(the original bear; she\)[\s\S]*Nick {2}\(a bear of their own; he\)[\s\S]*Demo {2}\(the public demo; they\)/);
   // (the codes themselves are not kept anywhere)
   const file = fs.readFileSync(path.join(srv.data, 'codes.json'), 'utf8');
@@ -168,6 +170,32 @@ test('the demo says it is the demo and keeps what is switched off switched off',
     const r = await via(p, { cookie: demo.cookie, method: m, body: m === 'POST' ? {} : undefined });
     assert.equal(r.status, 403, `${m} ${p}`);
   }
+});
+
+test('each sign-in with the demo code: a fresh demo, and whoever was in before is signed out', async () => {
+  const id = JSON.parse(fs.readFileSync(path.join(srv.data, 'codes.json'), 'utf8')).people.find((p) => p.role === 'demo').id;
+  const data = path.join(people, id, 'data');
+  // what the visitor before left behind: a chat, and (however it got there) another name in his settings
+  fs.mkdirSync(path.join(data, 'memory'), { recursive: true });
+  fs.writeFileSync(path.join(data, 'memory', 'history.json'), JSON.stringify([{ role: 'user', text: 'my secret plans', at: new Date().toISOString() }]));
+  const cfg = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8'));
+  assert.equal(cfg.herName, 'friend');
+  assert.equal(cfg.timezone, undefined, 'his time zone would tell visitors where she lives');
+  fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ ...cfg, herName: 'Bob' }));
+  const before = demo.cookie;
+  const d = await signIn(' demo ', '203.0.113.60');
+  assert.equal(d.status, 200, 'lower case, with spaces');
+  demo.cookie = cookieOf(d);
+  assert.equal((await via('/api/state', { cookie: before })).status, 401, 'the visitor before is signed out');
+  assert.ok(!fs.existsSync(path.join(data, 'memory', 'history.json')), 'their chat is gone');
+  const st = await until(async () => {
+    const x = await via('/api/state', { cookie: demo.cookie });
+    return x.status === 200 && x;
+  });
+  assert.ok(st, 'the fresh demo woke up');
+  assert.equal(st.json.demo, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).herName, 'friend', 'their name is gone too');
+  assert.match(srv.output(), /someone signed in with the demo code: the demo is wiped/);
 });
 
 test('a new code signs out the old one; wrong codes are counted per place; a removed code opens nothing', async () => {

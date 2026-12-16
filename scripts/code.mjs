@@ -5,7 +5,8 @@
 //        A new code signs out every device that used the old one. --original: theirs is the original bear (the
 //        one who works on his own code; there is one). --use: this code instead of a new one (12 or more letters
 //        or digits; case, spaces, dashes and accents do not matter when it is typed).
-//   npm run code -- <name> --demo     the public demo (wiped when quiet, small daily budget, some things off)
+//   npm run code -- <name> --demo     the public demo: its code is always "demo", and each sign-in with it starts a
+//                                      fresh demo and signs out whoever was in (small daily budget, some things off)
 //   npm run code -- list               who has a code (the codes themselves are not kept, only fingerprints)
 //   npm run code -- remove <name>      their code stops working (their bear's folder is kept in people/)
 // Restart him afterwards: `npm run server -- restart` on a server, `npm run autostart -- restart` on a Mac.
@@ -44,7 +45,7 @@ try {
     person.role === 'original'
       ? 'It opens the original bear (the one who works on his own code; what he improves reaches everyone).'
       : person.role === 'demo'
-        ? 'It opens the public demo: wiped when quiet, a small daily budget, and some things switched off.'
+        ? 'It opens the public demo: fresh for every sign-in (whoever was in before is signed out), a small daily budget, and some things switched off.'
         : `It opens ${person.name}'s own bear, with ${person.pronoun === 'he' ? 'his' : person.pronoun === 'they' ? 'their' : 'her'} own chats, memories and settings.`,
   );
   console.log('Lower case and without the dashes is fine too. Each phone or computer stays in for a year.');

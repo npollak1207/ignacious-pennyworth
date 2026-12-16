@@ -123,7 +123,9 @@ opens:
 - `npm run code -- Demo --demo`: the public demo, for visitors from a website. Anything that reaches the real
   world, changes him or keeps things is switched off (building, working on himself, messages, calendars, songs and
   videos, web errands, places, Google, backups, Settings); it has a $1 daily budget, speaks with his real voice 30
-  times a day and then writes, says it is a demo, and is wiped half an hour after its last visitor.
+  times a day and then writes, and says it is a demo. Its code is always `demo`: each sign-in with it wipes the
+  demo and signs out whoever was in before, so no visitor sees another's chats (it is also wiped half an hour after
+  its last visitor). It is not told where he lives, or his time zone.
 
 `npm run code -- list` shows who has one (only fingerprints of the codes are kept, in `data/codes.json`, chmod
 600); `npm run code -- <name>` again makes them a new code and signs out every device that used the old one;
