@@ -635,7 +635,9 @@ class Show {
     const wait = new Promise((r) => setTimeout(r, from ? 0 : 900));
     const tuning = setTimeout(() => this.el.classList.add('op-tuning'), 2200);
     try {
-      await Promise.race([this.loaded, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
+      // on a slow connection it waits ("The orchestra is tuning…") rather than start without his voice and the
+      // music: a show that starts late is better than a silent one; only after a minute and a half does it go on
+      await Promise.race([this.loaded, new Promise((_, no) => setTimeout(() => no(new Error('slow')), 90000))]);
     } catch {}
     await wait;
     clearTimeout(tuning);
