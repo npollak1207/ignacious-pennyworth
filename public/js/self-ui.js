@@ -35,6 +35,12 @@ const IDEA_SIZE = { small: 'Small', medium: 'Medium', large: 'Big: in steps' };
 const WHO = { idea: 'His own idea', her: 'You asked for it', noticed: 'He noticed it', night: 'He noticed it, worked on at night', wish: 'You kept asking for it', plan: 'A step of a plan', checkup: 'From a checkup' };
 const AREA = { body: 'His body', face: 'His face', voice: 'His voice', talk: 'How he talks', mind: 'Cleverer', abilities: 'Something new', screens: 'Screens', reliability: 'Reliability', self: 'Improving himself' };
 const IDEA_STATE = { approved: 'Next up', working: 'Building it now', ready: 'Built, waiting for you', in: 'In', failed: 'Did not work out', out: 'Taken out again', discarded: 'You did not put it in' };
+// Capitalize the first letter of an auto-generated plan or job title (e.g. "teaching myself: keep a shopping list").
+export function formatPlanTitle(s) {
+  const t = String(s || '').trim();
+  return t ? t.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : '';
+}
+
 // "2 files changed, 18 insertions(+), 4 deletions(-)" -> "2 files, 18 lines added, 4 taken out"
 function plainStat(s) {
   const n = (re) => +(re.exec(s) || [])[1] || 0;
@@ -67,7 +73,7 @@ export class SelfWork {
     const rows = this.again
       .slice()
       .sort((a, b) => a.at - b.at)
-      .map((a) => `<li><div><b>${esc(a.what)}</b><span class="self-quiet">${a.tries ? `Did not work out ${a.tries === 1 ? 'once' : `${a.tries} times`}. ` : ''}He tries again ${esc(when(a.at))}.</span></div></li>`)
+      .map((a) => `<li><div><b>${esc(formatPlanTitle(a.what))}</b><span class="self-quiet">${a.tries ? `Did not work out ${a.tries === 1 ? 'once' : `${a.tries} times`}. ` : ''}He tries again ${esc(when(a.at))}.</span></div></li>`)
       .join('');
     return `<h3 class="self-h">He will try again</h3><ul class="self-past">${rows}</ul>`;
   }
@@ -342,7 +348,7 @@ export class SelfWork {
     const going = p.state === 'going';
     return `<article class="self-card plan" id="self-${j.id}">
       <p class="self-st">${icon('list')}${going ? 'Working through a plan' : 'A plan, for your yes'}</p>
-      <h3 class="self-goal">${esc(j.what || j.goal)}</h3>
+      <h3 class="self-goal">${esc(formatPlanTitle(j.what || j.goal))}</h3>
       ${j.origin === 'night' ? `<p class="self-quiet self-line">${icon('moon')}<span>He looked into this while you were asleep.</span></p>` : ''}
       ${p.why ? `<p class="self-her">${esc(p.why)}</p>` : ''}
       <ol class="self-steps">${p.steps.map((s, i) => `<li class="step-${esc(s.state || 'waiting')}"><b>${esc(s.title)}</b><span class="self-quiet">${esc(STEP[s.state] || s.state || '')}${going && p.next === i ? ' · starts as soon as he is free' : ''}</span></li>`).join('')}</ol>
@@ -405,7 +411,7 @@ export class SelfWork {
     const who = j.status !== 'applied' ? '' : `<span class="self-quiet">${esc(WHO[j.planOf ? 'plan' : j.origin] || '')}${j.applied?.auto ? ' · went in by itself' : ''}</span>`;
     const thumb = j.status === 'applied' && j.pictures?.length ? `<img class="built-pic" src="/api/self/${esc(j.id)}/picture/${j.pictures[0]}" alt="" loading="lazy">` : '';
     const plan = j.status === 'plan' && j.plan ? `<span class="self-quiet">${j.plan.state === 'done' ? 'Every step is in' : `Stopped after ${j.plan.steps.filter((s) => s.state === 'applied').length} of ${j.plan.steps.length} steps`}</span>` : '';
-    return `<li id="self-${j.id}"><div><b>${esc(j.title || j.what || j.goal)}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${plan}${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${forHer}${who}${uses}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}${thumb}</div>${
+    return `<li id="self-${j.id}"><div><b>${esc(formatPlanTitle(j.title || j.what || j.goal))}</b><span class="self-quiet">${esc(STATUS[j.status] || j.status)} · ${esc(ago(new Date(when).toISOString()))}</span>${plan}${j.origin === 'night' ? `<span class="self-quiet self-line">${icon('moon')}<span>Worked on at night</span></span>` : ''}${forHer}${who}${uses}${j.summary && j.status !== 'applied' ? `<span class="self-quiet">${esc(j.summary)}</span>` : ''}${watch}${impact}${thumb}</div>${
       j.status === 'applied' ? `<button type="button" class="ghost" data-undo="${j.id}">${icon('undo')}${j.used && !j.used.total ? 'Take it out' : 'Undo'}</button>` : ''
     }</li>`;
   }

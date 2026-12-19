@@ -791,6 +791,21 @@ button:disabled { opacity: .55; cursor: default; }
 /* With the typing box open, the notice and the camera bubble sit above it instead of over its buttons. */
 body:has(#typeBar:not(.hidden)) .notice { bottom: calc(180px + var(--safe-b)); }
 body:has(#typeBar:not(.hidden)) .cam-preview { bottom: calc(184px + var(--safe-b)); }
+/* On narrow screens (phones), keep the notice as a slim banner right above the dock, clear of the bear. */
+@media (max-width: 899px) {
+  #app > #notice { bottom: calc(104px + var(--safe-b)); width: min(94vw, 480px); gap: 10px; padding: 10px 10px 10px 12px; border-radius: 16px; }
+  #app > #notice .n-icon { width: 32px; height: 32px; }
+  #app > #notice .n-icon .ic { width: 16px; height: 16px; }
+  #app > #notice .n-kind { margin: 1px 0 3px; font-size: 9.5px; }
+  #app > #notice .n-body p { font-size: 14.5px; line-height: 1.34; }
+  #app > #notice .n-btns { margin-top: 7px; gap: 6px; }
+  #app > #notice .n-btns button { min-height: 36px; padding: 0 11px; font-size: 13px; border-radius: 9px; }
+  #app > #notice .n-btns .n-hear { min-width: 36px; padding: 0 8px; }
+  #app > #notice .n-pic { max-height: 96px; margin: 6px 0 2px; }
+  body:not(.chat-open):not(.decorating):has(#notice:not(.hidden)) .stage { padding-bottom: 138px; }
+  body:not(.chat-open):not(.decorating):has(#notice:not(.hidden)) .bear-box { width: min(70vw, calc((100dvh - 420px) * .82), 320px); }
+  body:not(.chat-open):not(.decorating):has(#notice:not(.hidden)) #bubble { height: 0; margin-top: 0; opacity: 0; pointer-events: none; overflow: hidden; }
+}
 /* Long words and addresses wrap instead of running off the card. */
 #bubble .said, .notice p { overflow-wrap: anywhere; }
 /* "Say 'Hey ...'" under the dock stays readable over the floor. */
@@ -991,7 +1006,7 @@ body.chat-open #bubble { visibility: hidden; }
 /* a phone: he stays in view above the chat */
 @media (max-width: 899px) {
   body.chat-open .top, body.chat-open .dock, body.chat-open .tray, body.chat-open .build-pill, body.chat-open .wake-hint { visibility: hidden; }
-  body.chat-open .bear-box { position: fixed; z-index: 3; top: calc(var(--safe-t) + 4px); left: 50%; transform: translateX(-50%); height: calc(var(--chat-top) - var(--safe-t) - 2px); width: auto; }
+  body.chat-open .bear-box { position: fixed; z-index: 3; top: calc(var(--safe-t) + 6px); left: 50%; transform: translateX(-50%); height: calc(var(--chat-top) - var(--safe-t) - 22px); width: auto; }
   .chat-sheet { align-items: flex-end; }
   .chat-sheet .sheet-card.talk-sheet { animation: up .3s var(--ease); box-shadow: 0 -10px 30px rgba(28,22,18,.18); }
 }
