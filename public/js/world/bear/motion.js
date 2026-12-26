@@ -318,14 +318,18 @@ export const CHOREO = {
 
 // Sustained poses for modes (layered under actions).
 export function modePose(mode, t, T, S) {
-  if (mode === 'listening') {
-    T.earFL -= 0.18;
-    T.earFR -= 0.18;
-    T.spinePitch += 0.05;
-    T.headRoll += 5 * DEG;
-    T.headPitch += 0.03;
-    T.eye = Math.max(T.eye, 1.04);
-    T.browY += 0.2;
+  if (mode === 'listening' || S.listening) {
+    const mic = S.herMic || 0;
+    const base = mode === 'listening' ? 1 : clamp(mic * 2, 0, 1);
+    T.earFL -= 0.18 * base + 0.1 * mic;
+    T.earFR -= 0.18 * base + 0.1 * mic;
+    T.earL -= 0.05 * mic;
+    T.earR -= 0.05 * mic;
+    T.spinePitch += 0.05 * base + 0.02 * mic;
+    T.headRoll += (5 * base + 3.5 * mic) * DEG;
+    T.headPitch += 0.03 * base + (S.listenNod || 0);
+    T.eye = Math.max(T.eye, 1.04 + 0.03 * mic);
+    T.browY += 0.2 * base + 0.1 * mic;
   } else if (mode === 'thinking') {
     arm(T, 'r', 1, { Raise: -0.2, Fwd: 1.42, Elb: 0.5, ElbS: -0.45, Twist: 0.5, WrP: 0.6 });
     arm(T, 'l', 0.8, { Raise: -0.1, Fwd: 0.75, Elb: 0.3, ElbS: -0.7, Twist: 0.5 });

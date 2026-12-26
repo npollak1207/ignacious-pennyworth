@@ -195,6 +195,13 @@ export class Bear3D {
     this.voiceAt = -10;
     this.levelS = 0;
     this.brightS = 0.5;
+    this.talkMix = 0;
+    this.visFading = false;
+    this.herVoiceLevel = 0;
+    this.herVoiceAt = -10;
+    this.herMic = 0;
+    this.listenNod = null;
+    this.nextListenNod = 2.5;
     this.lookFace = null; // [x, y] from lookAt(): tan(angle) / tan(30 deg), +x her right, +y down
     this.lookFaceT = -10;
     this.lookPtr = null; // [x, y] from lookAtPoint(): a pointer or a finger, wins over the face for 2 s
@@ -326,7 +333,10 @@ export class Bear3D {
   // mid ~500-2000 Hz, high ~2-6 kHz. Shapes the mouth (ah / ee / oo / closed) on top of voice().
   voiceBands(low, mid, high) {
     this.vis.set(low, mid, high, this.time);
-    if (low + mid + high > 0.06) this.voiceAt = this.time;
+    if (low + mid + high > 0.06) {
+      this.voiceAt = this.time;
+      this.visFading = true;
+    }
   }
 
   // Streaming transcript of what he is saying; cues gestures timed to the words. cps: a whole piece at once, as
@@ -346,14 +356,21 @@ export class Bear3D {
     this.listenActor.feed(text, this.time);
   }
 
-  // Her microphone level (0..1), every frame of a voice chat: he nods now and then when she pauses.
+  // Her microphone level (0..1), every frame of a voice chat: attentive listening pose and occasional slow nods.
   herVoice(level) {
-    if (!this.still) this.listenActor.level(level || 0, this.time);
+    const lv = clamp(+level || 0, 0, 1);
+    this.herVoiceLevel = lv;
+    if (lv > 0.025) this.herVoiceAt = this.time;
+    if (!this.still) this.listenActor.level(lv, this.time);
   }
 
-  // She started talking while he was speaking: he stops and gives her the floor.
+  // She started talking while he was speaking: he stops and gives her the floor, smoothly fading mouth weights.
   yieldTurn() {
     this.speechActor.clear();
+    this.voiceLevel = 0;
+    this.voiceAt = -10;
+    this.vis.set(0, 0, 0, this.time);
+    this.busyUntil = Math.max(this.busyUntil || 0, this.time + 0.5);
     if (!this.still) this.gesture('yieldT', { len: 1.0, arms: false });
   }
 
@@ -777,7 +794,28 @@ export class Bear3D {
       T.gx = this.glanceCam ? this.cam[0] : this.glance[0];
       T.gy = this.glanceCam ? this.cam[1] + 0.05 : this.glance[1];
     }
-    if (this.mode === 'listening' && !looking) {
+    const micHot = !still && t - this.herVoiceAt < 0.45 && !this.talking && this.mode !== 'sleepy';
+    const wasMic = this.herMic > 0.05;
+    const micTarget = micHot ? clamp(this.herVoiceLevel * 2.2, 0.25, 1) : 0;
+    this.herMic += (micTarget - this.herMic) * (1 - Math.exp(-dt / (micHot ? 0.09 : 0.32)));
+    if (!wasMic && this.herMic > 0.05 && !still) {
+      this.ch.earL.kick(-1.5);
+      this.ch.earR.kick(-1.5);
+    }
+    const listening = !still && !this.talking && this.mode !== 'sleepy' && (this.mode === 'listening' || this.herMic > 0.02);
+    if (micHot && t > this.nextListenNod && !this.actions.some((a) => a.name === 'mm')) {
+      this.listenNod = { start: t, len: rnd(0.95, 1.35), amp: rnd(0.045, 0.075) };
+      this.nextListenNod = t + rnd(3.2, 5.8);
+    }
+    S.listenNod = 0;
+    if (this.listenNod) {
+      const np = (t - this.listenNod.start) / this.listenNod.len;
+      if (np >= 1 || this.talking || this.mode === 'sleepy') this.listenNod = null;
+      else S.listenNod = this.listenNod.amp * Math.sin(Math.PI * smooth(np));
+    }
+    S.herMic = this.herMic;
+    S.listening = listening;
+    if (listening && !looking) {
       T.gx = this.cam[0];
       T.gy = this.cam[1] + 0.05;
     }
@@ -863,28 +901,33 @@ export class Bear3D {
       this.ch.rootYaw.x -= k;
     }
 
-    // --- voice: jaw from loudness, mouth width from brightness; smoothed so it never chatters
+    // --- voice: jaw from loudness, mouth width from brightness; smoothed and crossfaded on barge-in
     const talking = this.talking;
     const lv = talking ? clamp(this.voiceLevel * 1.5, 0, 1) : 0;
     const att = lv > this.levelS ? 1 - Math.exp(-dt / 0.035) : 1 - Math.exp(-dt / 0.09);
     this.levelS += (lv - this.levelS) * att;
     this.brightS += ((talking ? this.voiceBright : 0.5) - this.brightS) * (1 - Math.exp(-dt / 0.12));
-    if (talking || this.levelS > 0.01) {
-      if (this.vis.fresh(t)) {
+    this.talkMix += ((talking ? 1 : 0) - this.talkMix) * (1 - Math.exp(-dt / (talking ? 0.035 : 0.085)));
+    if (talking || this.talkMix > 0.005 || this.levelS > 0.005) {
+      const mix = this.talkMix;
+      const floor = clamp(this.levelS * 6, 0, 1);
+      if (this.vis.fresh(t) || this.visFading) {
         // mouth shapes from the voice's spectrum: ah (open), ee (wide, a little smile), oo (round), closed
         const v = this.vis;
         v.step(dt, this.levelS);
-        T.open = Math.max(T.open, 0.03 + v.open * 0.85);
-        T.wide = lerp(T.wide, v.wide, smooth(this.levelS * 4));
-        T.round = Math.max(T.round, v.round);
-        T.smile += v.smile;
+        T.open = Math.max(T.open, (0.03 * floor + v.open * 0.85) * mix);
+        T.wide = lerp(T.wide, v.wide, mix * smooth(Math.max(this.levelS * 4, mix * 0.6)));
+        T.round = Math.max(T.round, v.round * mix);
+        T.smile += v.smile * mix;
       } else {
-        T.open = Math.max(T.open, 0.05 + this.levelS * 0.72);
-        T.wide = lerp(T.wide, 0.82 + this.brightS * 0.5, smooth(this.levelS * 4));
+        T.open = Math.max(T.open, (0.05 * floor + this.levelS * 0.72) * mix);
+        T.wide = lerp(T.wide, 0.82 + this.brightS * 0.5, mix * smooth(Math.max(this.levelS * 4, mix * 0.6)));
       }
-      T.headPitch += this.levelS * 0.05 - 0.01;
-      T.headRoll += Math.sin(t * 2.1) * 0.025;
-      T.browY += this.levelS * 0.3;
+      T.headPitch += (this.levelS * 0.05 - 0.01 * floor) * mix;
+      T.headRoll += Math.sin(t * 2.1) * 0.025 * mix;
+      T.browY += this.levelS * 0.3 * mix;
+    } else {
+      this.visFading = false;
     }
 
     // --- eyes: open wider for surprise

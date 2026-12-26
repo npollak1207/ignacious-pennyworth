@@ -1537,6 +1537,7 @@ async function boot() {
       app.hush();
       app.discardAudio = true;
       app.muteUntil = 0;
+      app.bear.yieldTurn?.();
       app.bear.setMood('surprised', 1200);
       return;
     }

@@ -35,17 +35,43 @@ class Spring {
     this.z = zeta;
   }
   step(dt) {
-    const a = this.k * (this.t - this.x) - 2 * this.z * Math.sqrt(this.k) * this.v;
-    this.v += a * dt;
-    this.x += this.v * dt;
+    // Semi-implicit Euler sub-stepped so stiff springs (e.g. mouth open k=600) stay stable at 24-30 fps.
+    const w = Math.sqrt(this.k);
+    const n = Math.max(2, Math.ceil((dt * w) / 0.5));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      const a = this.k * (this.t - this.x) - 2 * this.z * w * this.v;
+      this.v += a * h;
+      this.x += this.v * h;
+    }
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.v)) {
+      this.x = this.t = Number.isFinite(this.t) ? this.t : 0;
+      this.v = 0;
+    }
     return this.x;
+  }
+  kick(dv) {
+    this.v += dv;
   }
 }
 
 const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (t) => {
+  t = clamp(t, 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const ease = (t) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(t, 0, 1));
 const bell = (t) => Math.sin(Math.PI * clamp(t, 0, 1));
+
+// Natural blink envelope (seconds): quick close (70 ms), brief hold (30 ms), softer open (140 ms).
+function blinkCurve(x) {
+  if (x < 0 || x > 0.24) return 0;
+  if (x < 0.07) return smooth(x / 0.07);
+  if (x < 0.1) return 1;
+  return 1 - smooth((x - 0.1) / 0.14);
+}
 
 function svgMarkup(uid) {
   const u = (s) => `${s}-${uid}`;
@@ -240,15 +266,18 @@ let uidCounter = 0;
 export class Bear {
   constructor(container, { fur = true } = {}) {
     this.uid = `b${++uidCounter}${Math.random().toString(36).slice(2, 6)}`;
+    this.container = container;
     container.innerHTML = svgMarkup(this.uid);
     this.svg = container.querySelector('svg');
     this.el = {};
     for (const n of this.svg.querySelectorAll('[data-p]')) this.el[n.dataset.p] = n;
     this.setFur(fur);
-    this.win = window;
+    this.win = container.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const now0 = this._now();
     const S = (v, k, z) => new Spring(v, k, z);
     this.s = {
       x: S(0, 90, 0.7), y: S(0, 140, 0.55), rot: S(0, 80, 0.6), sx: S(1, 160, 0.45), sy: S(1, 160, 0.45),
+      chest: S(0, 140, 0.7),
       tilt: S(0, 70, 0.6), nod: S(0, 120, 0.55), turn: S(0, 60, 0.8),
       gx: S(0, 160, 0.85), gy: S(0, 160, 0.85), eye: S(1, 150, 0.6),
       lidTL: S(0, 220, 0.9), lidTR: S(0, 220, 0.9), lidB: S(0.05, 120, 0.9),
@@ -261,26 +290,110 @@ export class Bear {
     this.moodUntil = 0;
     this.baseMood = 'neutral';
     this.mode = 'idle';
+    this.energy = 0.85;
+    this.breathPh = 0;
     this.actions = [];
     this.particles = [];
     this.voiceLevel = 0;
     this.voiceBright = 0.5;
-    this.voiceAt = 0;
+    this.voiceAt = -Infinity;
+    this.levelS = 0;
+    this.brightS = 0.5;
+    this.talkMix = 0;
+    this.vis = { b: [0, 0, 0], at: -Infinity, open: 0, wide: 1, smile: 0, active: false };
+    this.herVoiceLevel = 0;
+    this.herVoiceAt = -Infinity;
+    this.herMic = 0;
+    this.listenNod = null;
+    this.nextListenNod = now0 + 2500;
     this.look = null; // {x,y} in -1..1, null = wander
     this.lookAt_ = 0;
-    this.nextBlink = performance.now() + 1500;
+    this.blinkAt = -Infinity;
+    this.blinkDouble = false;
+    this.nextBlink = now0 + 1400;
     this.blink = 0;
     this.nextGlance = 0;
     this.glance = [0, 0];
-    this.nextTwitch = performance.now() + 4000;
+    this.nextTwitch = now0 + 4000;
     this.twitch = null;
-    this.nextIdle = performance.now() + 9000;
-    this.last = performance.now();
-    this.t0 = this.last;
+    this.shift = [0, 0, 0, 0];
+    this.nextShift = now0 + 4500;
+    this.fidget = null;
+    this.nextFidget = now0 + 4000;
+    this.nextIdle = now0 + 9000;
+    this.last = now0;
+    this.t0 = now0;
+    this.lastWake = now0;
+    this.lastDraw = 0;
     this.frameMs = 16;
+    this.onBattery = false;
+    this.paused = false;
+    this.hiddenByDoc = false;
+    this.hiddenByView = false;
+    this._attrCache = new WeakMap();
     this.running = true;
     this.loop = this.loop.bind(this);
+    if (typeof navigator !== 'undefined') {
+      navigator.getBattery?.()
+        .then((bat) => {
+          const upd = () => (this.onBattery = !bat.charging);
+          upd();
+          bat.addEventListener?.('chargingchange', upd);
+        })
+        .catch(() => {});
+    }
+    this._bindVisibility();
+    this._schedule();
+  }
+
+  _now() {
+    return this.win?.performance?.now?.() ?? performance.now();
+  }
+
+  _isHidden() {
+    return this.paused || this.hiddenByDoc || this.hiddenByView || !!this.win?.document?.hidden;
+  }
+
+  _schedule() {
+    if (!this.running || this.raf || this._isHidden() || !this.win?.requestAnimationFrame) return;
+    this.last = this._now();
     this.raf = this.win.requestAnimationFrame(this.loop);
+  }
+
+  _pauseLoop() {
+    if (this.raf && this.win?.cancelAnimationFrame) this.win.cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  _bindVisibility() {
+    const doc = this.win?.document;
+    this.hiddenByDoc = !!doc?.hidden;
+    if (doc?.addEventListener) {
+      this._onVis = () => {
+        this.hiddenByDoc = !!doc.hidden;
+        if (this.hiddenByDoc) this._pauseLoop();
+        else this._schedule();
+      };
+      doc.addEventListener('visibilitychange', this._onVis);
+    }
+    if (typeof this.win?.IntersectionObserver === 'function' && this.svg) {
+      this._io = new this.win.IntersectionObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        this.hiddenByView = !entry.isIntersecting;
+        if (this.hiddenByView) this._pauseLoop();
+        else this._schedule();
+      }, { threshold: 0 });
+      this._io.observe(this.svg);
+    }
+  }
+
+  _unbindVisibility() {
+    const doc = this.win?.document;
+    if (this._onVis && doc?.removeEventListener) doc.removeEventListener('visibilitychange', this._onVis);
+    this._onVis = null;
+    this._io?.disconnect?.();
+    this._io = null;
   }
 
   setFur(on) {
@@ -313,21 +426,32 @@ export class Bear {
 
   // Move the animation loop to another window (used by the floating picture-in-picture bear).
   setWindow(win) {
-    this.win.cancelAnimationFrame(this.raf);
+    this._pauseLoop();
+    this._unbindVisibility();
     this.win = win || window;
-    this.last = performance.now();
-    this.raf = this.win.requestAnimationFrame(this.loop);
+    this.hiddenByView = false;
+    this._bindVisibility();
+    this._schedule();
+  }
+
+  setPaused(on) {
+    this.paused = !!on;
+    if (this.paused) this._pauseLoop();
+    else this._schedule();
   }
 
   destroy() {
     this.running = false;
-    this.win.cancelAnimationFrame(this.raf);
+    this._pauseLoop();
+    this._unbindVisibility();
   }
 
   setMood(mood, holdMs = 7000) {
     if (!MOODS[mood]) return;
+    const now = this._now();
     this.mood = mood;
-    this.moodUntil = holdMs ? performance.now() + holdMs : Infinity;
+    this.moodUntil = holdMs ? now + holdMs : Infinity;
+    this.lastWake = now;
     if (mood === 'love') this.burst('heart', 3);
     if (mood === 'excited') this.burst('sparkle', 4);
     if (mood === 'surprised') this.act('bounce');
@@ -342,17 +466,29 @@ export class Bear {
     if (MOODS[mood]) this.baseMood = mood;
   }
 
+  setEnergy(e) {
+    if (!Number.isFinite(+e)) return;
+    this.energy = clamp(+e, 0.15, 1.1);
+  }
+
   setMode(mode) {
     if (mode === this.mode) return;
     this.mode = mode;
+    this.lastWake = this._now();
+    if (mode === 'listening') {
+      this.s.earL.kick(-16);
+      this.s.earR.kick(16);
+    }
   }
 
   act(name) {
     // (the 3D bear's stage gestures, in this drawing's own words)
     name = { bow: 'nod', heart: 'hug' }[name] || name;
     if (!ACTION_LEN[name]) return;
+    const now = this._now();
+    this.lastWake = now;
     this.actions = this.actions.filter((a) => a.name !== name);
-    this.actions.push({ name, start: performance.now(), len: ACTION_LEN[name] * 1000 });
+    this.actions.push({ name, start: now, len: ACTION_LEN[name] * 1000 });
     if (name === 'celebrate') this.burst('confetti', 26);
     if (name === 'hug') setTimeout(() => this.burst('heart', 5), 600);
     if (name === 'clap') setTimeout(() => this.burst('sparkle', 5), 500);
@@ -362,9 +498,30 @@ export class Bear {
 
   // Mouth from the voice: level 0..1 (loudness), bright 0..1 (more high frequencies = wider "ee" shapes).
   voice(level, bright = 0.5) {
-    this.voiceLevel = level;
-    this.voiceBright = bright;
-    if (level > 0.04) this.voiceAt = performance.now();
+    this.voiceLevel = clamp(+level || 0, 0, 1);
+    this.voiceBright = clamp(bright ?? 0.5, 0, 1);
+    if (level > 0.04) {
+      const now = this._now();
+      this.voiceAt = now;
+      this.lastWake = now;
+    }
+  }
+
+  // Loudness of his voice in three bands (0..1 each), matching Bear3D so barge-in crossfades smoothly here too.
+  voiceBands(low, mid, high) {
+    const l = clamp(+low || 0, 0, 1);
+    const m = clamp(+mid || 0, 0, 1);
+    const h = clamp(+high || 0, 0, 1);
+    this.vis.b[0] = l;
+    this.vis.b[1] = m;
+    this.vis.b[2] = h;
+    const now = this._now();
+    this.vis.at = now;
+    if (l + m + h > 0.06) {
+      this.voiceAt = now;
+      this.lastWake = now;
+      this.vis.active = true;
+    }
   }
 
   // x, y in -1..1 relative to the bear's face; null lets the eyes wander.
@@ -374,7 +531,7 @@ export class Bear {
       return;
     }
     this.look = [clamp(x, -1, 1), clamp(y, -1, 1)];
-    this.lookAt_ = performance.now();
+    this.lookAt_ = this._now();
   }
 
   // Converts a screen point to a look direction.
@@ -386,11 +543,28 @@ export class Bear {
     this.lookAt((clientX - fx) / (r.width * 0.9), (clientY - fy) / (r.height * 0.7));
   }
 
-  // The 3D bear's listening calls (bear3d.js). The drawn bear keeps it simple: he watches her type, and that is all.
+  // Listening cues matching the 3D bear: reacts to her microphone level and yields smoothly on barge-in.
   herWords() {}
-  herVoice() {}
-  yieldTurn() {}
-  expect() {}
+  herVoice(level) {
+    const lv = clamp(+level || 0, 0, 1);
+    this.herVoiceLevel = lv;
+    if (lv > 0.025) this.herVoiceAt = this._now();
+  }
+  yieldTurn() {
+    this.voiceLevel = 0;
+    this.voiceAt = -Infinity;
+    this.vis.b[0] = this.vis.b[1] = this.vis.b[2] = 0;
+    this.lastWake = this._now();
+    this.s.earL.kick(-12);
+    this.s.earR.kick(12);
+  }
+  expect() {
+    this.look = null;
+    this.glance = [0, 0];
+    this.nextGlance = this._now() + 2500;
+    this.s.earL.kick(-14);
+    this.s.earR.kick(14);
+  }
   typing(clientX, clientY) {
     this.lookAtPoint(clientX, clientY);
   }
@@ -399,7 +573,7 @@ export class Bear {
   }
 
   get talking() {
-    return performance.now() - this.voiceAt < 260;
+    return this._now() - this.voiceAt < 260;
   }
 
   burst(kind, n = 5) {
@@ -459,9 +633,16 @@ export class Bear {
 
   // ---------- the frame ----------
   loop(now) {
-    if (!this.running) return;
+    if (!this.running || this._isHidden()) {
+      this.raf = 0;
+      return;
+    }
     this.raf = this.win.requestAnimationFrame(this.loop);
-    const dt = clamp((now - this.last) / 1000, 0.001, 1 / 24);
+    const active = this.talking || this.talkMix > 0.01 || this.levelS > 0.01 || this.actions.length > 0 || this.particles.length > 0 || this.herMic > 0.02 || !!this.fidget || !!this.listenNod || now - this.lastWake < 2000;
+    const fps = active ? (this.onBattery ? 40 : 60) : (this.onBattery ? 24 : 30);
+    if (this.lastDraw && now - this.lastDraw < 1000 / fps - 3) return;
+    this.lastDraw = now;
+    const dt = clamp((now - this.last) / 1000, 0.001, 1 / 15);
     this.frameMs = this.frameMs * 0.95 + (now - this.last) * 0.05;
     this.last = now;
     const t = (now - this.t0) / 1000;
@@ -476,41 +657,92 @@ export class Bear {
     else if (this.mode === 'thinking' && this.mood === 'neutral') mood = MOODS.thinking;
     else if (this.bedtime && ['neutral', 'happy'].includes(this.mood)) mood = MOODS.drowsy;
 
+    // gentle chest breathing: asymmetric natural cycle, slower when sleepy/bedtime, fuller with excitement
+    const breathRate = this.mode === 'sleepy' ? 0.17 : this.mood === 'excited' ? 0.4 : this.bedtime ? 0.2 : 0.22 + 0.05 * Math.min(1, this.energy);
+    this.breathPh += dt * breathRate * Math.PI * 2;
+    const br = Math.pow(0.5 - 0.5 * Math.cos(this.breathPh), 1.3) * (this.mode === 'sleepy' ? 1.5 : 1);
+
+    // subtle weight shifts when idle (gentle asymmetric drift so he never looks frozen)
+    if (this.mode === 'idle' && !this.talking && !this.actions.length && now > this.nextShift) {
+      this.shift = [rnd(-4.2, 4.2), rnd(-1.6, 1.6), rnd(-2.0, 2.0), rnd(-0.16, 0.16)];
+      this.nextShift = now + rnd(6000, 12500);
+    } else if (this.mode !== 'idle') {
+      this.shift[0] *= 0.9;
+      this.shift[1] *= 0.9;
+      this.shift[2] *= 0.9;
+      this.shift[3] *= 0.9;
+    }
+
     // targets from mood
     const T = {
-      x: 0, y: 0, rot: Math.sin(t * 0.6) * 1.3, sx: 1, sy: 1 + Math.sin(t * (this.mode === 'sleepy' ? 1.1 : 1.7)) * 0.012,
-      tilt: mood.tilt || 0, nod: (mood.nod || 0) + Math.sin(t * 1.7) * 1.2, turn: 0,
+      x: this.shift[0] + Math.sin(t * 0.43) * 0.7,
+      y: 0,
+      rot: this.shift[1] + Math.sin(t * 0.55) * 1.1 + Math.sin(t * 0.29) * 0.4,
+      sx: 1,
+      sy: 1,
+      chest: br,
+      tilt: (mood.tilt || 0) + this.shift[2] + Math.sin(t * 0.37) * 0.6,
+      nod: (mood.nod || 0) - br * 1.1,
+      turn: this.shift[3],
       gx: 0, gy: 0, eye: mood.eye || 1,
       lidTL: mood.lidT || 0, lidTR: mood.lidT || 0, lidB: mood.lidB || 0,
       browY: mood.browY || 0, browTilt: mood.browTilt || 0, browAsym: mood.browAsym || 0,
       open: mood.open || 0, wide: mood.wide || 1, smile: mood.smile ?? 0.35, tongue: mood.tongue || 0, blush: mood.blush || 0.15,
       earL: -(mood.ears || 0), earR: mood.ears || 0,
-      armL: 18 + Math.sin(t * 1.7) * 1.5, armR: -18 - Math.sin(t * 1.7) * 1.5,
+      armL: 18 + br * 1.5, armR: -18 - br * 1.5,
       hat: this.mode === 'building' ? 1 : 0, cap: this.mode === 'sleepy' || this.bedtime ? 1 : 0, tool: 0,
     };
     if (mood.wink) T.lidTR = 1;
 
-    // gaze
+    // gaze (blink occasionally on large gaze jumps too)
+    const prevGx = s.gx.t;
     if (mood.gaze) [T.gx, T.gy] = mood.gaze;
     else if (this.look && now - this.lookAt_ < 4000) [T.gx, T.gy] = this.look;
     else {
       if (now > this.nextGlance) {
         this.glance = Math.random() < 0.45 ? [0, 0] : [rnd(-0.8, 0.8), rnd(-0.5, 0.5)];
-        this.nextGlance = now + rnd(1200, 3800);
+        this.nextGlance = now + rnd(1500, 4200);
       }
       [T.gx, T.gy] = this.glance;
     }
-    T.turn = T.gx * 0.6;
+    if (Math.abs(T.gx - prevGx) > 0.7 && now - this.blinkAt > 600) {
+      this.blinkAt = now;
+      this.blinkDouble = false;
+    }
+    T.turn += T.gx * 0.6;
 
-    // modes
-    if (this.mode === 'listening') {
-      T.earL -= 9;
-      T.earR += 9;
-      T.sy += 0.015;
-      T.eye = Math.max(T.eye, 1.05);
-      T.tilt += -5;
-      T.browY += 0.2;
-      if (!this.look) [T.gx, T.gy] = [0, 0.1];
+    // attentive listening state (mode === 'listening' OR active mic input from herVoice)
+    const micHot = now - this.herVoiceAt < 450 && !this.talking && this.mode !== 'sleepy';
+    const wasMic = this.herMic > 0.05;
+    const micTarget = micHot ? clamp(this.herVoiceLevel * 2.2, 0.25, 1) : 0;
+    this.herMic += (micTarget - this.herMic) * (1 - Math.exp(-dt / (micHot ? 0.09 : 0.3)));
+    if (!wasMic && this.herMic > 0.05) {
+      this.s.earL.kick(-14);
+      this.s.earR.kick(14);
+      this.lastWake = now;
+    }
+    const listening = !this.talking && this.mode !== 'sleepy' && (this.mode === 'listening' || this.herMic > 0.02);
+    if (micHot && now > this.nextListenNod && !this.actions.length) {
+      this.listenNod = { start: now, len: rnd(900, 1300), amp: rnd(4.5, 7) };
+      this.nextListenNod = now + rnd(3200, 5800);
+    }
+    if (listening) {
+      const base = this.mode === 'listening' ? 1 : clamp(this.herMic * 2, 0, 1);
+      const mic = this.herMic;
+      T.earL -= 9 * base + 4.5 * mic;
+      T.earR += 9 * base + 4.5 * mic;
+      T.sy += 0.015 * base;
+      T.eye = Math.max(T.eye, 1.05 + 0.03 * mic);
+      T.tilt += -(5 * base + 3.5 * mic);
+      T.browY += 0.2 * base + 0.1 * mic;
+      if (this.listenNod) {
+        const np = (now - this.listenNod.start) / this.listenNod.len;
+        if (np >= 1) this.listenNod = null;
+        else T.nod += this.listenNod.amp * Math.sin(Math.PI * smooth(np));
+      }
+      if (!this.look) [T.gx, T.gy] = [0, 0.08];
+    } else if (this.listenNod) {
+      this.listenNod = null;
     }
     if (this.mode === 'thinking') {
       if (Math.floor(t * 1.2) % 3 === 0 && !this._dotT) {
@@ -532,6 +764,32 @@ export class Bear {
         this._zT = Math.floor(t / 1.6);
         this.burst('z', 1);
       }
+    }
+
+    // subtle idle paw fidgets (occasional asymmetric paw tuck/shift without interrupting full actions)
+    if (this.mode === 'idle' && !this.talking && !this.actions.length) {
+      if (!this.fidget && now > this.nextFidget) {
+        this.fidget = {
+          side: Math.random() < 0.5 ? 'L' : 'R',
+          start: now,
+          len: rnd(850, 1250),
+          amp: rnd(6, 10) * (Math.random() < 0.5 ? 1 : -0.7),
+          double: Math.random() < 0.35,
+        };
+        this.nextFidget = now + rnd(4500, 10500);
+      }
+      if (this.fidget) {
+        const fp = (now - this.fidget.start) / this.fidget.len;
+        if (fp >= 1) this.fidget = null;
+        else {
+          const wave = this.fidget.double ? Math.sin(fp * Math.PI * 2) * bell(fp) : bell(fp);
+          if (this.fidget.side === 'L') T.armL += this.fidget.amp * wave;
+          else T.armR -= this.fidget.amp * wave;
+          T.tilt += (this.fidget.side === 'L' ? -1.4 : 1.4) * wave;
+        }
+      }
+    } else {
+      this.fidget = null;
     }
 
     // idle life: small random moments
@@ -656,23 +914,58 @@ export class Bear {
       }
     }
 
-    // talking: mouth follows the real audio
-    if (this.talking) {
-      const lv = clamp(this.voiceLevel * 1.6, 0, 1);
-      T.open = Math.max(T.open, 0.08 + lv * 0.7);
-      T.wide = 0.8 + this.voiceBright * 0.5;
-      T.nod += lv * 3.5;
-      T.tilt += Math.sin(t * 2.3) * 2;
-      T.browY += lv * 0.25;
+    // talking: mouth follows the real audio and smoothly crossfades back to idle on barge-in
+    const talking = this.talking;
+    const lvTarget = talking ? clamp(this.voiceLevel * 1.6, 0, 1) : 0;
+    const att = lvTarget > this.levelS ? 1 - Math.exp(-dt / 0.035) : 1 - Math.exp(-dt / 0.09);
+    this.levelS += (lvTarget - this.levelS) * att;
+    this.brightS += ((talking ? this.voiceBright : 0.5) - this.brightS) * (1 - Math.exp(-dt / 0.12));
+    this.talkMix += ((talking ? 1 : 0) - this.talkMix) * (1 - Math.exp(-dt / (talking ? 0.035 : 0.085)));
+    if (talking || this.talkMix > 0.005 || this.levelS > 0.005) {
+      const mix = this.talkMix;
+      const floor = clamp(this.levelS * 6, 0, 1);
+      let openTalk = (0.08 * floor + this.levelS * 0.7) * mix;
+      let wideTalk = 0.8 + this.brightS * 0.5;
+      if (this.vis.active) {
+        const [l, m, h] = this.vis.b;
+        const sum = l + m + h + 1e-3;
+        const voiced = sum > 0.06 ? clamp((sum - 0.06) / 0.2, 0, 1) : 0;
+        const tilt = (h - l) / sum;
+        const ee = clamp(tilt * 1.8, 0, 1) * voiced;
+        const oo = clamp(-tilt * 1.8 - 0.1, 0, 1) * voiced;
+        const kOpen = 1 - Math.exp(-dt / 0.05);
+        const kShape = 1 - Math.exp(-dt / 0.07);
+        const tOpen = this.levelS * (0.55 + 0.35 * (m / sum)) * (1 - 0.35 * ee);
+        const tWide = 1 + 0.3 * ee - 0.32 * oo;
+        this.vis.open += (tOpen - this.vis.open) * kOpen;
+        this.vis.wide += (tWide - this.vis.wide) * kShape;
+        this.vis.smile += (0.14 * ee - this.vis.smile) * kShape;
+        openTalk = (0.04 * floor + this.vis.open * 0.85) * mix;
+        wideTalk = this.vis.wide;
+        T.smile += this.vis.smile * mix;
+      }
+      T.open = Math.max(T.open, openTalk);
+      T.wide = lerp(T.wide, wideTalk, mix * smooth(Math.max(this.levelS * 4, mix * 0.6)));
+      T.nod += this.levelS * 3.5 * mix;
+      T.tilt += Math.sin(t * 2.3) * 2 * mix;
+      T.browY += this.levelS * 0.25 * mix;
+    } else if (this.vis.active) {
+      this.vis.active = false;
+      this.vis.open = 0;
+      this.vis.wide = 1;
+      this.vis.smile = 0;
     }
 
-    // blinking
+    // natural double-blinks
     if (now > this.nextBlink) {
-      this.blinkStart = now;
-      this.nextBlink = now + rnd(2200, 5600) * (Math.random() < 0.15 ? 0.25 : 1);
+      this.blinkAt = now;
+      this.blinkDouble = Math.random() < 0.18;
+      this.nextBlink = now + rnd(2400, 5800) * (this.mode === 'sleepy' || this.bedtime ? 1.5 : 1);
     }
-    const bk = this.blinkStart ? (now - this.blinkStart) / 170 : 2;
-    const blink = bk < 1 ? bell(bk) : 0;
+    const bt = (now - this.blinkAt) / 1000;
+    const slow = this.mode === 'sleepy' || this.bedtime ? 1.6 : 1;
+    let blink = blinkCurve(bt / slow);
+    if (this.blinkDouble && bt > 0.24 * slow) blink = Math.max(blink, blinkCurve((bt - 0.24 * slow) / slow));
     // ear twitches
     if (now > this.nextTwitch) {
       this.twitch = { side: Math.random() < 0.5 ? 'L' : 'R', at: now };
@@ -692,50 +985,68 @@ export class Bear {
     this.render(v, dt, now);
   }
 
+  _attr(node, name, val) {
+    let map = this._attrCache.get(node);
+    if (!map) {
+      map = Object.create(null);
+      this._attrCache.set(node, map);
+    }
+    if (map[name] === val) return;
+    map[name] = val;
+    node.setAttribute(name, val);
+  }
+
   render(v, dt, now) {
     const E = this.el;
     const f = (n) => n.toFixed(2);
-    E.root.setAttribute('transform', `translate(${f(v.x)} ${f(v.y)}) rotate(${f(v.rot)} 0 230) translate(0 230) scale(${f(v.sx)} ${f(v.sy)}) translate(0 -230)`);
+    const set = (node, name, val) => this._attr(node, name, val);
+    const br = Math.max(-0.5, v.chest || 0);
+    set(E.root, 'transform', `translate(${f(v.x)} ${f(v.y)}) rotate(${f(v.rot)} 0 230) translate(0 230) scale(${f(v.sx)} ${f(v.sy)}) translate(0 -230)`);
     const shadowK = 1 - clamp(-v.y / 80, 0, 0.5);
-    E.shadow.setAttribute('rx', f(128 * shadowK));
-    E.shadow.setAttribute('opacity', f(0.17 * shadowK));
-    E.head.setAttribute('transform', `translate(${f(v.turn * 5)} ${f(v.nod)}) rotate(${f(v.tilt)} 0 30) translate(0 18) scale(.91) translate(0 -18)`);
-    E.face.setAttribute('transform', `translate(${f(v.turn * 9 + v.gx * 2)} ${f(v.gy * 2)})`);
-    E.earL.setAttribute('transform', `translate(${f(-84 - v.turn * 4)} -158) rotate(${f(v.earL)} 20 30)`);
-    E.earR.setAttribute('transform', `translate(${f(84 - v.turn * 4)} -158) rotate(${f(v.earR)} -20 30)`);
-    E.armL.setAttribute('transform', `translate(-94 66) rotate(${f(v.armL)})`);
-    E.armR.setAttribute('transform', `translate(94 66) rotate(${f(v.armR)})`);
-    E.scarfTail.setAttribute('transform', `translate(44 58) rotate(${f(-v.rot * 0.8 + Math.sin(now / 700) * 1.5)} 10 0)`);
-    E.hardhat.setAttribute('opacity', f(clamp(v.hat, 0, 1)));
-    E.hardhat.setAttribute('transform', `translate(0 ${f((1 - clamp(v.hat, 0, 1)) * -10)})`);
-    E.nightcap.setAttribute('opacity', f(clamp(v.cap, 0, 1)));
-    if (this.outfit?.head) E.outfitHead.setAttribute('opacity', f(1 - clamp(v.cap, 0, 1)));
-    E.nightcap.setAttribute('transform', `translate(0 ${f((1 - clamp(v.cap, 0, 1)) * -40)})`);
-    E.tool.setAttribute('opacity', f(clamp(v.tool, 0, 1)));
+    set(E.shadow, 'rx', f(128 * shadowK));
+    set(E.shadow, 'opacity', f(0.17 * shadowK));
+    const chestTf = `translate(0 ${f(-br * 1.2)}) translate(0 225) scale(${f(1 + br * 0.015)} ${f(1 + br * 0.02)}) translate(0 -225)`;
+    set(E.body, 'transform', chestTf);
+    set(E.belly, 'transform', chestTf);
+    set(E.outfitBody, 'transform', chestTf);
+    set(E.scarf, 'transform', `translate(0 ${f(-br * 2.1)})`);
+    set(E.head, 'transform', `translate(${f(v.turn * 5)} ${f(v.nod)}) rotate(${f(v.tilt)} 0 30) translate(0 18) scale(.91) translate(0 -18)`);
+    set(E.face, 'transform', `translate(${f(v.turn * 9 + v.gx * 2)} ${f(v.gy * 2)})`);
+    set(E.earL, 'transform', `translate(${f(-84 - v.turn * 4)} -158) rotate(${f(v.earL)} 20 30)`);
+    set(E.earR, 'transform', `translate(${f(84 - v.turn * 4)} -158) rotate(${f(v.earR)} -20 30)`);
+    set(E.armL, 'transform', `translate(-94 ${f(66 - br * 1.4)}) rotate(${f(v.armL)})`);
+    set(E.armR, 'transform', `translate(94 ${f(66 - br * 1.4)}) rotate(${f(v.armR)})`);
+    set(E.scarfTail, 'transform', `translate(44 ${f(58 - br * 2.1)}) rotate(${f(-v.rot * 0.8 + Math.sin(now / 700) * 1.5)} 10 0)`);
+    set(E.hardhat, 'opacity', f(clamp(v.hat, 0, 1)));
+    set(E.hardhat, 'transform', `translate(0 ${f((1 - clamp(v.hat, 0, 1)) * -10)})`);
+    set(E.nightcap, 'opacity', f(clamp(v.cap, 0, 1)));
+    if (this.outfit?.head) set(E.outfitHead, 'opacity', f(1 - clamp(v.cap, 0, 1)));
+    set(E.nightcap, 'transform', `translate(0 ${f((1 - clamp(v.cap, 0, 1)) * -40)})`);
+    set(E.tool, 'opacity', f(clamp(v.tool, 0, 1)));
 
     // eyes
     const es = clamp(v.eye, 0.8, 1.3);
     for (const side of ['L', 'R']) {
       const sx = side === 'L' ? -44 : 44;
-      E['eye' + side].setAttribute('transform', `translate(${f(sx + v.gx * 3.5)} ${f(-92 + v.gy * 2.5)}) scale(${f(es)})`);
-      E['ball' + side].setAttribute('transform', `translate(${f(v.gx * 1.6)} ${f(v.gy * 1.6)})`);
-      E['glint' + side].setAttribute('transform', `translate(${f(-v.gx * 0.8)} ${f(-v.gy * 0.8)})`);
+      set(E['eye' + side], 'transform', `translate(${f(sx + v.gx * 3.5)} ${f(-92 + v.gy * 2.5)}) scale(${f(es)})`);
+      set(E['ball' + side], 'transform', `translate(${f(v.gx * 1.6)} ${f(v.gy * 1.6)})`);
+      set(E['glint' + side], 'transform', `translate(${f(-v.gx * 0.8)} ${f(-v.gy * 0.8)})`);
       const lt = side === 'L' ? v.lidTL : v.lidTR;
       const top = -13 + lt * 25; // lid edge y
-      E['lidT' + side].setAttribute('d', `M-14 -17 L14 -17 L14 ${f(top)} Q0 ${f(top + 4 * (1 - lt * 0.6))} -14 ${f(top)} Z`);
+      set(E['lidT' + side], 'd', `M-14 -17 L14 -17 L14 ${f(top)} Q0 ${f(top + 4 * (1 - lt * 0.6))} -14 ${f(top)} Z`);
       const bot = 13 - clamp(v.lidB, 0, 1) * 15;
-      E['lidB' + side].setAttribute('d', `M-14 17 L14 17 L14 ${f(bot)} Q0 ${f(bot - 8 * clamp(v.lidB, 0, 1) - 1)} -14 ${f(bot)} Z`);
-      E['lash' + side].setAttribute('d', lt > 0.45 ? `M-10 ${f(top + 0.5)} Q0 ${f(top + 4 * (1 - lt * 0.6) + 0.5)} 10 ${f(top + 0.5)}` : '');
+      set(E['lidB' + side], 'd', `M-14 17 L14 17 L14 ${f(bot)} Q0 ${f(bot - 8 * clamp(v.lidB, 0, 1) - 1)} -14 ${f(bot)} Z`);
+      set(E['lash' + side], 'd', lt > 0.45 ? `M-10 ${f(top + 0.5)} Q0 ${f(top + 4 * (1 - lt * 0.6) + 0.5)} 10 ${f(top + 0.5)}` : '');
     }
     // brows
     const by = -114 - v.browY * 7;
     const tl = v.browTilt * 5.5;
     const as = v.browAsym * 5.5;
-    E.browL.setAttribute('d', `M-56 ${f(by - tl + as)} Q-44 ${f(by - 4 - as * 0.4)} -32 ${f(by + tl + as)}`);
-    E.browR.setAttribute('d', `M32 ${f(by + tl - as)} Q44 ${f(by - 4 + as * 0.4)} 56 ${f(by - tl - as)}`);
+    set(E.browL, 'd', `M-56 ${f(by - tl + as)} Q-44 ${f(by - 4 - as * 0.4)} -32 ${f(by + tl + as)}`);
+    set(E.browR, 'd', `M32 ${f(by + tl - as)} Q44 ${f(by - 4 + as * 0.4)} 56 ${f(by - tl - as)}`);
     const bl = clamp(v.blush, 0, 1);
-    E.blushL.setAttribute('opacity', f(Math.max(0, bl - 0.2) * 0.45));
-    E.blushR.setAttribute('opacity', f(Math.max(0, bl - 0.2) * 0.45));
+    set(E.blushL, 'opacity', f(Math.max(0, bl - 0.2) * 0.45));
+    set(E.blushR, 'opacity', f(Math.max(0, bl - 0.2) * 0.45));
 
     // mouth
     const open = clamp(v.open, 0, 1);
@@ -744,22 +1055,22 @@ export class Bear {
     const cy = 2 - sm * 7;
     const mid = 6 + sm * 2.5;
     if (open < 0.05) {
-      E.mouthLine.setAttribute('d', `M${f(-w)} ${f(cy)} Q${f(-w * 0.48)} ${f(mid + sm * 2)} 0 0.5 Q${f(w * 0.48)} ${f(mid + sm * 2)} ${f(w)} ${f(cy)}`);
-      E.mouthFill.setAttribute('d', '');
-      E.mouthClipPath.setAttribute('d', '');
-      E.tongue.setAttribute('opacity', '0');
+      set(E.mouthLine, 'd', `M${f(-w)} ${f(cy)} Q${f(-w * 0.48)} ${f(mid + sm * 2)} 0 0.5 Q${f(w * 0.48)} ${f(mid + sm * 2)} ${f(w)} ${f(cy)}`);
+      set(E.mouthFill, 'd', '');
+      set(E.mouthClipPath, 'd', '');
+      set(E.tongue, 'opacity', '0');
     } else {
       const depth = 4 + open * 22;
       const d = `M${f(-w)} ${f(cy)} Q${f(-w * 0.48)} ${f(mid * 0.7)} 0 1 Q${f(w * 0.48)} ${f(mid * 0.7)} ${f(w)} ${f(cy)} C${f(w * 0.9)} ${f(cy + depth * 1.15)} ${f(-w * 0.9)} ${f(cy + depth * 1.15)} ${f(-w)} ${f(cy)} Z`;
-      E.mouthFill.setAttribute('d', d);
-      E.mouthClipPath.setAttribute('d', d);
-      E.mouthLine.setAttribute('d', d);
-      E.tongue.setAttribute('opacity', '1');
-      E.tongue.setAttribute('cy', f(cy + depth * 0.78));
-      E.tongue.setAttribute('rx', f(w * 0.58));
-      E.tongue.setAttribute('ry', f(depth * 0.36 + 2));
+      set(E.mouthFill, 'd', d);
+      set(E.mouthClipPath, 'd', d);
+      set(E.mouthLine, 'd', d);
+      set(E.tongue, 'opacity', '1');
+      set(E.tongue, 'cy', f(cy + depth * 0.78));
+      set(E.tongue, 'rx', f(w * 0.58));
+      set(E.tongue, 'ry', f(depth * 0.36 + 2));
     }
-    if (v.tongue > 0.5 && open >= 0.05) E.tongue.setAttribute('cy', f(cy + 5 + open * 28 * 0.9));
+    if (v.tongue > 0.5 && open >= 0.05) set(E.tongue, 'cy', f(cy + 5 + open * 28 * 0.9));
 
     // particles
     const alive = [];
