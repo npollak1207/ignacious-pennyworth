@@ -42,11 +42,15 @@ export function voiceChain(ctx, { makeup = 0.8 } = {}) {
   return { input: low, output: soft };
 }
 
+const BARGE_IN_FADE_MS = 40;
+
 export class Audio {
   constructor() {
     this.ctx = null;
     this.nextTime = 0;
     this.sources = new Set();
+    this.playGain = null;
+    this.fading = new Set();
     this.mic = null;
     this.micLevel = 0;
     this.onChunk = null;
@@ -129,16 +133,23 @@ export class Audio {
   }
 
   schedule(ab) {
+    if (!this.playGain) {
+      this.playGain = this.ctx.createGain();
+      this.playGain.gain.value = 1;
+      this.playGain.connect(this.out);
+    }
     const src = this.ctx.createBufferSource();
     src.buffer = ab;
-    src.connect(this.out);
+    src.connect(this.playGain);
     const now = this.ctx.currentTime;
     // A small cushion on the first chunk avoids clicks when chunks arrive slightly late.
     if (this.nextTime < now + 0.02) this.nextTime = now + 0.06;
+    src._startTime = this.nextTime;
     src.start(this.nextTime);
     this.nextTime += ab.duration;
-    this.sources.add(src);
-    src.onended = () => this.sources.delete(src);
+    const sources = this.sources;
+    sources.add(src);
+    src.onended = () => sources.delete(src);
   }
 
   get playing() {
@@ -149,14 +160,86 @@ export class Audio {
     return this.ctx ? Math.max(0, this.nextTime - this.ctx.currentTime) : 0;
   }
 
-  stopPlayback() {
-    for (const s of this.sources) {
+  // Smoothly ramp the active playback gain down (~40 ms by default) before stopping and clearing
+  // the queue, so barge-in interruptions trail off cleanly without an audible click.
+  stopPlayback(fadeMs = BARGE_IN_FADE_MS) {
+    const ctx = this.ctx;
+    const sources = this.sources;
+    const gainNode = this.playGain;
+    this.sources = new Set();
+    this.playGain = null;
+    if (ctx) this.nextTime = ctx.currentTime;
+    if (!ctx || (!sources.size && !gainNode)) return;
+
+    const fadeSec = Math.max(0, Number(fadeMs) || 0) / 1000;
+    if (fadeSec > 0 && gainNode && sources.size) {
+      const now = ctx.currentTime;
+      const stopAt = now + fadeSec + 0.005;
+      const g = gainNode.gain;
       try {
-        s.stop();
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(g.value, now);
+        g.linearRampToValueAtTime(0, now + fadeSec);
+      } catch {}
+
+      const pending = [];
+      for (const s of sources) {
+        if (typeof s._startTime === 'number' && s._startTime >= stopAt) {
+          try {
+            s.stop();
+          } catch {}
+          try {
+            s.disconnect();
+          } catch {}
+        } else {
+          try {
+            s.stop(stopAt);
+          } catch {
+            try {
+              s.stop();
+            } catch {}
+          }
+          pending.push(s);
+        }
+      }
+
+      let done = false;
+      const entry = {
+        timer: null,
+        cleanup: () => {
+          if (done) return;
+          done = true;
+          clearTimeout(entry.timer);
+          this.fading.delete(entry);
+          for (const s of pending) {
+            try {
+              s.stop();
+            } catch {}
+            try {
+              s.disconnect();
+            } catch {}
+          }
+          try {
+            gainNode.disconnect();
+          } catch {}
+        },
+      };
+      this.fading.add(entry);
+      entry.timer = setTimeout(entry.cleanup, Math.ceil((fadeSec + 0.02) * 1000));
+      entry.timer?.unref?.();
+    } else {
+      for (const s of sources) {
+        try {
+          s.stop();
+        } catch {}
+        try {
+          s.disconnect();
+        } catch {}
+      }
+      try {
+        gainNode?.disconnect();
       } catch {}
     }
-    this.sources.clear();
-    if (this.ctx) this.nextTime = this.ctx.currentTime;
   }
 
   // Loudness 0..1 and brightness 0..1 of what is playing right now.

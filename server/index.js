@@ -1011,22 +1011,34 @@ async function api(req, res, url, p, m) {
 
   // His words as sound while they are being made (typed chat): raw 16-bit PCM, its rate in x-audio-rate. A long
   // line is said in pieces the speech service takes in one go (speech-pieces.js), one after another in the same
-  // stream: never cut off at a length.
+  // stream with a brief breath pause between them: never cut off at a length.
   if (p === '/api/tts/stream' && m === 'POST') {
     const body = await readBody(req);
     const ctl = new AbortController();
     res.on('close', () => !res.writableEnded && ctl.abort());
     const pieces = speechPieces(clip(body.text, 6000), SPEECH_PIECE);
     let i = 0;
+    let streamRate = 0;
     try {
       for (; i < pieces.length && !ctl.signal.aborted; i++) {
+        let gapPending = i > 0 && streamRate > 0;
         await speakStream(pieces[i], {
           voice: body.voice,
           tone: body.tone,
           her: body.her,
           signal: ctl.signal,
-          onStart: (rate) => res.headersSent || res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' }),
-          onChunk: (b) => !res.writableEnded && res.write(b),
+          onStart: (rate) => {
+            streamRate = rate;
+            if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-audio-rate': String(rate), 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+          },
+          onChunk: (b) => {
+            if (res.writableEnded) return;
+            if (gapPending) {
+              gapPending = false;
+              res.write(Buffer.alloc(Math.round(streamRate * 0.2) * 2));
+            }
+            res.write(b);
+          },
         });
       }
       return res.end();
@@ -1043,12 +1055,13 @@ async function api(req, res, url, p, m) {
       const how = { voice: body.voice, tone: body.tone, her: body.her };
       const pieces = speechPieces(clip(body.text, 6000), SPEECH_PIECE);
       if (pieces.length <= 1) return sendJSON(res, 200, await speak(pieces[0] || '', how));
-      // several pieces: one recording (they all come back as 16-bit WAV at the same rate)
+      // several pieces: one recording with a brief breath pause between pieces (16-bit WAV at the same rate)
       const parts = [];
       let rate = 24000;
-      for (const t of pieces) {
-        const w = Buffer.from((await speak(t, how)).data, 'base64');
+      for (let i = 0; i < pieces.length; i++) {
+        const w = Buffer.from((await speak(pieces[i], how)).data, 'base64');
         rate = w.readUInt32LE(24);
+        if (i > 0) parts.push(Buffer.alloc(Math.round(rate * 0.2) * 2));
         parts.push(w.subarray(44));
       }
       return sendJSON(res, 200, { mime: 'audio/wav', data: pcmToWav(Buffer.concat(parts), rate).toString('base64') });

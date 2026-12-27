@@ -33,6 +33,9 @@ const noScheduling = new Set();
 const plainAnswers = (model) => noScheduling.has(model) || /thinking/i.test(model);
 const DEBUG = !!process.env.BEAR_DEBUG;
 
+export const LIVE_VOICE_STYLE =
+  'Spoken voice style: speak with warm, soft, unhurried teddy-bear phrasing rather than clipped or brisk assistant cadence. Take small natural breath pauses at commas, dashes and between thoughts, and let sentence endings settle gently.';
+
 const sessions = new Set();
 
 // A pre-warmed session (the app opened it ahead of time so voice starts at once) is not a conversation
@@ -148,7 +151,7 @@ export class LiveSession {
     const model = c.models.live;
     const cfg = {
       responseModalities: [Modality.AUDIO],
-      systemInstruction: persona('live', { senses: this.senses }),
+      systemInstruction: `${persona('live', { senses: this.senses })}\n\n${LIVE_VOICE_STYLE}`,
       tools: tools('live'),
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.voice } }, ...(c.accent && !noLanguage.has(model) && !practising() ? { languageCode: c.accent } : {}) },
       inputAudioTranscription: {},

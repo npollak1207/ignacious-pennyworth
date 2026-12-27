@@ -138,19 +138,19 @@ const ACCENT_NOTES = { 'en-GB': 'British English, soft Received Pronunciation fr
 // whole-reply recording 12 times out of 12), with the feeling of the moment (tone, from his mood) and what
 // she just said, so the delivery fits it.
 const TONES = {
-  happy: 'cheerful, with a smile in the voice',
-  excited: 'bright and genuinely excited',
-  love: 'tender and fond',
-  sad: 'soft, gentle and caring',
-  curious: 'curious and interested',
-  thinking: 'thoughtful and unhurried',
-  shy: 'a little bashful',
-  surprised: 'genuinely surprised',
-  sleepy: 'sleepy, soft and slow',
-  drowsy: 'soft and a little sleepy',
-  proud: 'quietly proud',
-  silly: 'playful and cheeky, a chuckle in the voice',
-  focused: 'calm and clear',
+  happy: 'warm, cheerful and unhurried, with a gentle smile in the voice',
+  excited: 'bright, warm and genuinely excited, never rushed',
+  love: 'soft, tender and deeply fond',
+  sad: 'soft, gentle, unhurried and caring',
+  curious: 'warmly curious and unhurried',
+  thinking: 'thoughtful, gentle and unhurried',
+  shy: 'soft, a little bashful and gentle',
+  surprised: 'warmly and genuinely surprised',
+  sleepy: 'sleepy, soft, slow and soothing',
+  drowsy: 'soft, drowsy and unhurried',
+  proud: 'quietly proud and warm',
+  silly: 'playful, warm and cheeky, a gentle chuckle in the voice',
+  focused: 'calm, gentle and unhurried',
 };
 const cleanHer = (s) => String(s || '').replace(/["\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
 // (Telling the voice what he had just said, so a long reply's pieces flow on, made it say a piece and then start
@@ -164,14 +164,14 @@ export function speechPrompt(text, cfg, { tone, her, scene, delivery } = {}) {
   const feel = TONES[tone];
   const said = cleanHer(her);
   return [
-    `# AUDIO PROFILE: ${cfg.bearName || 'a teddy bear'}, a small, warm-hearted teddy bear, talking with the person he loves most`,
+    `# AUDIO PROFILE: ${cfg.bearName || 'a teddy bear'}, a small, warm-hearted teddy bear with a soft, gentle voice, talking with the person he loves most`,
     '## THE SCENE',
-    scene || `An unhurried, cosy chat, face to face.${said ? ` She has just said to him: "${said}"` : ''}`,
+    scene || `An unhurried, cosy chat in a quiet room, face to face.${said ? ` She has just said to him: "${said}"` : ''}`,
     "## DIRECTOR'S NOTES",
     note ? `Accent: ${note}.` : '',
     delivery
       ? `Delivery: ${delivery} Say exactly the words of the transcript.`
-      : 'Delivery: completely natural and conversational, like a real person talking to someone they love, never reading aloud or performing. The pace and pitch move with the meaning; small natural pauses where a person would breathe; the feeling comes through in the voice. Say exactly the words of the transcript.',
+      : 'Delivery: warm, soft, unhurried and deeply conversational, like a gentle teddy bear talking cozily to someone they love—never clipped, brisk or like an assistant reading lines. Keep the pace relaxed and natural; take small breath pauses at commas, dashes and between sentences, and let sentence endings settle softly instead of cutting off abruptly. Say exactly the words of the transcript.',
     feel ? `Feeling: ${feel}.` : '',
     '## TRANSCRIPT',
     text,

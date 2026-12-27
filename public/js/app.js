@@ -258,10 +258,23 @@ function speechStream(text, how = {}) {
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const rate = +res.headers.get('x-audio-rate') || 24000;
       const reader = res.body.getReader();
+      let carry = null;
       for (;;) {
         const { value, done: end } = await reader.read();
         if (end) break;
-        if (value?.length) push({ pcm: value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength), rate });
+        if (!value?.length) continue;
+        let b = value;
+        if (carry !== null) {
+          b = new Uint8Array(1 + value.length);
+          b[0] = carry;
+          b.set(value, 1);
+          carry = null;
+        }
+        if (b.length % 2) {
+          carry = b[b.length - 1];
+          b = b.subarray(0, b.length - 1);
+        }
+        if (b.length) push({ pcm: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), rate });
       }
     } catch {
       if (!ctl.signal.aborted && !q.length) push({ fallback: true });
