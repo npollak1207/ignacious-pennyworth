@@ -76,6 +76,7 @@ export const ideasHooks = {
   built: () => ideasHooks.work.builtLately?.() || '',
   // does a finished change touch what keeps her safe? (then it waits for her yes, whoever decided on the idea)
   touchesSafety: (j) => touchesSafety(j),
+  touchesMind: (j) => selfwork.touchesMind(j),
   // working on himself (selfwork.js)
   work: selfwork,
 };
@@ -471,12 +472,16 @@ export function nextIdea({ night = false } = {}) {
   // has waited for her for three days no longer holds the others up.)
   const now0 = ideasHooks.now();
   if (all.some((i) => i.state === 'working' || (i.state === 'ready' && (i.auto || now0 - (i.readyAt || 0) < 3 * DAY_MS)))) return { ok: false, why: 'one at a time' };
-  const i = all.find((x) => x.state === 'approved' && !(x.retryAt > now0));
-  if (!i) return { ok: false, why: all.some((x) => x.state === 'approved') ? 'trying again later' : 'nothing to build' };
+  // (one that fits in today's building money: a bigger one waits for a day with more, rather than running out
+  // half-way and being thrown away)
+  const fits = (x) => (SIZE_USD[x.size] || 3) <= ideasHooks.buildLeft() + 1;
+  const ready = all.filter((x) => x.state === 'approved' && !(x.retryAt > now0));
+  const i = ready.find(fits);
+  if (!i) return { ok: false, why: ready.length ? 'too big for today' : all.some((x) => x.state === 'approved') ? 'trying again later' : 'nothing to build' };
   const now = ideasHooks.now();
   if (!night && !quiet(now)) return { ok: false, why: 'she is talking to me' };
   const cap = Math.min(SIZE_USD[i.size] || 3, ideasHooks.spendLeft() - (night ? 1 : 2), ideasHooks.buildLeft());
-  if (cap < 1.5) return { ok: false, why: 'budget' };
+  if (cap < 1) return { ok: false, why: 'budget' };
   const r = W().startJob({ goal: goalFor(i), origin: 'idea', capUsd: +cap.toFixed(2), what: i.title, idea: i.id });
   if (!r.ok) return r;
   i.state = 'working';
@@ -512,13 +517,18 @@ export async function ideaEnded(j) {
     // (a change that touches logins, her approvals or privacy waits for her yes, however good it looks)
     const safety = await ideasHooks.touchesSafety(j);
     if (safety) i.safety = true;
-    if (config().selfAutoApply !== false && j.review?.ok === true && !safety) {
+    // (and one that changes how he thinks or talks: that is who she talks to every day)
+    const mind = await ideasHooks.touchesMind(j);
+    if (mind) i.mind = true;
+    else delete i.mind;
+    if (config().selfAutoApply !== false && j.review?.ok === true && !safety && !mind) {
       i.state = 'ready';
       i.auto = true;
       save();
       return putIn(i, j);
     }
-    // (she switched putting in by itself off, the reviewer could not be reached, or it touches her safety: she decides)
+    // (she switched putting in by itself off, the reviewer could not be reached, or it touches her safety or how he
+    // thinks and talks: she decides)
     i.state = 'ready';
     save();
     return W().announceJob(j.id);
@@ -710,7 +720,7 @@ export async function ownWork({ night = false } = {}) {
 
 // ---------- what she sees ----------
 const STATE_WORDS = { proposed: 'waiting for her', approved: 'decided; not built yet', declined: 'she said no', expired: 'she never answered', working: 'being built', ready: 'built, waiting for her', in: 'built and in', failed: 'did not work out', out: 'taken out again', discarded: 'built, but she did not want it in' };
-export const publicIdea = (i) => ({ id: i.id, title: i.title, area: i.area || null, proposal: !!i.proposal, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, mine: !!i.mine, safety: !!i.safety, at: i.approvedAt || null, inAt: i.inAt || null });
+export const publicIdea = (i) => ({ id: i.id, title: i.title, area: i.area || null, proposal: !!i.proposal, forHer: i.forHer, why: i.why, size: i.size, state: i.state, job: i.job || null, auto: !!i.auto, mine: !!i.mine, safety: !!i.safety, mind: !!i.mind, at: i.approvedAt || null, inAt: i.inAt || null });
 export function ideasState() {
   sync();
   const r = waitingRound();

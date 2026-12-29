@@ -109,12 +109,15 @@ export async function generate({ model, system, contents, prompt, parts, thinkin
     let usage = null;
     let text = '';
     let finish;
+    let grounding;
     for await (const chunk of stream) {
       arm(STALL.idleMs);
       seen.any = true;
       if (chunk.usageMetadata) usage = chunk.usageMetadata;
       const c = chunk.candidates?.[0];
       if (c?.finishReason) finish = c.finishReason;
+      // (a Google search: what was searched and the pages it came from)
+      if (c?.groundingMetadata) grounding = c.groundingMetadata;
       for (const p of c?.content?.parts || []) {
         if (p.thought && !includeThoughts && !onThought) continue;
         all.push(p);
@@ -126,7 +129,7 @@ export async function generate({ model, system, contents, prompt, parts, thinkin
         }
       }
     }
-    return { parts: all, usage, text, finish };
+    return { parts: all, usage, text, finish, ...(grounding ? { grounding } : {}) };
   };
   let out;
   try {

@@ -154,12 +154,42 @@ export function declineNotice(noticeId) {
   return it;
 }
 
+// ---------- her visits ----------
+// When she last opened him (an app on one of her screens came into view or she did something in it), kept across
+// restarts; a chat counts too. His good-morning notes wait for her to come back after two days away.
+const VISIT_EVERY_MS = 10 * 60_000;
+export function sawHer(now = Date.now()) {
+  const st = readJSON(F.state, {});
+  if (now - (st.visitAt || 0) < VISIT_EVERY_MS) return;
+  st.visitAt = now;
+  writeJSON(F.state, st);
+}
+export function lastVisitAt() {
+  const lastChat = Date.parse(history().findLast((t) => t.role === 'user')?.at || '') || 0;
+  return Math.max(readJSON(F.state, {}).visitAt || 0, lastChat);
+}
+
 // ---------- delivery ----------
 // afterCall(item): a call he made rang in the app (phone.js rings her real phone if she does not answer).
 export const deliverHooks = { afterCall: null };
+// Notes he thinks of himself (good morning, check-ins, outfits, bedtime, milestones, ideas) wait while three of
+// his notes from the last two weeks are still unread: more would only pile up. Her reminders, timers, calls and
+// what he finished for her always come.
+const CHATTY = new Set(['morning', 'checkin', 'outfit', 'bedtime', 'milestone', 'idea']);
+const HOLD_UNSEEN = 3;
+const UNSEEN_DAYS = 14;
+export function holdingNotes(now = Date.now()) {
+  const from = now - UNSEEN_DAYS * 86400_000;
+  return unseen().filter((x) => Date.parse(x.at) >= from).length >= HOLD_UNSEEN;
+}
 // text: what he says, in his own voice. voiceNote: optional extra instructions for a live conversation.
 export async function deliver({ kind = 'note', text, action, voiceNote } = {}) {
   const c = config();
+  // (in a conversation he just says it: only notes that would wait unread are held)
+  if (CHATTY.has(kind) && ch.live() === 0 && holdingNotes()) {
+    log('moment held', kind, `(${HOLD_UNSEEN} of his notes are still unread)`);
+    return 'held';
+  }
   // He never uses emoji, even when a model slips one in.
   const item = { id: newId('n'), kind, text: clip(noEmoji(text), 600), at: new Date().toISOString(), seen: false, ...(action ? { action } : {}) };
   const box = inbox();
@@ -372,7 +402,8 @@ It is ${new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, weekday: 'long'
 routine('morning-hello', {
   at: () => pro().morningAt || '08:30',
   windowMin: 150,
-  enabled: () => pro().morning !== false && awake() && metHer(),
+  // (not after two days without her: the notes would only pile up; the check-in invites her back instead)
+  enabled: () => pro().morning !== false && awake() && metHer() && Date.now() - lastVisitAt() < 2 * 86400_000,
   run: async () => {
     // her morning briefing (briefing.js), when there is one today
     const brief = ch.briefingNote?.() || '';
@@ -386,11 +417,11 @@ routine('check-in', {
   windowMin: 120,
   enabled: () => {
     if (pro().checkins === false || !awake()) return false;
-    // Only after they've actually met, and then a few quiet days.
+    // Only after they've actually met, and then a few quiet days; at most once a week.
     const last = history().at(-1)?.at;
-    return !!last && Date.now() - Date.parse(last) > 3 * 86400_000;
+    return !!last && metHer() && Date.now() - Math.max(Date.parse(last), lastVisitAt()) > 3 * 86400_000;
   },
-  everyDays: 3,
+  everyDays: 7,
   run: async () => {
     const text = await line(`${context()}\n\nYou haven't talked with her for a few days. Write one short, gentle, playful line inviting her to come say hi. Never guilt-trip her and never sound needy. Spoken aloud, so no emojis or stage directions. Reply with just the line.`);
     if (text) await deliver({ kind: 'checkin', text });

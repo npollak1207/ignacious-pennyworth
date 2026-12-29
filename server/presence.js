@@ -41,6 +41,13 @@ export function presence({ device, kind, visible = true, active = true } = {}, n
   return { ok: true, here: true };
 }
 
+// When she last used any of her screens with him (ms), or 0.
+export function lastActiveAt() {
+  let at = 0;
+  for (const d of devices.values()) at = Math.max(at, d.activeAt || 0);
+  return at;
+}
+
 // For the System panel: her screens he has been on this week, and which one he is on.
 export function devicesList(now = Date.now()) {
   return [...devices.entries()]

@@ -102,8 +102,15 @@ test('his hello: one short line that fits the moment, not too often, and he does
   // the next hello is told what he said last time
   await hi.hello({ away: 3600_000, now: now + 10 * 60_000 });
   assert.match(asked[1].prompt, /Your last few hellos \(say something different\): «There you are!/);
-  hi.helloHooks.write = async () => 'not json';
+  let tries = 0;
+  hi.helloHooks.write = async () => (tries++, 'not json');
   assert.equal((await hi.hello({ now: now + 30 * 60_000 })).text, '', 'a garbled answer says nothing');
+  assert.equal(tries, 2, 'after asking once more');
+  // cut off half-way the first time: asked once more, with more room
+  const room = [];
+  hi.helloHooks.write = async (o) => (room.push(o.maxOutputTokens), room.length === 1 ? '{"text": "There yo' : JSON.stringify({ text: 'There you are again.', face: 'happy' }));
+  assert.equal((await hi.hello({ now: now + 50 * 60_000 })).text, 'There you are again.');
+  assert.deepEqual(room, [300, 800]);
 });
 
 test('typed chats reach his diary once there is a real conversation, at most every two hours', async () => {

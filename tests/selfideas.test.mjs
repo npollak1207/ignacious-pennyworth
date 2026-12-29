@@ -193,6 +193,19 @@ test('when the reviewer could not look, or she switched it off, or she is talkin
   assert.equal(work.announced.at(-1), k.id);
   updateConfig({ selfAutoApply: true });
 
+  // it changes how he thinks or talks: she is asked, even when the reviewer agrees
+  const t = work.startJob({ idea: j.idea }).job;
+  Object.assign(t, { status: 'ready', review: { ok: true }, restart: false });
+  ideas._test.findIdea(j.idea).state = 'working';
+  const wasMind = ideas.ideasHooks.touchesMind;
+  ideas.ideasHooks.touchesMind = (x) => x.id === t.id;
+  await ideas.ideaEnded(t);
+  ideas.ideasHooks.touchesMind = wasMind;
+  assert.equal(work.applied.length, before, 'not put in');
+  assert.equal(work.announced.at(-1), t.id, 'she is asked');
+  assert.equal(ideas._test.findIdea(j.idea).mind, true);
+  assert.ok(!ideas._test.findIdea(j.idea).auto, 'and the tick will not put it in');
+
   // she is talking to him and it would restart him: later, from the tick
   const m = work.startJob({ idea: j.idea }).job;
   Object.assign(m, { status: 'ready', review: { ok: true }, restart: true });

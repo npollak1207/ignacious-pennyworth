@@ -41,7 +41,7 @@ import { initCalendar, calendarStatus, setCalendarSettings } from './calendar.js
 import { handleShareTarget, sharedApi } from './share.js';
 import { passkeyApi } from './passkeys.js';
 import { extraRoutes, initSkillApi } from './skill-api.js';
-import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn, workingOn } from './selfwork.js';
+import { selfRoutes, initSelf, onSelfEvent, noteFriction, noteTurn, workingOn, selfHooks } from './selfwork.js';
 import { selfIdeasRoutes, initSelfIdeas } from './selfideas.js';
 import { usageRoutes, countRoute, initUsage } from './usage.js';
 import { reactionsRoutes } from './reactions.js';
@@ -62,7 +62,7 @@ import { updateMedia } from './media.js';
 import { initTimers, timersNow, cancelTimer } from './timers.js';
 import { initSystem, systemStatus, changelog, checkVersion } from './system.js';
 import { protocol, protocolCheck } from './protocol.js';
-import { initPresence, presence, devicesList } from './presence.js';
+import { initPresence, presence, devicesList, lastActiveAt } from './presence.js';
 import { aware } from './aware.js';
 import { homeStatus, findBridges, pairBridge, forgetBridge } from './home.js';
 import { initTasks, listTasks, changeTask } from './tasks.js';
@@ -303,6 +303,9 @@ initTaste();
 initRemote({ port: PORT });
 initCalendar({ broadcast });
 initPresence({ broadcast });
+// He waits with working on himself while she is with him: in a call, or using one of her screens in the last few
+// minutes (what he spends on himself then would come out of the day she is having with him).
+selfHooks.herHere = () => liveSessions() > 0 || Date.now() - lastActiveAt() < 5 * 60_000;
 initSystem({ broadcast, working: () => workingOn(), devices: () => devicesList() });
 initTasks();
 initLocation();
@@ -778,6 +781,7 @@ async function api(req, res, url, p, m) {
     const b = await readBody(req, 1024);
     // Her phone on the home Wi-Fi (only when she linked the Wi-Fi to one of her places): which device it is.
     if (b.kind === 'phone' && !isLoopback(req) && locationStatus().wifiPlace) notePhoneOnLan(req.socket.remoteAddress).catch(() => {});
+    if (b.visible !== false && b.active !== false) moments.sawHer();
     return sendJSON(res, 200, presence({ device: b.device, kind: b.kind, visible: b.visible !== false, active: b.active !== false }));
   }
   // Where she is (location.js): settings, her places, place reminders, and her phone's position while the app is open.

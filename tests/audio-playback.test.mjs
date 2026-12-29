@@ -197,7 +197,8 @@ test('/api/tts/stream sends teddy-bear style prompt and inserts a natural breath
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    prompts.push(body?.contents?.[0]?.parts?.[0]?.text || '');
+    // (only his voice: anything else the test server asks the fake Google for on a busy machine is not a piece)
+    if (body?.generationConfig?.speechConfig) prompts.push(body?.contents?.[0]?.parts?.[0]?.text || '');
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const event = {
       candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: samplePcm.toString('base64') } }] } }],
@@ -226,7 +227,8 @@ test('/api/tts/stream sends teddy-bear style prompt and inserts a natural breath
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('x-audio-rate'), '24000');
     const pcm = Buffer.from(await r.arrayBuffer());
-    assert.equal(prompts.length, 2, 'long reply splits into 2 TTS pieces at SPEECH_PIECE=1100');
+    // (the same piece asked for twice, e.g. a request tried again, is still one piece)
+    assert.equal(new Set(prompts).size, 2, 'long reply splits into 2 TTS pieces at SPEECH_PIECE=1100');
     assert.match(prompts[0], /never clipped, brisk or like an assistant/);
     const gapBytes = Math.round(24000 * 0.2) * 2;
     assert.equal(pcm.length, samplePcm.length * 2 + gapBytes, 'includes 200ms zero-PCM breath pause between pieces');

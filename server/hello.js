@@ -56,19 +56,24 @@ ${c.herName} has just opened the app and you are there on her screen. Say hello 
 Also pick the look on your face: one of ${[...FACES].join(', ')}.
 Answer with JSON only: {"text": "...", "face": "..."}`;
   let r = null;
-  try {
-    const raw = await helloHooks.write({
-      kind: 'hello',
-      json: true,
-      maxOutputTokens: 300,
-      system: `You are ${c.bearName}, a cuddly, warm, gently playful teddy bear who lives in ${c.herName}'s phone and loves her dearly; ${c.creatorName ? `${c.creatorName} made you for her. ` : ''}A little old-fashioned, honest, never gushing.`,
-      prompt,
-    });
-    r = JSON.parse(String(raw || '').replace(/^```(?:json)?\s*|\s*```$/g, ''));
-  } catch (e) {
-    log('hello failed', clip(e.message, 120));
-    return { text: '' };
+  // (an answer cut off half-way, so not whole JSON, is asked for once more, with more room)
+  for (let tries = 0; !r && tries < 2; tries++) {
+    try {
+      const raw = await helloHooks.write({
+        kind: 'hello',
+        json: true,
+        maxOutputTokens: tries ? 800 : 300,
+        system: `You are ${c.bearName}, a cuddly, warm, gently playful teddy bear who lives in ${c.herName}'s phone and loves her dearly; ${c.creatorName ? `${c.creatorName} made you for her. ` : ''}A little old-fashioned, honest, never gushing.`,
+        prompt,
+      });
+      r = JSON.parse(String(raw || '').replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch (e) {
+      if (e instanceof SyntaxError && !tries) continue;
+      log('hello failed', clip(e.message, 120));
+      return { text: '' };
+    }
   }
+  if (!r) return { text: '' };
   const text = clip(noEmoji(String(r?.text || '')).replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim(), 200);
   if (!text) return { text: '' };
   const face = FACES.has(r?.face) ? r.face : 'happy';
