@@ -367,13 +367,14 @@ export function cosine(a, b) {
 
 // Generates one picture. Returns { mime, data(base64) }.
 // `images` are pictures to start from ({ mime, data } base64), for changing a picture instead of drawing anew.
-export async function makeImage(prompt, { images = [] } = {}) {
+// aspect: '1:1', '3:2', '16:9' … (the model chooses when left out)
+export async function makeImage(prompt, { images = [], aspect } = {}) {
   assertBudget();
   const model = config().models.image;
   const resp = await ai.models.generateContent({
     model,
     contents: [{ role: 'user', parts: [...images.map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })), { text: prompt }] }],
-    config: { responseModalities: ['IMAGE', 'TEXT'] },
+    config: { responseModalities: ['IMAGE', 'TEXT'], ...(aspect ? { imageConfig: { aspectRatio: aspect } } : {}) },
   });
   record('image', model, resp.usageMetadata);
   const part = resp.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.mimeType?.startsWith('image/'));

@@ -748,6 +748,32 @@ function pelt(w, d) {
 }
 
 // look: LOOKS.rug[id]. mat: the rug's material. Returns a group placed under him.
+// A round flat-woven rug: the same build as the oblong one, its picture laid across it edge to edge.
+function roundRug(r, h) {
+  const s = new THREE.Shape();
+  s.absarc(0, 0, r, 0, PI * 2, false);
+  const g = new THREE.ExtrudeGeometry(s, { depth: h * 0.6, bevelEnabled: true, bevelThickness: h * 0.4, bevelSize: h * 0.5, bevelSegments: 2, curveSegments: 48 });
+  g.rotateX(-PI / 2);
+  g.translate(0, h * 0.4, 0);
+  const p = g.attributes.position;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / (2 * r) + 0.5, 0.5 - p.getZ(i) / (2 * r));
+  for (let i = 0; i < p.count; i++) if (p.getY(i) < 0.0004) p.setY(i, 0.0004);
+  return g;
+}
+
+// One of his own rugs (looks.js lookFrom): round or oblong, plain wool or his picture woven in.
+export function buildCustomRug(id, look, mat) {
+  const geo = look.shape === 'round' ? roundRug(look.r || look.w / 2, 0.006) : flatRug(look.w, look.d, 0.006, true, id.length);
+  const m = new THREE.Mesh(geo, mat);
+  m.receiveShadow = true;
+  m.name = `rug-${id}`;
+  const g = new THREE.Group();
+  g.add(m);
+  g.position.set(0, 0, look.shape === 'round' ? -0.04 : -0.06);
+  return g;
+}
+
 export function buildRug(id, look, mat) {
   let geo;
   if (look.shape === 'pelt') geo = pelt(look.w, look.d);

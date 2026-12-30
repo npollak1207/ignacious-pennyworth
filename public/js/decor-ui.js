@@ -1,10 +1,11 @@
-// "Decorate his room": a sheet with the walls, floor, rug, curtains and up to two pieces of furniture. Every
+// "Decorate his room": a sheet with the walls, floor, rug, curtains and up to four pieces of furniture. Every
 // choice shows at once in the 3D room behind the sheet (the camera pulls back while it is open); "Keep it"
 // saves it for good, closing the sheet any other way puts the room back as it was. Things that have not
-// arrived yet show which milestone brings them.
+// arrived yet show which milestone brings them. The looks he designed himself (when she asked him for
+// something) come after the ready-made ones, and the room before the last change can be put back.
 import { $, esc, api, openSheet, closeSheet, toast } from './ui.js';
 import { icon } from './icons.js';
-import { LOOKS } from './world/room/looks.js';
+import { LOOKS, addLooks, isPic, picUrl } from './world/room/looks.js';
 
 const TABS = [
   ['wall', 'Walls'],
@@ -37,19 +38,26 @@ function svg(inner, cls = '') {
 }
 
 // little paintings of each choice for the cards
+// one of his painted pictures inside a swatch
+const picture = (v, x = 0, y = 0, w = 64, h = 44, clip = '') => `<image href="${esc(picUrl(v))}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"${clip ? ` clip-path="url(#${clip})"` : ''}/>`;
+let clipN = 0;
+
 function swatch(kind, id) {
   const look = LOOKS[kind][id];
+  if (!look) return svg('<rect width="64" height="44" fill="#d9d2c4"/>');
   if (kind === 'pieces') return `<svg class="dc-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PIECE_ICONS[id] || ''}</svg>`;
   const [a, b, pat] = look.swatch;
   if (kind === 'wall') {
     let p = '';
     if (pat === 'stripe') for (let x = 4; x < 64; x += 7) p += `<path d="M${x} 0v28" stroke="${b}" stroke-width="1" opacity=".8"/>`;
+    if (isPic(pat)) p = picture(pat, 0, 0, 64, 28);
     if (pat === 'willow')
       for (let x = 8; x < 64; x += 16) p += `<path d="M${x} 0c3 7-3 14 0 22" stroke="#7d8566" fill="none" stroke-width="1"/><path d="M${x + 1} 5l5 3M${x - 1} 11l-5 3M${x + 1} 17l5 3" stroke="#8fa07a" stroke-width="2.2" stroke-linecap="round"/>`;
     return svg(`<rect width="64" height="44" fill="${a}"/>${p}<rect y="28" width="64" height="16" fill="${b}"/><path d="M0 28.5h64" stroke="rgba(0,0,0,.18)"/><rect x="6" y="32" width="22" height="8" fill="none" stroke="rgba(0,0,0,.16)"/><rect x="36" y="32" width="22" height="8" fill="none" stroke="rgba(0,0,0,.16)"/>`);
   }
   if (kind === 'floor') {
     let p = '';
+    if (isPic(pat)) return svg(picture(pat));
     if (pat === 'herringbone')
       for (let y = -8; y < 52; y += 8) for (let x = 0; x < 64; x += 16) p += `<path d="M${x} ${y}l8 8M${x + 8} ${y + 8}l8-8" stroke="${b}" stroke-width="1.2"/>`;
     else for (let x = 0; x < 64; x += 11) p += `<path d="M${x} 0v44" stroke="${b}" stroke-width="1"/><path d="M${x + 5} ${(x * 7) % 30 + 6}h6" stroke="${b}" stroke-width=".8"/>`;
@@ -57,6 +65,13 @@ function swatch(kind, id) {
   }
   if (kind === 'rug') {
     const floor = `<rect width="64" height="44" fill="#c8a982"/>`;
+    if (isPic(pat) || pat === 'plain' || pat === 'plain-round') {
+      const round = look.shape === 'round';
+      const shape = round ? `<ellipse cx="32" cy="22" rx="22" ry="15"/>` : `<rect x="6" y="8" width="52" height="28" rx="1"/>`;
+      if (!isPic(pat)) return svg(`${floor}${shape.replace('/>', ` fill="${a}" stroke="${b}" stroke-width="2"/>`)}`);
+      const c = `dcclip${++clipN}`;
+      return svg(`${floor}<defs><clipPath id="${c}">${shape}</clipPath></defs>${picture(pat, round ? 10 : 6, round ? 7 : 8, round ? 44 : 52, round ? 30 : 28, c)}`);
+    }
     if (pat === 'none') return svg(`${floor}<ellipse cx="32" cy="22" rx="22" ry="13" fill="none" stroke="rgba(60,40,20,.35)" stroke-dasharray="3 3"/>`);
     if (pat === 'rings') return svg(`${floor}<ellipse cx="32" cy="22" rx="24" ry="15" fill="${a}"/><ellipse cx="32" cy="22" rx="24" ry="15" fill="none" stroke="${b}" stroke-width="2.4"/><ellipse cx="32" cy="22" rx="15" ry="9" fill="none" stroke="${b}" stroke-width="1.6"/><ellipse cx="32" cy="22" rx="7" ry="4" fill="none" stroke="#b97b5c" stroke-width="1.2"/>`);
     if (pat === 'fleece') return svg(`${floor}<path d="M12 12c4-6 14-5 20-4s14-3 18 2 3 10 2 14 1 9-5 10-12-2-18-1-14 3-17-2-4-14 0-19z" fill="${a}"/><path d="M18 18c3 1 5 0 7 2M34 14c2 2 5 1 7 3M24 28c3 0 4 2 7 1" stroke="${b}" fill="none"/>`);
@@ -69,6 +84,7 @@ function swatch(kind, id) {
   }
   // curtains
   let p = '';
+  if (isPic(pat)) p = picture(pat);
   if (pat === 'ticking') for (let x = 8; x < 64; x += 8) p += `<path d="M${x} 0v44" stroke="${b}" stroke-width="1.6"/>`;
   if (pat === 'floral') for (const [x, y] of [[12, 10], [36, 8], [24, 26], [50, 24], [14, 38], [44, 40]]) p += `<circle cx="${x}" cy="${y}" r="3.6" fill="${b}"/><circle cx="${x + 4}" cy="${y + 3}" r="2" fill="#8fa07a"/>`;
   let folds = '';
@@ -103,6 +119,7 @@ export class DecorUI {
     if (!this.data) body.innerHTML = '<p class="fine">Opening the paint tins…</p>';
     try {
       this.data = await api('/api/decor');
+      addLooks(this.data.looks);
     } catch {
       body.innerHTML = '<p class="fine">The paint tins are stuck. Try again in a moment.</p>';
       return;
@@ -123,12 +140,16 @@ export class DecorUI {
     const kind = this.tab;
     const items = this.data.catalog[kind] || [];
     const chosen = (id) => (kind === 'pieces' ? this.draft.pieces.includes(id) : this.draft[kind] === id);
+    const dirtyNow = JSON.stringify(this.draft) !== JSON.stringify(this.data.current);
+    const before = !dirtyNow && this.data.history?.length;
     body.innerHTML =
-      (kind === 'pieces' ? `<p class="fine dc-note">Up to ${this.data.maxPieces || 4} pieces. He gets up and uses them now and then.</p>` : '') +
+      (before ? `<p class="fine dc-note">Changed your mind? <button type="button" class="linkish" id="decorUndo">Go back to the room before</button></p>` : '') +
+      (kind === 'pieces' ? `<p class="fine dc-note">Up to ${this.data.maxPieces || 4} pieces. He gets up and uses them now and then. Ask him for any of them in another colour.</p>` : '') +
+      (kind !== 'pieces' && !this.data.history?.length && !(items || []).some((x) => x.custom) ? `<p class="fine dc-note">Or ask him for anything else, a whole new look included: he designs it himself.</p>` : '') +
       `<div class="dc-grid ${kind === 'pieces' ? 'pieces' : ''}">` +
       items
         .map((it) => {
-          const lock = it.locked ? `<span class="dc-lock">${icon('lock')}Arrives with ${esc(lower(it.unlock?.label || 'a milestone'))}</span>` : '';
+          const lock = it.locked ? `<span class="dc-lock">${icon('lock')}Arrives with ${esc(lower(it.unlock?.label || 'a milestone'))}</span>` : it.custom ? '<span class="dc-lock">His design</span>' : '';
           return `<button type="button" class="dc-opt ${chosen(it.id) ? 'on' : ''} ${it.locked ? 'locked' : ''}" data-id="${esc(it.id)}" aria-pressed="${chosen(it.id)}" ${it.locked ? 'aria-disabled="true"' : ''}>
             <span class="dc-sw">${swatch(kind, it.id)}${chosen(it.id) ? `<i class="dc-tick">${icon('check')}</i>` : ''}</span>
             <b>${esc(it.label)}</b>${lock}</button>`;
@@ -136,6 +157,8 @@ export class DecorUI {
         .join('') +
       '</div>';
     for (const b of body.querySelectorAll('.dc-opt')) b.onclick = () => this.choose(kind, b.dataset.id);
+    const undo = body.querySelector('#decorUndo');
+    if (undo) undo.onclick = () => this.undo();
     const dirty = JSON.stringify(this.draft) !== JSON.stringify(this.data.current);
     this.el.querySelector('#decorKeep').disabled = !dirty || this.saving;
     this.el.querySelector('#decorReset').disabled = !dirty;
@@ -190,6 +213,23 @@ export class DecorUI {
       toast(e.message);
       this.render();
     }
+  }
+
+  async undo() {
+    if (this.saving) return;
+    this.saving = true;
+    try {
+      const r = await api('/api/decor/undo', {});
+      this.data = await api('/api/decor');
+      addLooks(this.data.looks);
+      this.draft = clone(this.data.current);
+      this.room.setDecor?.(r.current);
+      toast('His room is back to how it was.');
+    } catch (e) {
+      toast(e.message);
+    }
+    this.saving = false;
+    this.render();
   }
 
   closed() {

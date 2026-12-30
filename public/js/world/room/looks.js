@@ -68,3 +68,91 @@ export const LOOKS = {
 };
 
 export const DEFAULT_LOOK = { wall: 'sage', floor: 'oak', rug: 'braided', curtains: 'linen', pieces: [] };
+
+// ------------------------------------------------------------------------------------------- his own designs
+// Looks he designed himself (server/decor.js keeps them, colours as "#rrggbb"), added to LOOKS so the room and
+// the sheet treat them like the ready-made ones. A pattern can be one of the room's own or one of his painted
+// pictures ("pic:<id>", served at /api/decor/pic/<id>).
+const num = (h) => (typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h) ? parseInt(h.slice(1), 16) : null);
+const shade = (h, f) => {
+  const n = num(h);
+  if (n == null) return h;
+  const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(Math.min(255, Math.max(0, v * f))));
+  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+};
+export const isPic = (v) => typeof v === 'string' && /^pic:p[a-z0-9]{6,20}$/.test(v);
+export const picUrl = (v) => (isPic(v) ? `/api/decor/pic/${v.slice(4)}` : null);
+const WOOD = { oak: '#b38c66', painted: '#d9d5ca', parquet: '#b8915f' };
+
+export function lookFrom(kind, x) {
+  if (!x || typeof x !== 'object') return null;
+  const base = { label: x.label || 'His own design', say: x.say || '', custom: true };
+  if (kind === 'wall') {
+    const pat = x.paper === 'stripe' || x.paper === 'willow' ? x.paper : isPic(x.paper) ? x.paper : undefined;
+    return { ...base, plaster: num(x.plaster), paper: pat || null, paperM: x.paperM || 0.35, panel: num(x.panel) ?? 0x7c8770, frame: num(x.frame) ?? num(x.panel) ?? 0x7c8770, relief: x.relief ?? 0.6, rough: x.rough ?? 0.88, swatch: [x.plaster || '#efe7da', x.panel || '#7c8770', ...(pat ? [pat] : [])] };
+  }
+  if (kind === 'floor') {
+    const tex = isPic(x.tex) ? x.tex : WOOD[x.tex] ? x.tex : 'oak';
+    const tint = num(x.tint);
+    const a = x.tint || WOOD[tex] || '#b38c66';
+    return { ...base, tex, ...(tint != null ? { tint } : {}), wash: x.wash || 0, tileM: x.tileM || 0.6, swatch: [a, shade(a, 0.82), isPic(tex) ? tex : tex === 'parquet' ? 'herringbone' : 'boards'] };
+  }
+  if (kind === 'rug') {
+    const shape = x.shape === 'round' ? 'round' : 'rect';
+    const w = x.w || 1.2;
+    return { ...base, shape, r: w / 2, w, d: shape === 'round' ? w : x.d || 0.86, color: num(x.color) ?? 0xe6dccb, pic: isPic(x.pic) ? x.pic : null, swatch: [x.color || '#e6dccb', shade(x.color || '#e6dccb', 0.78), isPic(x.pic) ? x.pic : shape === 'round' ? 'plain-round' : 'plain'] };
+  }
+  if (kind === 'curtains') {
+    const pattern = x.pattern === 'ticking' || x.pattern === 'chintz' ? x.pattern : isPic(x.pattern) ? x.pattern : null;
+    const a = x.tint || '#eee6d8';
+    return { ...base, tint: num(x.tint) ?? 0xffffff, pattern, patternM: x.patternM || 0.2, glow: x.glow ?? 0.85, sheen: x.sheen ?? 0, rough: x.sheen > 0.5 ? 1 : 0.9, swatch: [a, shade(a, 0.86), ...(pattern ? [pattern === 'chintz' ? 'floral' : pattern] : [])] };
+  }
+  return null;
+}
+
+// looks: { wall: { id: look }, floor: {...}, rug: {...}, curtains: {...} } as the server sends them.
+export function addLooks(looks) {
+  if (!looks || typeof looks !== 'object') return;
+  for (const kind of ['wall', 'floor', 'rug', 'curtains'])
+    for (const [id, x] of Object.entries(looks[kind] || {})) {
+      if (!/^d[wfrc]-[a-z0-9]{4,12}$/.test(id)) continue;
+      const look = lookFrom(kind, x);
+      if (look) LOOKS[kind][id] = look;
+    }
+}
+
+// A piece's upholstery in another colour: each of its fabric colours takes the new colour's hue and depth, keeping
+// its own light and shade (pale piping stays pale, a dark seat stays darker); near-whites and creams stay as they are.
+export function recolor(hex, to) {
+  const t = typeof to === 'number' ? to : num(to);
+  if (t == null) return hex;
+  const hsl = (n) => {
+    const r = ((n >> 16) & 255) / 255;
+    const g = ((n >> 8) & 255) / 255;
+    const b = (n & 255) / 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const l = (mx + mn) / 2;
+    if (mx === mn) return [0, 0, l];
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h / 6, s, l];
+  };
+  const [h0, s0, l0] = hsl(hex);
+  if (l0 > 0.8 || (s0 < 0.22 && l0 > 0.72)) return hex;
+  const [h, s, l] = hsl(t);
+  // the new colour's lightness, moved as far as this part was from the piece's usual middle tone
+  const L = Math.min(0.92, Math.max(0.06, l + (l0 - 0.45) * 0.6));
+  const q = L < 0.5 ? L * (1 + s) : L + s - L * s;
+  const p = 2 * L - q;
+  const ch = (x) => {
+    x = (x + 1) % 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  const rgb = s === 0 ? [L, L, L] : [ch(h + 1 / 3), ch(h), ch(h - 1 / 3)];
+  return rgb.reduce((n, v) => (n << 8) | Math.round(v * 255), 0);
+}

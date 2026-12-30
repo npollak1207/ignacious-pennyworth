@@ -106,7 +106,11 @@ export class Fader {
       this.proxy = new THREE.Group();
       for (const m of this.meshes) {
         for (const mat of [m.userData.steady, this.twinOf(m)]) {
+          // (clone() would copy userData through JSON: the materials kept there, textures and all)
+          const ud = m.userData;
+          m.userData = {};
           const p = m.clone(false);
+          m.userData = ud;
           p.material = mat;
           this.proxy.add(p);
         }

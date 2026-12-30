@@ -1,4 +1,7 @@
-// Redecorating his room: the walls, the floor, the curtains, the rug and up to two pieces of furniture.
+// Redecorating his room: the walls, the floor, the curtains, the rug and up to four pieces of furniture.
+// Besides the ready-made looks there are his own (looks.js addLooks): any colours, and pictures he painted for
+// a wallpaper, a floor, a rug or a curtain print (loaded from /api/decor/pic/<id> before the room changes, so
+// nothing shows half-loaded), and furniture recoloured (the piece is built again in its new colours).
 //
 // Walls, floor and curtains cross-fade. Their materials carry two looks at once (A and B: colours, a baked
 // texture each, a mix uniform), so a change only swaps textures and moves numbers and no shader is ever
@@ -6,7 +9,7 @@
 // materials whose programs the room already has. Surfaces are baked the first time each is chosen and given
 // back to the GPU a while after nothing uses them.
 import { THREE } from './util.js';
-import { LOOKS, DEFAULT_LOOK } from './looks.js';
+import { LOOKS, DEFAULT_LOOK, isPic, picUrl, recolor } from './looks.js';
 import { bakeDecor } from './bakedecor.js';
 import { Fader } from './fade.js';
 import { patchAO } from './shade.js';
@@ -14,7 +17,7 @@ import { L } from './arch.js';
 
 const SLOTS = ['a', 'b', 'c', 'd'];
 import { glowCard, GUST } from './decor.js';
-import { buildPiece, buildRug, PIECE_IDS, pieceTexture } from './pieces.js';
+import { buildPiece, buildRug, buildCustomRug, PIECE_IDS, pieceTexture } from './pieces.js';
 
 const _c = new THREE.Color();
 // the window stool sticks 4.5 cm out of the wall just under the glass (arch.js builds it into one mesh with the
@@ -53,7 +56,7 @@ vec3 wallLook(vec3 base, vec4 paint, vec4 pap, sampler2D tp, vec3 w){
 const FLOOR_GLSL = /* glsl */ `
 uniform sampler2D tFlA, tFnA, tFrA;
 uniform float uFlMix;
-uniform vec2 uFlMode;   // 0 = boards (the plane's own uvs), 1 = parquet (world xz, turned 45 degrees)
+uniform vec2 uFlMode;   // 0 = boards (the plane's own uvs), 1 = parquet (world xz, turned 45 degrees), 2+m = a picture every m metres
 uniform vec2 uFlNs;     // normal strength for A and B
 uniform vec4 uFlTA, uFlTB; // tint (linear rgb) and lime wash (a) for A and B
 vec3 flTint(vec3 c, vec4 t){
@@ -62,6 +65,8 @@ vec3 flTint(vec3 c, vec4 t){
 }
 vec2 flUv(float mode, vec2 uv, vec3 w){
   if (mode < .5) return uv;
+  // 2 + metres: one of his painted floors, one repeat that many metres across
+  if (mode > 1.5) return w.xz / (mode - 2.);
   vec2 p = w.xz / .48;
   return vec2(p.x - p.y, p.x + p.y) * .70710678;
 }`;
@@ -118,6 +123,7 @@ export class Decorator {
     this.pieces = {};
     this.rugList = [];
     this.pieceList = [];
+    this.leaving = []; // pieces dissolving away after being built again in a new colour
     this.slots = { a: null, b: null, c: null, d: null };
     this.mode = '';
     this.unsettled = false; // a piece moved, or something on the wall did: stand the pieces clear again
@@ -258,6 +264,55 @@ export class Decorator {
   }
 
   // ---------------------------------------------------------------------------------------- surfaces
+  // One of his painted pictures, as a texture: repeating (mirrored, so a tile never shows a seam) or, for a rug,
+  // stretched edge to edge once. Loaded by wantPics() before the room changes.
+  pic(v, clamp = false) {
+    const key = `${v}|${clamp ? 'c' : 'r'}`;
+    let b = this.baked[key];
+    if (!b) {
+      const t = new THREE.TextureLoader().load(picUrl(v), (tex) => {
+        b.ready = true;
+        // (a picture wider than tall repeats as it is, not squeezed square)
+        const img = tex.image;
+        if (img?.width && img?.height) b.aspect = img.width / img.height;
+      }, undefined, () => {
+        b.failed = true;
+      });
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.MirroredRepeatWrapping;
+      t.anisotropy = this.room.baker?.maxAniso || 4;
+      b = this.baked[key] = { map: t, owned: [t], pic: true, ready: false, failed: false, aspect: 1 };
+    }
+    b.last = this.time;
+    return b;
+  }
+
+  // the flat normal and roughness a painted floor uses (one pixel each, made once)
+  get flat() {
+    if (this._flat) return this._flat;
+    const n = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+    const r = new THREE.DataTexture(new Uint8Array([200, 200, 200, 255]), 1, 1);
+    for (const t of [n, r]) {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.needsUpdate = true;
+    }
+    return (this._flat = { normalMap: n, roughnessMap: r });
+  }
+
+  // the pictures a room needs: [{ v, clamp }]
+  picsFor(want) {
+    const out = [];
+    const w = LOOKS.wall[want.wall];
+    if (isPic(w?.paper)) out.push({ v: w.paper });
+    const f = LOOKS.floor[want.floor];
+    if (isPic(f?.tex)) out.push({ v: f.tex });
+    const c = LOOKS.curtains[want.curtains];
+    if (isPic(c?.pattern)) out.push({ v: c.pattern });
+    const r = LOOKS.rug[want.rug];
+    if (isPic(r?.pic)) out.push({ v: r.pic, clamp: true });
+    return out;
+  }
+
   surface(kind) {
     let b = this.baked[kind];
     if (!b) {
@@ -279,10 +334,11 @@ export class Decorator {
       _c.setHex(look.plaster);
       paint.set(_c.r, _c.g, _c.b, 1);
     }
-    if (look.paper) {
-      const s = this.surface(look.paper);
-      const rep = look.paper === 'willow' ? 1 / 0.27 : 1 / 0.3;
-      pap.set(1, rep, rep, 0);
+    const pic = isPic(look.paper) ? this.pic(look.paper) : null;
+    if (look.paper && !pic?.failed) {
+      const s = pic || this.surface(look.paper);
+      const rep = look.custom && look.paperM ? 1 / look.paperM : look.paper === 'willow' ? 1 / 0.27 : 1 / 0.3;
+      pap.set(1, rep, rep * (pic?.aspect || 1), 0);
       (slot ? U.tPapB : U.tPapA).value = s.map;
     } else {
       pap.set(0, 1, 1, 0);
@@ -294,9 +350,11 @@ export class Decorator {
     const look = LOOKS.floor[id];
     const U = this.floorU;
     const m = this.M.floor;
-    const s = look.tex === 'oak' ? this.room.tex.floor : this.surface(look.tex);
-    const ns = look.tex === 'painted' ? 0.55 : look.tex === 'parquet' ? 0.8 : 1;
-    const mode = look.tex === 'parquet' ? 1 : 0;
+    const pic = isPic(look.tex) ? this.pic(look.tex) : null;
+    const tex = pic?.failed ? 'oak' : look.tex;
+    const s = pic && !pic.failed ? { map: pic.map, ...this.flat } : tex === 'oak' ? this.room.tex.floor : this.surface(tex);
+    const ns = pic && !pic.failed ? 0 : tex === 'painted' ? 0.55 : tex === 'parquet' ? 0.8 : 1;
+    const mode = pic && !pic.failed ? 2 + (look.tileM || 0.6) : tex === 'parquet' ? 1 : 0;
     const tint = slot ? U.uFlTB.value : U.uFlTA.value;
     if (look.tint) {
       _c.setHex(look.tint);
@@ -322,14 +380,16 @@ export class Decorator {
     const U = this.curU;
     const c = slot ? U.uCurB.value : U.uCurA.value;
     const x = slot ? U.uCurXB.value : U.uCurXA.value;
+    const pic = isPic(look.pattern) ? this.pic(look.pattern) : null;
     _c.copy(this.linenCol);
     if (look.tint !== 0xffffff) _c.setHex(look.tint);
-    const pat = look.pattern ? this.surface(look.pattern) : null;
+    else if (pic && !pic.failed) _c.setRGB(1, 1, 1); // (a print shows its own colours)
+    const pat = pic ? (pic.failed ? null : pic) : look.pattern ? this.surface(look.pattern) : null;
     c.set(_c.r, _c.g, _c.b, pat ? 1 : 0);
     (slot ? U.tCurB : U.tCurA).value = pat ? pat.map : null;
-    // curtain uvs count 8 cm squares: ticking repeats every 8 cm, the chintz every 24
-    const rep = look.pattern === 'chintz' ? 1 / 3 : 1;
-    x.set(rep, rep, look.glow, look.sheen);
+    // curtain uvs count 8 cm squares: ticking repeats every 8 cm, the chintz every 24, his own every patternM
+    const rep = look.custom && look.patternM ? 0.08 / look.patternM : look.pattern === 'chintz' ? 1 / 3 : 1;
+    x.set(rep, rep * (pic && !pic.failed ? pic.aspect || 1 : 1), look.glow, look.sheen);
   }
 
   // ---------------------------------------------------------------------------------------- the API
@@ -340,7 +400,28 @@ export class Decorator {
       rug: LOOKS.rug[d.rug] ? d.rug : this.cur.rug,
       curtains: LOOKS.curtains[d.curtains] ? d.curtains : this.cur.curtains,
       pieces: Array.isArray(d.pieces) ? [...new Set(d.pieces.filter((p) => PIECE_IDS.includes(p)))].slice(0, SLOTS.length) : this.cur.pieces,
+      // (a whole room without colours has none; a change that does not mention them keeps them)
+      colors: d.colors && typeof d.colors === 'object' ? { ...d.colors } : Array.isArray(d.pieces) ? {} : this.cur.colors || {},
     };
+    // his pictures load first; the room changes once they are here (or have failed: then without them)
+    const ticket = (this.setTicket = (this.setTicket || 0) + 1);
+    const waiting = this.picsFor(want)
+      .map(({ v, clamp }) => this.pic(v, clamp))
+      .filter((b) => !b.ready && !b.failed);
+    if (waiting.length) {
+      const t0 = performance.now();
+      const check = () => {
+        if (ticket !== this.setTicket) return; // something newer came along
+        if (waiting.every((b) => b.ready || b.failed) || performance.now() - t0 > 20_000) this.change(want, instant);
+        else setTimeout(check, 120);
+      };
+      setTimeout(check, 60);
+      return;
+    }
+    this.change(want, instant);
+  }
+
+  change(want, instant) {
     this.swap(this.wall, want.wall, (id, slot) => this.wallLook(id, slot), instant);
     this.swap(this.floor, want.floor, (id, slot) => this.floorLook(id, slot), instant);
     this.swap(this.curt, want.curtains, (id, slot) => this.curtLook(id, slot), instant);
@@ -354,7 +435,7 @@ export class Decorator {
       this.M.paintWin.color.copy(this.frameTo);
     }
     this.setRug(want.rug, instant);
-    this.setPieces(want.pieces, instant);
+    this.setPieces(want.pieces, instant, want.colors);
     this.cur = want;
     this.apply(0);
   }
@@ -374,7 +455,24 @@ export class Decorator {
 
   setRug(id, instant) {
     const look = LOOKS.rug[id];
-    if (look.shape && !this.rugs[id]) {
+    if (look.custom && !this.rugs[id]) {
+      // one of his: plain wool in his colour or his picture woven in, with the flatweave's weave under it
+      const pic = isPic(look.pic) ? this.pic(look.pic, true) : null;
+      const weave = this.surface('striped');
+      const mat = new THREE.MeshStandardMaterial({
+        map: pic && !pic.failed ? pic.map : null,
+        color: pic && !pic.failed ? 0xffffff : look.color,
+        normalMap: weave.normalMap,
+        roughness: 0.97,
+        envMapIntensity: 0.6,
+      });
+      patchAO(mat);
+      const group = buildCustomRug(id, look, mat);
+      group.visible = false;
+      this.group.add(group);
+      this.rugs[id] = { group, fader: null, mat, kind: id };
+      this.rugList.push(this.rugs[id]);
+    } else if (look.shape && !this.rugs[id]) {
       const s = this.surface(id === 'sheepskin' ? 'sheepskin' : id);
       const mat = new THREE.MeshStandardMaterial({
         map: s.map,
@@ -439,21 +537,44 @@ export class Decorator {
     return this._kit;
   }
 
-  setPieces(ids, instant) {
+  // A piece's materials in its own colour, or recoloured: the upholstery takes the new colour (looks.js recolor).
+  kitFor(color) {
+    if (!color) return this.kit;
+    const K = this.kit;
+    return { ...K, fabric: (hex) => K.fabric(recolor(hex, color)) };
+  }
+
+  setPieces(ids, instant, colors = {}) {
     // pieces already in the room keep their place; new ones take the first free spot (right, left, then the
     // two further out)
     const keep = new Set(ids);
+    // a piece in a new colour is built again: the old one dissolves as the new one appears in its place
+    for (const id of ids) {
+      const p = this.pieces[id];
+      const color = colors[id] || null;
+      if (!p || (p.color || null) === color) continue;
+      p.fader.show(false, { instant });
+      this.leaving.push(p);
+      delete this.pieces[id];
+      this.pieceList = this.pieceList.filter((x) => x !== p);
+      for (const s of SLOTS) if (this.slots[s] === id) this.slots[s] = null;
+      this.keepSlot ||= {};
+      this.keepSlot[id] = p.slot;
+    }
     for (const s of SLOTS) if (this.slots[s] && !keep.has(this.slots[s])) this.slots[s] = null;
     for (const id of ids) {
       if (SLOTS.some((s) => this.slots[s] === id)) continue;
-      const s = SLOTS.find((k) => !this.slots[k]);
+      const was = this.keepSlot?.[id];
+      if (was) delete this.keepSlot[id];
+      const s = was && !this.slots[was] ? was : SLOTS.find((k) => !this.slots[k]);
       if (!s) break;
       this.slots[s] = id;
       if (!this.pieces[id]) {
-        const g = buildPiece(id, this.kit, LOOKS.pieces[id]);
+        const color = colors[id] || null;
+        const g = buildPiece(id, this.kitFor(color), LOOKS.pieces[id]);
         g.visible = false;
         this.group.add(g);
-        this.pieces[id] = { group: g, fader: null, wig: 0, wigV: 0, spin: 0 };
+        this.pieces[id] = { group: g, fader: null, wig: 0, wigV: 0, spin: 0, color };
         this.pieceList.push(this.pieces[id]);
         this.pieces[id].fader = new Fader(g, { stage: this.room.stage, dur: 1.1 });
       }
@@ -574,6 +695,15 @@ export class Decorator {
     this.apply(dt);
     // (plain arrays, kept up to date when things are added, so the frame loop allocates nothing)
     for (const r of this.rugList) r.fader?.update(dt);
+    if (this.leaving.length)
+      for (const p of [...this.leaving]) {
+        p.fader.update(dt);
+        if (p.group.visible || p.fader.state !== 'steady') continue;
+        p.fader.dispose();
+        this.group.remove(p.group);
+        p.group.traverse((o) => o.geometry?.dispose());
+        this.leaving.splice(this.leaving.indexOf(p), 1);
+      }
     const K = this._kit;
     for (const p of this.pieceList) {
       p.fader.update(dt);
@@ -667,16 +797,16 @@ export class Decorator {
     for (const [kind, b] of Object.entries(this.baked)) {
       if (this.time - b.last < 20) continue;
       if (b.owned.some((t) => used.has(t))) continue;
-      for (const t of b.owned) this.room.baker.release(t);
+      for (const t of b.owned) (b.pic ? t.dispose() : this.room.baker.release(t));
       delete this.baked[kind];
       // a rug whose surface is gone is rebuilt next time
-      const r = this.rugs[kind];
-      if (r?.mat) {
+      for (const [rid, r] of Object.entries(this.rugs)) {
+        if (!r?.mat || !(r.kind === kind || b.owned.includes(r.mat.map) || b.owned.includes(r.mat.normalMap))) continue;
         r.fader?.dispose();
         this.group.remove(r.group);
         r.group.traverse((o) => o.geometry?.dispose());
         r.mat.dispose();
-        delete this.rugs[kind];
+        delete this.rugs[rid];
         this.rugList = Object.values(this.rugs);
       }
     }
@@ -691,6 +821,10 @@ export class Decorator {
       for (const m of [this.M.floor, ...Object.values(this.rugs).map((r) => r.mat).filter(Boolean)]) for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k] === a) m[k] = b;
     };
     for (const [kind, b] of Object.entries(old)) {
+      if (b.pic) {
+        this.baked[kind] = b; // (an image: three.js uploads it again by itself)
+        continue;
+      }
       const n = this.surface(kind);
       for (const k of ['map', 'normalMap', 'roughnessMap']) if (b[k] && n[k]) swapTex(b[k], n[k]);
     }
@@ -707,12 +841,15 @@ export class Decorator {
       r.fader?.dispose();
       r.mat?.dispose();
     }
-    for (const p of Object.values(this.pieces)) p.fader.dispose();
+    for (const p of [...Object.values(this.pieces), ...this.leaving]) p.fader.dispose();
+    for (const b of Object.values(this.baked)) if (b.pic) b.map.dispose();
+    this._flat?.normalMap.dispose();
+    this._flat?.roughnessMap.dispose();
     if (this._kit) for (const m of [this._kit.shade, this._kit.fern, this._kit.black, this._kit.globe, this._kit.spines]) m.dispose();
   }
 
   get state() {
-    return { ...this.cur, pieces: [...this.cur.pieces] };
+    return { ...this.cur, pieces: [...this.cur.pieces], colors: { ...(this.cur.colors || {}) } };
   }
 
   // every look the sheet can show (for the lab)

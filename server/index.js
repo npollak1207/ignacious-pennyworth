@@ -29,7 +29,9 @@ import { runAbility } from './abilities.js';
 import { initWeather, weather, setPlace, refreshWeather } from './weather.js';
 import { initMilestones, reachedMilestones, season } from './milestones.js';
 import { openingBrief, openingShow, openingFile, openingFrame, markFramed, initOpening } from './opening.js';
-import { initDecor, decorState, setDecor } from './decor.js';
+import { initDecor, decorState, setDecor, undoDecor, pictureFile } from './decor.js';
+// (his own room designs: registers itself with decor.js for the decorate_room tool)
+import './roomdesign.js';
 import { initBedtime, bedtime } from './bedtime.js';
 import { initTaste, recordTaste, recordSkillTaste, tasteNotes, addTasteNote, deleteTasteNote } from './taste.js';
 import { initRemote, remote, isProxied, isFunnel } from './remote.js';
@@ -1265,6 +1267,18 @@ async function api(req, res, url, p, m) {
   if (p === '/api/decor' && m === 'POST') {
     const r = setDecor(await readBody(req), { by: 'her' });
     return r.ok ? sendJSON(res, 200, { ok: true, current: r.decor, changed: r.changed }) : sendJSON(res, r.status, { error: r.error, unlock: r.unlock });
+  }
+  // back to the room before the last change
+  if (p === '/api/decor/undo' && m === 'POST') {
+    const r = undoDecor({ by: 'her' });
+    return r.ok ? sendJSON(res, 200, { ok: true, current: r.decor, changed: r.changed }) : sendJSON(res, 409, { error: r.error });
+  }
+  // a picture he painted for his room (wallpaper, a floor, a rug, a curtain print): never changes once made
+  const dp = /^\/api\/decor\/pic\/([a-z0-9]{1,24})$/.exec(p);
+  if (dp && m === 'GET') {
+    const f = pictureFile(dp[1]);
+    if (!f) return sendJSON(res, 404, { error: 'not found' });
+    return sendFile(res, f.file, { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }, req);
   }
 
   // what he has learned about her taste

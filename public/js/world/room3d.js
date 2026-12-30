@@ -13,6 +13,7 @@ import { Shelf } from './room/shelf.js';
 import { Props } from './room/props.js';
 import { AO, patchAO } from './room/shade.js';
 import { Decorator } from './room/decorate.js';
+import { addLooks } from './room/looks.js';
 import { Life } from './room/life.js';
 
 // ------------------------------------------------------------------------------------------- light recipes
@@ -277,7 +278,10 @@ export class Room3D {
   // missing or unknown stays as it is. Walls, floor and curtains cross-fade; the rug and furniture dissolve.
   setDecor(d, opts) {
     if (!d || typeof d !== 'object') return;
-    this.decor.set(d.current && typeof d.current === 'object' ? d.current : d, opts);
+    const cur = d.current && typeof d.current === 'object' ? d.current : d;
+    addLooks(d.looks);
+    addLooks(cur.looks);
+    this.decor.set(cur, opts);
   }
 
   get decorNow() {

@@ -6,7 +6,7 @@ import { $, esc, api, openSheet, closeSheet, toast, onlyOnce } from './ui.js';
 import { sanitizeSvg } from './svgsafe.js';
 import { icon, guessIcon } from './icons.js';
 import { DecorUI } from './decor-ui.js';
-import { LOOKS } from './world/room/looks.js';
+import { LOOKS, addLooks } from './world/room/looks.js';
 import { startOpening, openProgramme } from './opening.js';
 
 const SHADOW = '<ellipse cx="60" cy="112" rx="30" ry="4.5" fill="#3b2614" opacity=".14"/>';
@@ -125,6 +125,9 @@ export class Room {
   setDecor(d) {
     const cur = d?.current || d;
     if (!cur || typeof cur !== 'object') return;
+    // his own designs come with the room that uses them
+    addLooks(d.looks);
+    addLooks(cur.looks);
     this.three?.setDecor?.(cur);
     const look = LOOKS.wall[cur.wall];
     const wall = document.querySelector('.wall');
