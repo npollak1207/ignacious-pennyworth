@@ -303,17 +303,44 @@ async function prepareCopy(j) {
   fs.mkdirSync(path.join(j.dir, 'shots'), { recursive: true });
   fs.mkdirSync(path.dirname(j.wt), { recursive: true });
   await git(['worktree', 'prune']).catch(() => {});
-  // (Again, for a change she asked for: the branch starts from the same place, with his earlier work in it,
-  // not yet committed, so it reads as his change and goes in as one commit.)
+  // (Again, for a change she asked for, or to fit it onto newer code: the branch starts from his newest code, with
+  // his earlier work put back in, not yet committed, so it reads as his change and goes in as one commit.)
   await git(['worktree', 'add', '-q', '-B', j.branch, j.wt, j.base]);
   fs.symlinkSync(fs.realpathSync(path.join(REPO, 'node_modules')), path.join(j.wt, 'node_modules'));
   j.wt = fs.realpathSync(j.wt);
   j.dir = fs.realpathSync(j.dir);
   if (j.prevReady?.commit) {
-    await git(['cherry-pick', '--no-commit', j.prevReady.commit], j.wt);
+    // Where his code changed since in the same lines, git puts in what fits and leaves both versions marked
+    // (<<<<<<< … >>>>>>>) for him to fit together.
+    let clash = [];
+    try {
+      await git(['cherry-pick', '--no-commit', j.prevReady.commit], j.wt);
+    } catch (e) {
+      clash = (await git(['diff', '--name-only', '--diff-filter=U'], j.wt).catch(() => '')).trim().split('\n').filter(Boolean);
+      if (!clash.length) throw e;
+    }
     await git(['reset', '-q'], j.wt);
+    await git(['cherry-pick', '--quit'], j.wt).catch(() => {});
     for (const f of await changedFiles(j)) touch(j, f.rel);
+    if (clash.length) {
+      j.clash = clash;
+      feed(j, 'note', `my code changed since; to fit together: ${clash.join(', ')}`);
+    } else delete j.clash;
   }
+}
+
+// What is left of a clash: files he changed that still hold git's markers (not the SEARCH/REPLACE examples in
+// his instructions).
+const MARKER = /^(<{7} (?!SEARCH\b)|>{7} (?!REPLACE\b)|\|{7} )/m;
+async function markersLeft(j, files) {
+  const out = [];
+  for (const f of files) {
+    if (f.status === 'D') continue;
+    try {
+      if (MARKER.test(fs.readFileSync(path.join(j.wt, f.rel), 'utf8'))) out.push(f.rel);
+    } catch {}
+  }
+  return out;
 }
 async function removeCopy(j) {
   if (!j.wt) return;
@@ -1846,6 +1873,8 @@ async function gate(j, a) {
   const files = await changedFiles(j);
   if (!files.length) return { problems: ['Nothing is changed. If nothing needs changing, call give_up and say why.'] };
   for (const f of files) if (isProtected(f.rel)) problems.push(`${f.rel} is protected; undo your change to it.`);
+  const marked = await markersLeft(j, files);
+  if (marked.length) problems.push(`${marked.join(', ')} still ${marked.length > 1 ? 'have' : 'has'} git's clash markers (<<<<<<< … ======= … >>>>>>>): fit the two versions together (what the newer code does and what your change does) and take the markers out.`);
   const d = await diffText(j);
   const added = d
     .split('\n')
@@ -2247,7 +2276,7 @@ export function startJob({ goal, origin = 'her', noticedKey, noticedSig, capUsd,
 const READY_FIELDS = ['commit', 'title', 'forHer', 'details', 'checks', 'touched', 'restart', 'stat', 'pictures', 'recordings', 'clipsShown', 'review', 'convo', 'proof'];
 // She asked for a change to work that is waiting for her: he works on it again, starting from what he did, with
 // her words. If that does not work out, what he had before is still there for her.
-export function reviseJob(id, note) {
+export function reviseJob(id, note, { update = false } = {}) {
   const j = find(id);
   const words = clip(String(note || '').trim(), 2000);
   if (!j || j.status !== 'ready' || !j.commit) return { ok: false, error: 'That change is not waiting for you any more.' };
@@ -2255,13 +2284,78 @@ export function reviseJob(id, note) {
   const no = canStart();
   if (no) return no;
   j.prevReady = Object.fromEntries(READY_FIELDS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
-  (j.revisions ||= []).push({ note: words, at: Date.now() });
-  Object.assign(j, { status: 'working', done: false, gateTries: 0, turns: 0, ended: undefined, revisionFailed: undefined, summary: undefined, lessons: undefined, convo: undefined, proof: undefined, testCalls: 0 });
-  feed(j, 'note', `she asked: ${words}`);
-  log('working on myself again', clip(words, 120));
+  (j.revisions ||= []).push({ note: words, at: Date.now(), ...(update ? { update: true } : {}) });
+  Object.assign(j, { status: 'working', done: false, gateTries: 0, turns: 0, ended: undefined, revisionFailed: undefined, summary: undefined, lessons: undefined, convo: undefined, proof: undefined, testCalls: 0, clash: undefined, behind: undefined });
+  feed(j, 'note', update ? 'fitting it onto my newest code' : `she asked: ${words}`);
+  log(update ? 'fitting a waiting change onto my newest code' : 'working on myself again', clip(update ? j.title || j.goal : words, 120));
   launch(j);
   return { ok: true, started: true, job: publicJob(j) };
 }
+// The first message of work he does again: a change she asked for, or (update) fitting it onto his newest code.
+function againPrompt(j, why) {
+  const p = j.prevReady;
+  const asks = j.revisions.filter((r) => !r.update);
+  const last = j.revisions.at(-1);
+  const before = `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${p.title}\nWhat you told her: ${p.forHer}\nYour details: ${clip(p.details || '', 2500)}`;
+  const newest = 'Your copy starts from your newest code (other changes went in after you made this), with your earlier change put back on top (show_changes shows it).';
+  const clash = j.clash?.length
+    ? ` Where the newer code changed the same lines, git left both versions between <<<<<<< and >>>>>>> markers, in: ${j.clash.join(', ')}. Fit those together first: read both, keep what the newer code does and what your change does, take the markers out.`
+    : '';
+  if (last?.update)
+    return `${before}\n\nIt was waiting for her, but your code changed since, so it no longer goes in as it was. ${newest}${clash}\n\nMake the same change work on the code as it is now: read what changed around it (search_code, read_file), keep what is new, change nothing else about what your change does, check it again, and finish with the same title and words for her unless something had to change. If it cannot be fitted in well, give up and say why.`;
+  return `${before}\n\nShe looked at it and asked for a change:\n«${last.note}»${asks.length > 1 ? `\n(Earlier she asked: ${asks.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\n${newest}${clash} Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`;
+}
+
+// A change that waits for her but no longer fits his code (other changes went in since): he fits it onto his
+// newest code himself, then it waits for her again. Returns { ok, started } or why not now.
+export const UPDATE_NOTE = 'Fit this same change onto my newest code.';
+export function updateJob(id) {
+  const j = find(id);
+  if (!j || j.status !== 'ready' || !j.commit) return { ok: false, error: 'That change is not waiting for you any more.' };
+  return reviseJob(id, UPDATE_NOTE, { update: true });
+}
+
+// Does a waiting change still go in on top of his code as it is now? (Asked of git without touching anything.)
+export async function fitsNow(j) {
+  try {
+    await git(['merge-tree', '--write-tree', '--no-messages', `--merge-base=${j.commit}^`, 'HEAD', j.commit]);
+    return true;
+  } catch (e) {
+    // (exit 1 with a tree is a clash; anything else, e.g. an old git, says nothing about the change)
+    return /conflict|CONFLICT/.test(String(e.message)) || e.code === 1 ? false : null;
+  }
+}
+
+// Changes waiting for her are kept fitting his newest code: one that no longer goes in (other changes went in
+// since) is fitted onto it again by himself. One at a time, when nothing else is under way and there is building
+// money; a day between tries, three at most (then it waits, marked as behind, and putting it in tries again).
+export async function keepCurrent(now = Date.now()) {
+  if (config().selfWork === false) return null;
+  for (const j of load().filter((x) => x.status === 'ready' && x.commit)) {
+    const fits = await fitsNow(j);
+    if (fits !== false) {
+      if (j.behind) {
+        delete j.behind;
+        changed(j);
+      }
+      continue;
+    }
+    const since = j.revisions?.findLastIndex((r) => !r.update) ?? -1;
+    const tries = (j.revisions || []).slice(since + 1);
+    const wait = tries.length >= 3 || (tries.length && now - tries.at(-1).at < DAY_MS) || buildMoney().left < 0.5;
+    if (!wait) {
+      const r = updateJob(j.id);
+      if (r.ok) return j.id;
+    }
+    if (!j.behind) {
+      j.behind = true;
+      changed(j);
+    }
+    if (!wait) return null; // (busy with something else: next time)
+  }
+  return null;
+}
+
 // What stopped him, in words for her: never Google's raw error (a block of JSON) in a note on her screen.
 export function plainError(e) {
   const m = String(e?.message ?? e ?? '');
@@ -2342,7 +2436,8 @@ export function stopJob(id) {
 }
 
 async function run(j) {
-  if (!j.prevReady) j.base = (await git(['rev-parse', 'HEAD'])).trim();
+  // Always his newest code, a change she asked for included (its earlier version is put back on top of it).
+  j.base = (await git(['rev-parse', 'HEAD'])).trim();
   j.touched = [];
   await prepareCopy(j);
   feed(j, 'note', j.prevReady ? 'made a copy of my code, with my earlier change in it' : 'made a copy of my code to work on');
@@ -2360,7 +2455,7 @@ async function run(j) {
   const system = systemPrompt(map, j);
   const why = { her: 'she asked', noticed: 'you noticed it', night: 'you noticed it, and work on it while she sleeps', wish: 'she asked for it several times and you could not do it', idea: 'it was one of your own ideas for being more use to her, and she said yes to it', checkup: 'it is your regular checkup' }[j.origin] || 'asked';
   const first = j.prevReady
-    ? `You worked on this before (${why}):\n${j.goal}\n\nYou finished it as: ${j.prevReady.title}\nWhat you told her: ${j.prevReady.forHer}\nYour details: ${clip(j.prevReady.details || '', 2500)}\n\nShe looked at it and asked for a change:\n«${j.revisions.at(-1).note}»${j.revisions.length > 1 ? `\n(Earlier she asked: ${j.revisions.slice(0, -1).map((r) => `«${r.note}»`).join('; ')})` : ''}\n\nYour earlier change is already in your copy (show_changes shows it). Change it the way she asked, check it again the way she would see or hear it, and finish. If what she asks cannot be done well, give up and say why: your earlier change stays waiting for her.`
+    ? againPrompt(j, why)
     : j.checkup
       ? `Your checkup (${why}):\n${j.goal}`
       : `What to work on (${why}):\n${j.goal}\n\nStart by finding out what is really going on.`;
@@ -2518,7 +2613,11 @@ function announce(j, { morning = false } = {}) {
       ? `${morning ? 'While you were asleep I looked into' : 'I looked into'} “${clip((j.what || j.goal).replace(/\s+/g, ' ').replace(/[.!?]+$/, ''), 100)}”: it is bigger than one go, so I made a plan in ${j.plan.steps.length} steps: ${j.plan.steps.map((s, i) => `${i + 1}. ${s.title}`).join('; ')}. ${j.plan.why ? `${j.plan.why.replace(/([^.!?])$/, '$1.')} ` : ''}Shall I start with the first?`
       : j.status === 'ready' && plan && !asked
         ? `Step ${j.step + 1} of ${plan.steps.length} is ready: ${j.forHer || j.title} It passed all my checks. Shall I put it in?`
-        : j.status === 'ready' && asked && j.revisionFailed
+        : j.status === 'ready' && asked && j.revisions.at(-1)?.update && j.revisionFailed
+      ? `My code changed since I made “${clip(j.title, 80)}”, and I could not fit it onto my newest code: ${clip(j.revisionFailed, 200)} I can try again later, or let it go.`
+      : j.status === 'ready' && asked && j.revisions.at(-1)?.update
+      ? `I fitted my change onto my newest code: ${j.forHer || j.title} It passed all my checks again. Shall I put it in?`
+      : j.status === 'ready' && asked && j.revisionFailed
       ? `I tried to change it the way you asked, but it did not work out: ${clip(j.revisionFailed, 240)} What I had before is still waiting for you.`
       : j.status === 'ready' && asked
         ? `I changed it the way you asked: ${j.forHer || j.title} Shall I put it in?`
@@ -2558,7 +2657,13 @@ export async function applyJob(id, { trial = false, auto = false } = {}) {
       await git(['cherry-pick', j.commit], REPO, me());
     } catch (e) {
       await git(['cherry-pick', '--abort']).catch(() => {});
-      return { ok: false, error: 'My change no longer fits my code as it is now (it changed since). Ask me to do it again.', detail: clip(e.message, 300) };
+      // His code changed since he made it: he fits it onto his newest code himself, and it waits for her again.
+      applying = false;
+      const u = updateJob(id);
+      if (u.ok) return { ok: false, updating: true, error: 'My code changed since I made this, so first I am fitting it onto my newest code. I will ask you again when it is ready.', detail: clip(e.message, 300) };
+      j.behind = true;
+      changed(j);
+      return { ok: false, behind: true, error: `My code changed since I made this, so it needs fitting onto my newest code first. I will do that as soon as I can${u.busy ? ' (I am in the middle of something else)' : ''}.`, detail: clip(e.message, 300) };
     }
     const commit = (await git(['rev-parse', 'HEAD'])).trim();
     j.applied = { commit, prev, at: Date.now(), ...(auto ? { auto: true } : {}) };
@@ -2585,6 +2690,8 @@ export async function applyJob(id, { trial = false, auto = false } = {}) {
     else emit({ type: 'reload', id: j.id });
     if (j.planOf) nextStep(j);
     changed(j);
+    // (other changes still waiting may no longer fit on top of this one)
+    setTimeout(() => keepCurrent().catch(() => {}), 60_000).unref?.();
     return out;
   } finally {
     applying = false;
@@ -3507,6 +3614,10 @@ export function initSelf() {
       tidyJobs();
     } catch {}
   }, DAY_MS).unref?.();
+  // (a restart is usually new code: changes waiting for her are checked against it, then every few hours)
+  const current = () => keepCurrent().catch((e) => log('keeping his waiting changes current failed', clip(e.message, 120)));
+  setTimeout(current, 3 * 60_000).unref?.();
+  setInterval(current, 4 * 3600_000).unref?.();
   try {
     seedNotes();
   } catch {}

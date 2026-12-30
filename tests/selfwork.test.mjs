@@ -1161,3 +1161,59 @@ test('a checkup: he only looks (changing anything is refused), reports what he f
   assert.ok(!told.some((n) => n.jobId === j.id || n.action?.jobId === j.id));
   sw.selfHooks.checkupEnded = before;
 });
+
+test('a change waiting for her that no longer fits (newer code went in): he fits it onto his newest code himself, and redos start from it', { skip: !can && 'needs macOS, its sandbox and Chrome', timeout: 400_000 }, async () => {
+  const doneG = { title: 'Hello there', for_her: 'I say hello there now.', details: 'public/greet.js: the greeting.', checks: ['the greeting test passes'] };
+  // (earlier tests leave their own greeting: this one starts from the plain one, and puts theirs back after)
+  const was = fs.readFileSync(path.join(repo, 'public/greet.js'), 'utf8');
+  put('public/greet.js', "export const greet = () => 'hello';\n");
+  g('commit', '-q', '--allow-empty', '-am', 'the plain greeting');
+  script([[['edit_file', { path: 'public/greet.js', old_text: "'hello'", new_text: "'hello there'" }]], [['finish', doneG]]]);
+  const r = sw.startJob({ goal: 'Say hello there' });
+  assert.ok(r.ok, r.error);
+  let j = await until(r.job.id);
+  assert.equal(j.status, 'ready', why(j));
+  assert.equal(await sw.fitsNow(j), true);
+  // Newer code goes in while it waits, on the same line.
+  put('public/greet.js', "export const greet = () => 'hello' + '';\n");
+  g('commit', '-q', '-am', 'newer greeting');
+  const newest = g('rev-parse', 'HEAD');
+  assert.equal(await sw.fitsNow(j), false);
+  // She says yes: it does not go in over the newer code; he fits it in first. His first try leaves git's markers
+  // in and is sent back; then he fits the two together.
+  const fitted = "export const greet = () => 'hello there' + '';\n";
+  const seen = script([[['read_file', { path: 'public/greet.js' }]], [['finish', doneG]], [['write_file', { path: 'public/greet.js', content: fitted }]], [['finish', doneG]]]);
+  const a = await sw.applyJob(j.id);
+  assert.equal(a.ok, false);
+  assert.equal(a.updating, true);
+  assert.match(a.error, /fitting it onto my newest code/);
+  assert.equal(fs.readFileSync(path.join(repo, 'public/greet.js'), 'utf8'), "export const greet = () => 'hello' + '';\n", 'nothing went in');
+  j = await until(j.id, 300_000);
+  assert.equal(j.status, 'ready', why(j));
+  assert.match(seen[0].parts[0].text, /It was waiting for her, but your code changed since/);
+  assert.match(seen[0].parts[0].text, /markers, in: public\/greet\.js/);
+  assert.match(responses(seen[1])[0].text, /<<<<<<< /, 'both versions, marked');
+  assert.match(responses(seen[2])[0].not_done_yet.join(' '), /still has git's clash markers/);
+  assert.equal(j.base, newest, 'started from his newest code');
+  assert.equal(g('rev-parse', `${j.commit}^`), newest, 'one commit on top of it');
+  assert.equal(g('show', `${j.commit}:public/greet.js`), fitted.trim());
+  assert.equal(j.revisions.at(-1).update, true);
+  assert.match(told.at(-1).text, /^I fitted my change onto my newest code: I say hello there now\./);
+  assert.equal(await sw.fitsNow(j), true);
+  assert.equal(await sw.keepCurrent(), null, 'nothing else to fit');
+  const put1 = await sw.applyJob(j.id);
+  assert.ok(put1.ok, put1.error);
+  assert.equal(fs.readFileSync(path.join(repo, 'public/greet.js'), 'utf8'), fitted);
+  // (back to how the other tests left it)
+  put('public/greet.js', was);
+  g('commit', '-q', '--allow-empty', '-am', 'greeting back');
+});
+
+test('the copy of a redo starts from his newest code, and the gate knows git markers from his SEARCH/REPLACE examples', () => {
+  const MARKER = /^(<{7} (?!SEARCH\b)|>{7} (?!REPLACE\b)|\|{7} )/m;
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'selfwork.js'), 'utf8');
+  assert.match(src, /async function run\(j\) \{\n[^\n]*\n  j\.base = \(await git\(\['rev-parse', 'HEAD'\]\)\)\.trim\(\);/, 'every run takes his newest code');
+  assert.ok(src.includes(MARKER.source));
+  assert.ok(MARKER.test('a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> 59e6bf5 (x)\n'));
+  assert.ok(!MARKER.test('<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n'));
+});
